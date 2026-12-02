@@ -17,12 +17,18 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
-# `profile` goes to the workflows it changes: quick skips valgrind and
-# cran-special. lto, rchk and analyzers take minutes either way and run on
-# every push. gctorture has its own caller, gctorture.yaml, with step 20 on a
-# schedule.
+# `profile` goes to the workflows it changes: quick skips the asan
+# containers, valgrind and cran-special. lto, rchk and analyzers take
+# minutes either way and run on every push. gctorture has its own caller,
+# gctorture.yaml, with step 20 on a schedule.
 jobs:
-  # sanitizers (ASan + UBSan): Stage 1 (#3) adds it with the first real C (#25).
+  # UBSan (clang and gcc legs) on every pull request; ASan in the R-hub
+  # clang-asan and gcc-asan containers under the full profile.
+  sanitizers:
+    uses: pedrobtz/r-actions/.github/workflows/sanitizers.yml@v1
+    with:
+      asan: true
+      profile: auto
 
   valgrind:
     uses: pedrobtz/r-actions/.github/workflows/valgrind.yml@v1

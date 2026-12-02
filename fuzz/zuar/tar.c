@@ -15,7 +15,7 @@
  *     opening it again under max_entries one below its count is refused
  *     with ZUAR_E_LIMIT_ENTRIES (and at its count, read the same), and
  *     likewise max_total one below the sum of its members' sizes;
- *   - each name is non-empty, well-formed UTF-8 without NUL, within
+ *   - each name is well-formed UTF-8 without NUL (possibly empty), within
  *     max_name; a link target likewise (or empty); a member that is not a
  *     file has size 0; a file's data lies inside the input;
  *   - zuar_tar_find() finds each member by its own name, or reports a
@@ -285,7 +285,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         size_t same = 0, idx = (size_t)-1;
         zuar_status found;
 
-        REQUIRE(e->name != NULL && e->name_len > 0);
+        /* A header whose name field is empty is a member with an empty
+         * name, as in Go: listed, never found by name, refused on
+         * extraction. */
+        REQUIRE(e->name != NULL);
         REQUIRE(e->name[e->name_len] == '\0');
         REQUIRE(memchr(e->name, '\0', e->name_len) == NULL);
         REQUIRE(utf8_ok((const unsigned char *)e->name, e->name_len));
@@ -313,7 +316,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             REQUIRE(found == ZUAR_E_DUPLICATE);
         }
         if (read_member(t, i, data, &bytes[kept]) &&
-            e->type == ZUAR_TYPE_FILE &&
+            e->type == ZUAR_TYPE_FILE && e->name_len > 0 &&
             e->name_len <= ZUAR_TAR_NAME_MAX) {
             which[kept++] = i;
         } else {

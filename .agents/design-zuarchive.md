@@ -225,7 +225,10 @@ R:
   work (§2). A global pax header ('g') is checked but neither listed
   nor applied; a pax or GNU record followed by no member, or by a 'g',
   is `_malformed` (Go ends cleanly; see §7). The link target is not a
-  column: `archive_extract()` reads it internally.
+  column: `archive_extract()` reads it internally. A header whose name
+  field is empty is a member named `""`, as in Go (found by `fuzz-tar`):
+  listed, never matched by `archive_read()` (an empty `name` is
+  `_path`), and `_path` on extraction.
 - `archive_read(z, name, as = "raw")`: a raw vector, or a string when
   `as = "text"`.
   *Decided 2026-12-02 (Stage 2):* `name` is compared byte for byte with

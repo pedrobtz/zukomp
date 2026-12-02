@@ -449,3 +449,14 @@ test_that("a tar handle is checked like any other: released, changed, gone", {
   handle_release(r)
   expect_error(archive_list(r), class = "zuarchive_error")
 })
+
+test_that("a member with an empty name is listed, as Go lists it, and refused on extraction", {
+  # Found by fuzz-tar: a header whose name field is all NULs.
+  b <- tar_build(tar_entry("a.txt", "a"), tar_entry(raw(0), "x"))
+  z <- archive_open(b, format = "tar")
+  expect_identical(archive_list(z)$name, c("a.txt", ""))
+  expect_error(archive_read(z, ""), class = "zuarchive_error_path")
+  parent <- withr::local_tempdir()
+  expect_error(archive_extract(z, file.path(parent, "out")), class = "zuarchive_error_path")
+  expect_identical(list.files(parent, all.files = TRUE, recursive = TRUE), character(0))
+})

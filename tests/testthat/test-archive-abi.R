@@ -47,7 +47,7 @@ test_that("check-symbols.sh fails on a forbidden symbol and an extra export", {
   dir <- withr::local_tempdir()
   writeLines(c(
     "#include <stdio.h>",
-    "void R_init_zuarchive(void) { printf(\"x\"); }",
+    "int R_init_zuarchive(int n) { return printf(\"%d\\n\", n); }",
     "int extra_export(void) { return 1; }"
   ), file.path(dir, "bad.c"))
   so <- file.path(dir, "bad.so")
@@ -60,7 +60,8 @@ test_that("check-symbols.sh fails on a forbidden symbol and an extra export", {
   ))
   expect_identical(attr(out, "status"), 1L)
   expect_true(any(grepl("exports more than R_init_zuarchive", out)))
-  expect_true(any(grepl("^printf$", out)))
+  # gcc may turn printf() into puts() or putchar(); each is refused.
+  expect_true(any(grepl("^(printf|puts|putchar)$", out)), info = paste(out, collapse = "\n"))
 })
 
 test_that("miniz is linked from libzukomp.a, at the version its header declares", {

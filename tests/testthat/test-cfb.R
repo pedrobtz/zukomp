@@ -404,3 +404,38 @@ test_that("a stream must end inside the mini stream's declared size", {
     }
   }
 })
+
+test_that("the 4096-byte cutoff and the 64-byte name field straddle as olefile reads them", {
+  # [MS-CFB] 2.6.3: a stream under 4096 bytes lives in the mini stream, one
+  # of 4096 or more in regular sectors; the builder lays each where the
+  # specification says, so a reader that picks the wrong side reads
+  # another stream's bytes. 2.6.1: a name fills at most 64 bytes, its
+  # UTF-16 terminator included, so 31 characters is the longest.
+  python <- olefile_python()
+  withr::local_seed(4096)
+  rnd <- function(n) as.raw(sample.int(256, n, replace = TRUE) - 1L)
+  long <- strrep("n", 31)
+  tree <- list(rnd(4095), rnd(4096), rnd(4097), rnd(5))
+  names(tree) <- c("s4095", "s4096", "s4097", long)
+  for (v in 3:4) {
+    bytes <- cfb_build(tree, version = v)
+    z <- archive_open(bytes)
+    for (n in names(tree)) {
+      got <- archive_read(z, paste0("Root Entry/", n))
+      expect_identical(got, tree[[n]], info = paste(v, n))
+    }
+    path <- withr::local_tempfile(fileext = ".cfb")
+    writeBin(bytes, path)
+    want <- olefile_read(path, python)
+    sorted <- sort(names(tree), method = "radix")
+    expect_identical(want$name, paste0("Root Entry/", sorted), info = v)
+    expect_identical(want$data, unname(tree[sorted]), info = v)
+    # The name length field: 64 bytes is the 31 characters above; 66 is
+    # past the field.
+    at <- cfb_entry_at(bytes, long)
+    expect_identical(cfb_le32(bytes, at + 0x40) %% 65536, 64)
+    bytes[at + 0x40 + 1:2] <- as.raw(c(66, 0))
+    expect_error(archive_list(archive_open(bytes)),
+                 class = "zuarchive_error_malformed", info = v)
+  }
+})

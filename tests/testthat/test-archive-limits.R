@@ -514,3 +514,108 @@ test_that("max_ratio does not bind on the CFB path: nothing is compressed", {
   expect_cfb_limit(bytes, archive_limits(max_ratio = 1), "Root Entry/zeros",
                    data)
 })
+
+test_that("max_entries straddles the members listed on the tar path", {
+  data <- as.raw(1:10)
+  # Three members, counted after pax and GNU records are applied: the pax
+  # header and the long-name record are not members.
+  bytes <- tar_build(
+    tar_entry("a", data),
+    tar_pax(list(path = "b")), tar_entry("ignored", "b"),
+    tar_gnu_long("c"), tar_entry("ignored", "c", format = "gnu")
+  )
+  for (n in 2:4) {
+    expect_tar_limit(
+      bytes,
+      archive_limits(max_entries = n),
+      "a",
+      data,
+      refused = if (n < 3) c("list", "read", "stream", "extract"),
+      limit = "max_entries",
+      info = n
+    )
+  }
+})
+
+test_that("max_name straddles a name's UTF-8 bytes on the tar path, from the ustar field, pax or GNU", {
+  data <- as.raw(1:10)
+  cases <- list(
+    ustar = list(bytes = tar_build(tar_entry("abcdefghij", data)), member = "abcdefghij"),
+    prefix = list(
+      bytes = tar_build(tar_entry("fghij", data, prefix = "abcd")),
+      member = "abcd/fghij"
+    ),
+    pax = list(
+      bytes = tar_build(tar_pax(list(path = "été")), tar_entry("x", data)),
+      member = "été"
+    ),
+    gnu = list(
+      bytes = tar_build(tar_gnu_long(strrep("g", 150)), tar_entry("x", data, format = "gnu")),
+      member = strrep("g", 150)
+    )
+  )
+  for (case in names(cases)) {
+    len <- nchar(cases[[case]]$member, type = "bytes")
+    for (n in len + (-1:1)) {
+      expect_tar_limit(
+        cases[[case]]$bytes,
+        archive_limits(max_name = n),
+        cases[[case]]$member,
+        data,
+        refused = if (n < len) c("list", "read", "stream", "extract"),
+        limit = "max_name",
+        info = paste(case, n)
+      )
+    }
+  }
+})
+
+test_that("max_total straddles the listed bytes of all members on the tar path", {
+  for (sizes in list(c(60, 40), c(5000, 100))) {
+    a <- as.raw(rep(1:250, length.out = sizes[1]))
+    # A directory and a symbolic link count nothing.
+    bytes <- tar_build(
+      tar_entry("a", a),
+      tar_entry("d/", type = "5"),
+      tar_entry("l", type = "2", link = "a"),
+      tar_entry("b", as.raw(rep(7, sizes[2])))
+    )
+    total <- sum(sizes)
+    for (n in total + (-1:1)) {
+      expect_tar_limit(
+        bytes,
+        archive_limits(max_total = n),
+        "a",
+        a,
+        refused = if (n < total) c("list", "read", "stream", "extract"),
+        limit = "max_total",
+        info = paste(total, n)
+      )
+    }
+  }
+})
+
+test_that("max_member straddles a member's bytes on the tar path", {
+  for (size in c(100, 5000)) {
+    data <- as.raw(rep(1:250, length.out = size))
+    bytes <- tar_build(tar_entry("m", data), tar_entry("other", as.raw(1:3)))
+    for (n in size + (-1:1)) {
+      expect_tar_limit(
+        bytes,
+        archive_limits(max_member = n),
+        "m",
+        data,
+        refused = if (n < size) c("read", "stream", "extract"),
+        limit = "max_member",
+        info = paste(size, n)
+      )
+    }
+    z <- archive_open(bytes, limits = archive_limits(max_member = size - 1))
+    expect_identical(archive_read(z, "other"), as.raw(1:3))
+  }
+})
+
+test_that("max_ratio does not bind on the tar path: nothing is compressed", {
+  data <- as.raw(rep(0, 5000))
+  expect_tar_limit(tar_build(tar_entry("zeros", data)), archive_limits(max_ratio = 1), "zeros", data)
+})

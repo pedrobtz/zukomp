@@ -179,3 +179,64 @@ cfb-tree-root.cfb      a sibling id naming the root entry           c0bea015c4f2
 cfb-truncated.cfb      file cut inside a stream's last sector       874022d0b670557efd844ad607e2339a
 cfb-v4-size-high.cfb   version 4 size with high 32 bits set         91fcce18ab54ae4f40eaf0bcfc0669eb
 cfb-version.cfb        major version 5                              df950815f3eaed127adc374404970c51
+
+
+go-tar/
+-------
+
+Go's archive/tar test files, at go1.25.0 (commit
+6e676ab2b809d46623acb5988248d95d1eb7939c), fetched by
+tools/fixtures/fetch-go-corpus.sh with Go's licence (BSD-3-Clause) beside
+them in go-tar/LICENSE. Unmodified; the 42 .tar files of the testdata
+directory (pax-bad-hdr-large.tar.bz2 is left out: it is compressed, and
+its point, a pax header past 1 MiB, is tested with built archives). The
+answers they are checked against are transcribed from the same tag's
+reader_test.go into helper-gotar.R; design section 7 lists where
+zuarchive and Go differ.
+
+
+tar/
+----
+
+Reference tar archives (roadmap Stage 5), each written by another program
+from one tree that make-fixtures.R builds: hello.txt, data.bin (1500 bytes
+from set.seed(20261205)), empty.txt, a 129-byte path
+sub/nnn...n.txt, ünïcode.txt, a symbolic link link -> hello.txt and a hard
+link hard.txt, all dated 2026-12-02 00:00:00.5 UTC. test-tar.R reads each
+against utils::untar() and the tools' own listings.
+
+file          made by                                         md5
+------------  ----------------------------------------------  --------------------------------
+bsdtar.tar    bsdtar 3.5.3 (libarchive 3.7.4), macOS, pax     0d0814b820897c678bc90087d1721fa9
+gnu-pax.tar   GNU tar 1.35 --format=pax                       270f252f316832ab543863efbc06ee1c
+gnu.tar       GNU tar 1.35 --format=gnu                       55a401031f9ca0df9a66917490aabc0a
+utils.tar     utils::tar(tar = "internal"), R 4.6.2           5b6de192217667ca73e2fda9ea8f9216
+
+
+hostile/tar-*
+-------------
+
+The hostile tar archives (roadmap Stage 5, design section 6): each built
+by tests/testthat/helper-tarbuild.R with one rule broken, which
+make-fixtures.R names; tar-gzip.tar.gz is a ustar archive compressed by
+memCompress(type = "gzip"). test-hostile.R asserts the subclass each
+raises when listed, read and extracted.
+
+file                      broken rule                                  md5
+------------------------  -------------------------------------------  --------------------------------
+tar-checksum.tar          checksum field one too high                  80765dc7dff55681577d5540fc54af14
+tar-duplicate.tar         two members named a.txt                      34e57c7993e31a2d45717671390615e8
+tar-gzip.tar.gz           a tar compressed with gzip                   f4c81c7eadef397cdad0263a42ab1b80
+tar-hardlink-out.tar      hard link to /etc/passwd                     09f453c721c9f6a50095e03198eb1d65
+tar-longname-orphan.tar   GNU long name with no member after it        d8a051033cdfdd275d711ab7d22d15a2
+tar-pax-length.tar        pax record longer than it says               2b135dc3792b52d46165f6697accf5ab
+tar-pax-nul-path.tar      NUL inside a pax path                        a2f92e5a5d282f8d6a1ccdf4d38001d3
+tar-pax-traversal.tar     pax path ../zuarchive-evil.txt               37a4d29fccefbebc90a257f28ae0d633
+tar-size-negative.tar     base-256 size of -1                          01cdcfd70bf63f96d273cbd9cc645228
+tar-size-overflow.tar     base-256 size of 2^64 - 1                    35f9377679bfe611fa712f9f0e63ce67
+tar-size-text.tar         size field not octal                         fda3bd434b3f9a738a443bf85df949db
+tar-symlink-absolute.tar  symbolic link to /etc/passwd                 d82389a271aca825a5f9f943ab157298
+tar-symlink-out.tar       symbolic link to ../zuarchive-evil.txt       798e9c1e03353552e1e0979eb6554dbd
+tar-symlink-through.tar   link to ".", then a link climbing through it 87a5fc149813d5020e70bb7bf2f9f338
+tar-truncated.tar         member declares more than the input holds    afdef0a004d2e76de336405a4f3f1dac
+tar-zero-then-data.tar    one zero block, then another header          2498016aebcc385ce8d7ae147cef39be

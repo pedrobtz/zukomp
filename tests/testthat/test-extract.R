@@ -282,13 +282,14 @@ test_that("archive_extract() refuses its arguments with their classes", {
   bytes <- zip_of(list(a = charToRaw("A")))
   dir <- withr::local_tempdir()
   exdir <- file.path(dir, "out")
-  # x, as archive_open() refuses it, and a handle that is not ZIP.
+  # x, as archive_open() refuses it, and a handle extraction does not take
+  # (a Compound File: design section 5).
   expect_error(archive_extract(1, exdir), class = "zuarchive_error_path")
   expect_error(archive_extract(NA_character_, exdir), class = "zuarchive_error_path")
   expect_error(archive_extract(file.path(dir, "missing.zip"), exdir), class = "zuarchive_error_not_found")
   expect_error(archive_extract(charToRaw("not a zip"), exdir), class = "zuarchive_error_format")
   expect_error(
-    archive_extract(archive_open(fixture("tar-ustar.tar")), exdir),
+    archive_extract(archive_open(fixture("cfb/v3-tree.cfb")), exdir),
     class = "zuarchive_error_format"
   )
   z <- archive_open(bytes)
@@ -309,6 +310,10 @@ test_that("archive_extract() refuses its arguments with their classes", {
   expect_identical(err$member, "a")
   err <- expect_error(archive_extract(bytes, exdir, members = "nope"), class = "zuarchive_error_not_found")
   expect_identical(err$member, "nope")
+  # links: TRUE or FALSE only.
+  for (bad in list(NA, NULL, "TRUE", 1, c(TRUE, TRUE), logical(0))) {
+    expect_error(archive_extract(bytes, exdir, links = bad), class = "zuarchive_error_path")
+  }
   # None of it wrote anything.
   expect_false(dir.exists(exdir))
 })
@@ -318,4 +323,154 @@ test_that("exdir is created, and the paths are returned invisibly", {
   exdir <- file.path(withr::local_tempdir(), "x", "y")
   expect_invisible(archive_extract(bytes, exdir))
   expect_identical(read_bytes(file.path(exdir, "a")), charToRaw("A"))
+})
+
+test_that("links = FALSE refuses every link member, ZIP and tar, before writing anything", {
+  zip <- zip_build(list(zip_member("a.txt", charToRaw("a")), zip_symlink("l", "a.txt")))
+  tar <- tar_build(tar_entry("a.txt", "a"), tar_entry("l", type = "2", link = "a.txt"))
+  hard <- tar_build(tar_entry("a.txt", "a"), tar_entry("l", type = "1", link = "a.txt"))
+  for (x in list(zip, tar, hard)) {
+    parent <- withr::local_tempdir()
+    err <- expect_error(archive_extract(x, file.path(parent, "out")), class = "zuarchive_error_path")
+    expect_identical(err$member, "l")
+    expect_match(conditionMessage(err), "`links` is FALSE", fixed = TRUE)
+    expect_identical(list.files(parent, all.files = TRUE, recursive = TRUE), character(0))
+  }
+})
+
+test_that("links = TRUE writes a symbolic link whose target stays inside exdir, ZIP and tar alike", {
+  skip_if_not(can_symlink(), "this Windows process may not create symbolic links")
+  zip <- zip_build(list(
+    zip_member("d/f.txt", charToRaw("file")),
+    zip_member("top.txt", charToRaw("top")),
+    zip_symlink("d/l", "f.txt"),
+    zip_symlink("d/up", "../top.txt"),
+    zip_symlink("dl", "d")
+  ))
+  tar <- tar_build(
+    tar_entry("d/f.txt", "file"),
+    tar_entry("top.txt", "top"),
+    tar_entry("d/l", type = "2", link = "f.txt"),
+    tar_entry("d/up", type = "2", link = "../top.txt"),
+    tar_entry("dl", type = "2", link = "d")
+  )
+  for (x in list(zip = zip, tar = tar)) {
+    ex <- file.path(withr::local_tempdir(), "out")
+    written <- archive_extract(x, ex, links = TRUE)
+    expect_setequal(written, file.path(ex, c("d/f.txt", "top.txt", "d/l", "d/up", "dl")))
+    expect_symlink(file.path(ex, "d/l"), "f.txt")
+    expect_symlink(file.path(ex, "d/up"), "../top.txt")
+    expect_symlink(file.path(ex, "dl"), "d")
+    # The links lead where they say, inside exdir.
+    expect_identical(read_bytes(file.path(ex, "d/l")), charToRaw("file"))
+    expect_identical(read_bytes(file.path(ex, "d/up")), charToRaw("top"))
+    expect_identical(read_bytes(file.path(ex, "dl/f.txt")), charToRaw("file"))
+  }
+})
+
+test_that("links = TRUE still refuses a target out of exdir, absolute, or through another link", {
+  cases <- list(
+    out = tar_build(tar_entry("l", type = "2", link = "../zuarchive-evil.txt")),
+    deep = tar_build(tar_entry("a/l", type = "2", link = "../../zuarchive-evil.txt")),
+    self = tar_build(tar_entry("a/l", type = "2", link = "..")),
+    absolute = tar_build(tar_entry("l", type = "2", link = "/etc/passwd")),
+    drive = tar_build(tar_entry("l", type = "2", link = "C:/Windows")),
+    backslash = tar_build(tar_entry("l", type = "2", link = "..\\x")),
+    inner = tar_build(tar_entry("a/l", type = "2", link = "b/../../x")),
+    empty = tar_build(tar_entry("l", type = "2", link = "")),
+    zip = zip_build(list(zip_symlink("l", "../zuarchive-evil.txt"))),
+    # A file written through a link member: "dl" is a link, then
+    # "dl/x.txt" is a file inside it.
+    through = tar_build(tar_entry("dl", type = "2", link = "d"), tar_entry("dl/x.txt", "x")),
+    hard_out = tar_build(tar_entry("h", type = "1", link = "../zuarchive-evil.txt")),
+    hard_absent = tar_build(tar_entry("h", type = "1", link = "nowhere.txt")),
+    hard_later = tar_build(tar_entry("h", type = "1", link = "a.txt"), tar_entry("a.txt", "a")),
+    hard_dir = tar_build(tar_entry("d/", type = "5"), tar_entry("h", type = "1", link = "d/"))
+  )
+  for (name in names(cases)) {
+    parent <- withr::local_tempdir()
+    err <- expect_error(
+      archive_extract(cases[[name]], file.path(parent, "out"), links = TRUE),
+      class = "zuarchive_error_path",
+      info = name
+    )
+    expect_false(is.null(err$member), info = name)
+    expect_identical(list.files(parent, all.files = TRUE, recursive = TRUE), character(0), info = name)
+    expect_false(file.exists(file.path(dirname(parent), "zuarchive-evil.txt")))
+  }
+})
+
+test_that("a hard link is extracted as a copy of the earlier member's bytes", {
+  x <- tar_build(
+    tar_entry("a.txt", "shared bytes"),
+    tar_entry("sub/h.txt", type = "1", link = "a.txt"),
+    tar_entry("h2", type = "1", link = "sub/h.txt")
+  )
+  ex <- file.path(withr::local_tempdir(), "out")
+  archive_extract(x, ex, links = TRUE)
+  for (name in c("sub/h.txt", "h2")) {
+    expect_identical(read_bytes(file.path(ex, name)), charToRaw("shared bytes"), info = name)
+    expect_identical(Sys.readlink(file.path(ex, name)), "", info = name)
+  }
+  # A copy: changing one leaves the other as it was.
+  writeBin(charToRaw("changed"), file.path(ex, "a.txt"))
+  expect_identical(read_bytes(file.path(ex, "sub/h.txt")), charToRaw("shared bytes"))
+  # Its target must be extracted too: selecting the link alone is refused.
+  err <- expect_error(
+    archive_extract(x, file.path(withr::local_tempdir(), "o"), members = "sub/h.txt", links = TRUE),
+    class = "zuarchive_error_path"
+  )
+  expect_identical(err$member, "sub/h.txt")
+})
+
+test_that("a symbolic link the process may not create is _path, naming the member and the privilege", {
+  x <- tar_build(tar_entry("a.txt", "a"), tar_entry("l", type = "2", link = "a.txt"))
+  err <- expect_error(
+    abort_status(zuarchive:::zuarchive_code("ZUAR_E_PRIVILEGE"), member = "l", format = "tar"),
+    class = "zuarchive_error_path"
+  )
+  expect_identical(err$member, "l")
+  expect_match(conditionMessage(err), "SeCreateSymbolicLinkPrivilege", fixed = TRUE)
+  # The branch this machine takes: a link written, or that refusal. The
+  # Windows CI leg's log shows which by this test's skip.
+  ex <- file.path(withr::local_tempdir(), "out")
+  res <- tryCatch(archive_extract(x, ex, links = TRUE), zuarchive_error_path = function(e) e)
+  if (inherits(res, "zuarchive_error_path")) {
+    expect_identical(res$member, "l")
+    expect_match(conditionMessage(res), "SeCreateSymbolicLinkPrivilege", fixed = TRUE)
+    skip("this process may not create symbolic links: the refusal was checked")
+  }
+  expect_symlink(file.path(ex, "l"), "a.txt")
+})
+
+test_that("resolve_links() resolves targets from the member's directory, row by row", {
+  rows <- list(
+    list("l", "a.txt", "a.txt"),
+    list("d/l", "f", "d/f"),
+    list("d/l", "../f", "f"),
+    list("d/e/l", "../../f", "f"),
+    list("d/l", "./f", "d/f"),
+    list("d/l", "e//f", "d/e/f"),
+    list("d/l", "e/", "d/e"),
+    list("l", "../f", NA),
+    list("d/l", "..", NA),
+    list("l", ".", NA),
+    list("d/l", "e/../f", NA),
+    list("l", "/f", NA),
+    list("l", "C:f", NA),
+    list("l", "a\\b", NA),
+    list("l", "", NA)
+  )
+  got <- zuarchive:::resolve_links(
+    vapply(rows, `[[`, "", 1),
+    vapply(rows, `[[`, "", 2),
+    windows = FALSE
+  )
+  want <- vapply(rows, function(r) as.character(r[[3]]), "")
+  expect_identical(got$ok, !is.na(want))
+  expect_identical(got$resolved[!is.na(want)], want[!is.na(want)])
+  expect_true(all(nzchar(got$reason[is.na(want)])))
+  # Windows's reserved names are refused there only.
+  expect_true(zuarchive:::resolve_links("l", "aux", windows = FALSE)$ok)
+  expect_false(zuarchive:::resolve_links("l", "aux", windows = TRUE)$ok)
 })

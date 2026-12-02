@@ -32,3 +32,31 @@ done
 curl -fsSL "${BASE}/src/archive/zip/testdata/go-no-datadesc-sig.zip.base64" |
   base64 -d > "${OUT}/go-no-datadesc-sig.zip"
 echo "fetched $(ls "$OUT" | wc -l | tr -d ' ') files into ${OUT}"
+
+# Go's archive/tar test files (roadmap Stage 5), at the same tag, into
+# tests/testthat/fixtures/go-tar/, with the same licence. The expected
+# headers are transcribed from src/archive/tar/reader_test.go into
+# tests/testthat/helper-gotar.R. pax-bad-hdr-large.tar.bz2 is not
+# fetched: zuarchive reads no bzip2, and decompressed it is a megabyte
+# whose point (a pax header declaring more than 1 MiB) test-tar.R builds
+# at 1 MiB - 1, 1 MiB and 1 MiB + 1 instead. small.txt and small2.txt are
+# the members' sources, not archives.
+TAR_OUT=tests/testthat/fixtures/go-tar
+TAR_FILES="file-and-dir.tar gnu-incremental.tar gnu-long-nul.tar
+gnu-multi-hdrs.tar gnu-nil-sparse-data.tar gnu-nil-sparse-hole.tar
+gnu-not-utf8.tar gnu-sparse-big.tar gnu-utf8.tar gnu.tar hardlink.tar
+hdr-only.tar invalid-go17.tar issue10968.tar issue11169.tar issue12435.tar
+neg-size.tar nil-uid.tar pax-bad-hdr-file.tar pax-bad-mtime-file.tar
+pax-global-records.tar pax-multi-hdrs.tar pax-nil-sparse-data.tar
+pax-nil-sparse-hole.tar pax-nul-path.tar pax-nul-xattrs.tar pax-path-hdr.tar
+pax-pos-size-file.tar pax-records.tar pax-sparse-big.tar pax.tar
+sparse-formats.tar star.tar trailing-slash.tar ustar-file-devs.tar
+ustar-file-reg.tar ustar.tar v7.tar writer-big-long.tar writer-big.tar
+writer.tar xattrs.tar"
+
+mkdir -p "$TAR_OUT"
+cp "${OUT}/LICENSE" "${TAR_OUT}/LICENSE"
+for f in $TAR_FILES; do
+  curl -fsSL "${BASE}/src/archive/tar/testdata/${f}" -o "${TAR_OUT}/${f}"
+done
+echo "fetched $(ls "$TAR_OUT" | wc -l | tr -d ' ') files into ${TAR_OUT}"

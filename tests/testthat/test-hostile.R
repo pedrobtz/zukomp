@@ -7,7 +7,7 @@
 test_that("every hostile fixture is covered here", {
   expect_setequal(
     list.files(test_path("fixtures", "hostile")),
-    c(names(hostile_cases), names(hostile_cfb_cases))
+    c(names(hostile_cases), names(hostile_cfb_cases), names(hostile_tar_cases))
   )
 })
 
@@ -378,5 +378,64 @@ test_that("olefile refuses the hostile Compound Files too, but for those design 
     got <- olefile_read(hostile(file), python, md5 = TRUE)
     refused <- is.null(got) || any(vapply(got$data, is.null, NA))
     expect_identical(refused, !file %in% olefile_reads, info = file)
+  }
+})
+
+test_that("every hostile tar archive is refused with its subclass, and extracts nothing", {
+  for (file in names(hostile_tar_cases)) {
+    case <- hostile_tar_cases[[file]]
+    for (src in list(hostile(file), read_bytes(hostile(file)))) {
+      z <- archive_open(src, format = "tar")
+      if (case$list != "ok") {
+        expect_error(
+          archive_list(z),
+          class = paste0("zuarchive_error_", case$list),
+          info = file
+        )
+        expect_error(
+          archive_read(z, "good.txt"),
+          class = paste0("zuarchive_error_", case$list),
+          info = file
+        )
+        received <- 0
+        err <- expect_error(
+          archive_stream(z, "good.txt", function(x) received <<- received + length(x)),
+          class = paste0("zuarchive_error_", case$list),
+          info = file
+        )
+        expect_identical(received, 0)
+        expect_error(
+          archive_extract(z, withr::local_tempdir()),
+          class = paste0("zuarchive_error_", case$list),
+          info = file
+        )
+        next
+      }
+      expect_true(case$member %in% archive_list(z)$name, info = file)
+      if (case$read == "ok") {
+        expect_type(archive_read(z, case$member), "raw")
+      } else {
+        out <- "untouched"
+        err <- expect_error(
+          out <- archive_read(z, case$member),
+          class = paste0("zuarchive_error_", case$read),
+          info = file
+        )
+        expect_identical(out, "untouched")
+        expect_identical(err$member, case$member)
+      }
+      # Refused under either `links`, before anything is written: the
+      # directory extracted into stays empty and nothing lands beside it.
+      for (links in c(FALSE, TRUE)) {
+        parent <- withr::local_tempdir()
+        exdir <- file.path(parent, "out")
+        expect_error(
+          archive_extract(z, exdir, links = links),
+          class = paste0("zuarchive_error_", case$extract),
+          info = paste(file, links)
+        )
+        expect_identical(list.files(parent, recursive = TRUE, all.files = TRUE), character(0))
+      }
+    }
   }
 })

@@ -389,7 +389,7 @@ test_that("archive_write() refuses its arguments with their classes", {
   expect_identical(err$path, file.path(dir, "missing.txt"))
 
   # format
-  for (bad in list("tar", "ZIP", NA_character_, c("zip", "zip"), 1, NULL)) {
+  for (bad in list("TAR", "ZIP", "cfb", NA_character_, c("zip", "zip"), 1, NULL)) {
     expect_fmt(out, file, format = bad)
   }
 
@@ -434,9 +434,12 @@ test_that("archive_write() refuses its arguments with their classes", {
   }
 
   # compression
-  for (bad in list("store", "zstd", NA_character_, c("deflate", "stored"), 6, NULL)) {
+  for (bad in list("store", "zstd", "none", NA_character_, c("deflate", "stored"), 6, character(0))) {
     expect_fmt(out, file, compression = bad)
+    expect_fmt(out, file, format = "tar", compression = bad)
   }
+  # A value the format cannot use: tar does not compress members.
+  expect_fmt(out, file, format = "tar", compression = "deflate")
 })
 
 test_that("a refusal leaves no archive and no temporary file, and an existing file untouched", {

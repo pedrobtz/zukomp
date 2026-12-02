@@ -100,3 +100,9 @@ limits_in_c <- function(limits) {
   z <- archive_open(read_bytes(fixture("zip-empty.zip")), limits = limits)
   setNames(handle_info(z)$limits, names(limit_args()))
 }
+
+# Is this R running under valgrind? Valgrind preloads its own libraries into
+# the process it runs, so their names are in LD_PRELOAD.
+under_valgrind <- function() {
+  grepl("vgpreload", Sys.getenv("LD_PRELOAD"), fixed = TRUE)
+}

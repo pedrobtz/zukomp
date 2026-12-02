@@ -144,6 +144,12 @@ test_that("a forked child uses the handle and the parent still can", {
   # The fork guard: a handle holds no descriptor, lock or PID between calls,
   # so a child gets a private copy of plain memory. Forking is Unix only.
   skip_on_os("windows")
+  # Valgrind follows the child and reports, at its exit, the stack of a
+  # thread cli started in the parent (testthat's reporter) as possibly
+  # lost: the child exits through mcexit() without the thread it inherited
+  # the memory of. Not zuarchive's memory, and this test runs on every
+  # other Unix leg.
+  skip_if(under_valgrind(), "valgrind reports the forked child's copy of cli's thread")
   path <- file.path(withr::local_tempdir(), "a.zip")
   file.copy(fixture("zip-one.zip"), path)
   for (z in list(archive_open(path), archive_open(read_bytes(path)))) {

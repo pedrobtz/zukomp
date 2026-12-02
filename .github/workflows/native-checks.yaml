@@ -266,6 +266,13 @@ jobs:
   # issue, not a patch here. The path is written repo-relative; the job puts
   # back the src/ prefix R's in-directory compile drops.
   #
+  # libzukomp.a compiles the same vendored sources a second time through
+  # the wrappers in src/archive/ (#173), whose #include "../vendor/..."
+  # makes the diagnostics read src/archive/../vendor/...: the same files,
+  # under the same policy, so the second entry excludes exactly that
+  # prefix. zukomp's own sources reached that way (src/archive/../*.c)
+  # stay gated.
+  #
   # Gated since #99 fixed the one finding in zukomp's own src/*.c, as rchk
   # is; findings under src/vendor stay reported only.
   analyzers:
@@ -274,6 +281,7 @@ jobs:
       fail-on-findings: true
       exclude: |
         src/vendor
+        src/archive/../vendor
 
   # CRAN's rcnst, rlibro and vnu checks -- the "Additional issues" nothing
   # above reproduces. Full runs only: `quick`, which skips all three, on

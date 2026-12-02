@@ -14,7 +14,8 @@
 #' @param max_ratio Largest ratio of a member's uncompressed bytes to its
 #'   compressed bytes. A number from 1 to `.Machine$integer.max`; it need not
 #'   be whole. DEFLATE cannot exceed about 1032:1, so the default stops a
-#'   member compressed near that bound.
+#'   member compressed near that bound. tar and Compound File members are
+#'   not compressed, so it does not apply to them.
 #' @param max_name Most bytes in a member name. A whole number from 1 to
 #'   `.Machine$integer.max`.
 #'

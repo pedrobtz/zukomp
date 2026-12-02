@@ -40,7 +40,9 @@ over.
 A Compound File stream is stored, not compressed, and has no CRC-32. Its
 whole sector chain is checked before the first chunk, so a broken
 stream raises an error with \code{delivered} 0 and \code{callback} is never
-called.
+called. A tar member is stored too, and its data was found whole when
+the archive was opened; a file that shrinks while it is read stops at
+the last whole chunk.
 
 An error raised by \code{callback} stops the stream and is passed on as it
 is; the archive is closed on the way out, so the handle can be read

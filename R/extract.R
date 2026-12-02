@@ -1,9 +1,9 @@
 #' Extract an archive
 #'
-#' `archive_extract()` writes members of a ZIP archive under a directory,
-#' and never anywhere else: every member's path is checked before anything
-#' is written, and a member whose path could land outside `exdir` refuses
-#' the whole extraction.
+#' `archive_extract()` writes members of a ZIP or tar archive under a
+#' directory, and never anywhere else: every member's path is checked before
+#' anything is written, and a member whose path could land outside `exdir`
+#' refuses the whole extraction.
 #'
 #' **Paths.** A member name is split on `/`, and empty and `.` components
 #' are dropped (`a//./b` is written as `a/b`). The extraction is refused,
@@ -12,22 +12,43 @@
 #' separator on Windows), a colon (a drive letter such as `C:`, or a Windows
 #' stream), a NUL byte, or nothing left once cleaned; and on Windows, also a
 #' name that Windows would alias: a device name such as `CON` or `aux.c`, or
-#' a component ending in a dot or a space. Symbolic links are refused, as
-#' are two members that clean to the same path, and a member whose path
-#' another member needs as a directory.
+#' a component ending in a dot or a space. So are two members that clean to
+#' the same path, and a member whose path another member needs as a
+#' directory.
 #'
-#' **Nothing is overwritten.** Each file is created anew: a file, directory
-#' or link already at a member's path refuses that member, and so does a
-#' symbolic link among the directories above it. On a file system that
-#' ignores case, two names differing only in case are caught this way, when
-#' the second is written. Directories that exist already are used.
+#' **Links.** By default (`links = FALSE`) a symbolic link or hard link
+#' member refuses the extraction. With `links = TRUE`:
+#'
+#' * a symbolic link (tar, or ZIP, where the link's target is the member's
+#'   bytes) is created when its target, read from the link's own directory,
+#'   stays inside `exdir`: not absolute, `..` only at its start and no more
+#'   of them than the link has directories above it, and not `exdir`
+#'   itself. The target is checked as written, never by following links on
+#'   disk, and is written in its plain form (`./a//b` as `a/b`). A member
+#'   to be written through a link created earlier is refused, as any link
+#'   in the way is.
+#' * a tar hard link is written as a copy of the member it names, which
+#'   must be a file extracted earlier in the same call.
+#'
+#' An absolute target, or one leading out of `exdir`, refuses the
+#' extraction whatever `links` says. On Windows, creating a symbolic link
+#' takes a privilege (or Developer Mode); without it, a symbolic link
+#' member raises an error naming the member and the privilege.
+#'
+#' **Nothing is overwritten.** Each file and link is created anew: a file,
+#' directory or link already at a member's path refuses that member, and so
+#' does a symbolic link among the directories above it. On a file system
+#' that ignores case, two names differing only in case are caught this way,
+#' when the second is written. Directories that exist already are used.
 #'
 #' **Checked first.** Before anything is written, every member to extract is
 #' checked as [archive_read()] checks it: limits, encryption, compression
 #' method. A member found corrupt while it is written (a CRC-32 mismatch, a
 #' broken DEFLATE stream) stops the extraction: its file is removed, and
 #' the members written before it stay, listed in the condition's `written`
-#' field.
+#' field. A tar archive is walked whole when it is opened, so a tar member
+#' cut short by the end of the archive refuses the extraction before
+#' anything is written.
 #'
 #' Member times and permissions are not restored: each file is written as
 #' the process creates files.
@@ -39,25 +60,31 @@
 #'   it does not exist.
 #' @param members `NULL` to extract every member, or the names of the
 #'   members to extract, as [archive_list()] shows them.
+#' @param links `FALSE` to refuse symbolic and hard link members, or `TRUE`
+#'   to write those that stay inside `exdir`, as described above.
 #'
 #' @return The paths written, invisibly: `exdir` joined with each extracted
-#'   member's cleaned name, in the archive's order. Directory members are
-#'   included.
+#'   member's cleaned name, in the archive's order. Directory and link
+#'   members are included.
 #'
 #' @section Conditions:
 #' Every refusal is an error of class `zuarchive_error` and a subclass.
 #' Those of [archive_open()] and [archive_read()], and:
 #'
 #' * `zuarchive_error_path`: a member's name is not a safe relative path,
-#'   two members would be written to one path, a member is a symbolic
-#'   link, something is already at a member's path; `exdir` is not a single
-#'   path or names a file; `members` is not a character vector without `NA`
-#'   or repeated names.
+#'   two members would be written to one path, a member is a link and
+#'   `links` is `FALSE`, a link's target leads outside `exdir` or a hard
+#'   link names no file extracted before it, a symbolic link cannot be
+#'   created for lack of privilege, something is already at a member's
+#'   path; `exdir` is not a single path or names a file; `members` is not a
+#'   character vector without `NA` or repeated names; `links` is not `TRUE`
+#'   or `FALSE`.
 #' * `zuarchive_error_not_found`: a name in `members` is no member of the
 #'   archive.
-#' * `zuarchive_error_format`: the archive is not a ZIP. Compound File
-#'   stream names may hold control characters that some file systems
-#'   cannot store, so this version reads them with [archive_read()] only.
+#' * `zuarchive_error_format`: the archive is a Compound File, whose stream
+#'   names may hold control characters that some file systems cannot store,
+#'   so this version reads them with [archive_read()] only; or a tar member
+#'   is a device, a FIFO or a sparse file.
 #'
 #' A failure to create a directory or write a file raises `zuarchive_error`
 #' with no subclass. Each condition carries `member`, the member's name,
@@ -71,20 +98,25 @@
 #' out <- tempfile()
 #' archive_extract(zip, out)
 #' readLines(file.path(out, "hello.txt"), warn = FALSE)
-archive_extract <- function(x, exdir, members = NULL) {
+archive_extract <- function(x, exdir, members = NULL, links = FALSE) {
   call <- sys.call()
   z <- if (inherits(x, "zuarchive_handle")) x else open_handle(x, call = call)
-  reader_handle(z, formats = "zip", call = call)
+  fmt <- reader_handle(z, formats = c("zip", "tar"), call = call)
   path <- handle_path(z)
-
-  res <- .Call(C_zuarchive_zip_list, z)
-  if (res[[1L]] != zuarchive_code("ZUAR_OK")) {
-    abort_status(res[[1L]], path = path, call = call)
+  if (!isTRUE(links) && !isFALSE(links)) {
+    zuarchive_abort(
+      "path",
+      "`links` must be TRUE or FALSE: whether to write link members.",
+      path = path,
+      call = call
+    )
   }
-  listed <- res[[2L]]
+
+  listed <- list_members(z, fmt, call = call)
   take <- extract_selection(listed$name, members, path, call = call)
   names <- listed$name[take]
   types <- type_name(listed$type[take])
+  stored_link <- listed$link[take]
 
   refuse <- function(message, member, ...) {
     zuarchive_abort(
@@ -97,14 +129,31 @@ archive_extract <- function(x, exdir, members = NULL) {
       call = call
     )
   }
-  link <- which(types == "symlink")
-  if (length(link) > 0L) {
+  link <- which(types %in% c("symlink", "hardlink"))
+  if (!links && length(link) > 0L) {
+    i <- link[[1L]]
     refuse(
       sprintf(
-        "Refusing member %s: it is a symbolic link, which zuarchive does not extract.",
-        shown(names[[link[[1L]]]])
+        "Refusing member %s: it is a %s, and `links` is FALSE.",
+        shown(names[[i]]),
+        if (types[[i]] == "symlink") "symbolic link" else "hard link"
       ),
-      names[[link[[1L]]]]
+      names[[i]]
+    )
+  }
+  other <- which(types == "other")
+  if (length(other) > 0L) {
+    i <- other[[1L]]
+    zuarchive_abort(
+      "format",
+      sprintf(
+        "Refusing member %s: it is a device, FIFO or other member that is not a file, directory or link.",
+        shown(names[[i]])
+      ),
+      path = path,
+      member = names[[i]],
+      written = character(0),
+      call = call
     )
   }
   clean <- clean_paths(names)
@@ -141,24 +190,87 @@ archive_extract <- function(x, exdir, members = NULL) {
     i <- above[[1L]]
     refuse(
       sprintf(
-        "Refusing member %s: it is a file, and another member needs %s as a directory.",
+        "Refusing member %s: it is a %s, and another member needs %s as a directory.",
         shown(names[[i]]),
+        if (types[[i]] == "file") "file" else "link",
         shown(rel[[i]])
       ),
       names[[i]]
     )
   }
 
+  # What C writes for each member: 0 a file (the bytes of member
+  # sources[i], 0-based), 1 a directory, 2 a symbolic link, 3 one to a
+  # directory (which Windows tells apart), with its target.
+  kinds <- ifelse(types == "directory", 1L, 0L)
+  sources <- as.integer(take - 1L)
+  targets <- rep(list(raw(0)), length(take))
+  sym <- which(types == "symlink")
+  if (length(sym) > 0L) {
+    stored <- if (identical(fmt, "tar")) {
+      lapply(enc2utf8(stored_link[sym]), charToRaw)
+    } else {
+      # A ZIP link's target is its bytes, read and checked as any member.
+      lapply(sym, function(i) {
+        res <- .Call(C_zuarchive_zip_read, z, charToRaw(enc2utf8(names[[i]])))
+        if (res[[1L]] != zuarchive_code("ZUAR_OK")) {
+          tryCatch(
+            abort_status(res[[1L]], path = path, call = call, member = names[[i]], format = fmt),
+            zuarchive_error = function(e) {
+              e$written <- character(0)
+              stop(e)
+            }
+          )
+        }
+        res[[2L]]
+      })
+    }
+    res <- resolve_links(rel[sym], stored)
+    bad <- which(!res$ok)
+    if (length(bad) > 0L) {
+      i <- sym[[bad[[1L]]]]
+      refuse(
+        sprintf(
+          "Refusing member %s: it is a symbolic link whose target %s.",
+          shown(names[[i]]),
+          res$reason[[bad[[1L]]]]
+        ),
+        names[[i]],
+        reason = res$reason[[bad[[1L]]]]
+      )
+    }
+    dirs <- c(rel[types == "directory"], path_parents(rel))
+    kinds[sym] <- ifelse(res$resolved %in% dirs, 3L, 2L)
+    targets[sym] <- lapply(enc2utf8(res$target), charToRaw)
+  }
+  for (i in which(types == "hardlink")) {
+    to <- clean_paths(stored_link[[i]])
+    j <- if (to$ok) match(to$path, rel[seq_len(i - 1L)]) else NA_integer_
+    if (is.na(j) || !types[[j]] %in% c("file", "hardlink")) {
+      refuse(
+        sprintf(
+          "Refusing member %s: it is a hard link to %s, which is not a file extracted before it.",
+          shown(names[[i]]),
+          shown(stored_link[[i]])
+        ),
+        names[[i]]
+      )
+    }
+    sources[[i]] <- sources[[j]]
+  }
+
   dir <- extract_exdir(exdir, call = call)
   written <- file.path(exdir, rel)
   out <- .Call(
-    C_zuarchive_zip_extract,
+    C_zuarchive_extract,
     z,
     enc2native(dir),
     as.integer(take - 1L),
     lapply(names, function(n) charToRaw(enc2utf8(n))),
     lapply(rel, charToRaw),
-    types == "directory"
+    as.integer(kinds),
+    sources,
+    targets
   )
   status <- out[[1L]]
   if (status != zuarchive_code("ZUAR_OK")) {
@@ -207,7 +319,7 @@ archive_extract <- function(x, exdir, members = NULL) {
       )
     }
     tryCatch(
-      abort_status(status, path = path, call = call, member = member),
+      abort_status(status, path = path, call = call, member = member, format = fmt),
       zuarchive_error = function(e) {
         e$written <- done
         stop(e)

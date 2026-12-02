@@ -14,6 +14,8 @@
 #include "zuar_cfb.h"
 #include "zuar_core.h"
 #include "zuar_path.h"
+#include "zuar_tar.h"
+#include "zuar_tarw.h"
 #include "zuar_zip.h"
 #include "zuar_zipw.h"
 
@@ -1098,6 +1100,445 @@ static void test_fs(const char *dir)
     free(nested);
 }
 
+/* Go's archive/tar TestParseNumber vectors (strconv.go's parseNumeric):
+ * octal with spaces and NULs trimmed, base-256 two's complement. */
+static void test_tar_numeric(void)
+{
+    static const struct {
+        const char *in;
+        size_t n;
+        int ok;
+        int64_t want;
+    } cases[] = {
+        {"", 0, 1, 0},
+        {"0", 1, 1, 0},
+        {"00000000227\0", 12, 1, 0227},
+        {" 227 ", 5, 1, 0227},
+        {"  1\0  ", 6, 1, 1},
+        {"1 2", 3, 0, 0},
+        {"8", 1, 0, 0},
+        {"0x1", 3, 0, 0},
+        {"-1", 2, 0, 0},
+        {"777777777777777777777", 21, 1, INT64_C(0777777777777777777777)},
+        /* 2^63: Go converts the uint64 to int64, wrapping; a size read so is
+         * negative, which the reader refuses. */
+        {"1000000000000000000000", 22, 1, INT64_MIN},
+        {"2000000000000000000000", 22, 0, 0},
+        {"\x80", 1, 1, 0},
+        {"\x80\x00\x00\x05", 4, 1, 5},
+        {"\x80\x7f\xff\xff\xff\xff\xff\xff\xff", 9, 1, INT64_MAX},
+        {"\x80\x80\x00\x00\x00\x00\x00\x00\x00", 9, 0, 0},
+        {"\xff", 1, 1, -1},
+        {"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff", 12, 1, -1},
+        {"\xff\x80\x00\x00\x00\x00\x00\x00\x00", 9, 1, INT64_MIN},
+        {"\xff\x7f\xff\xff\xff\xff\xff\xff\xff", 9, 0, 0},
+        {"\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01", 12, 1, 1},
+        {"\x81\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00", 12, 0, 0},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        int64_t got = -7;
+        int r = zuar_tar_numeric((const unsigned char *)cases[i].in,
+                                 cases[i].n, &got);
+        CHECK((r == 0) == cases[i].ok);
+        if (cases[i].ok) {
+            CHECK(got == cases[i].want);
+        }
+        if ((r == 0) != cases[i].ok || (cases[i].ok && got != cases[i].want)) {
+            fprintf(stderr, "  numeric case %u\n", (unsigned)i);
+        }
+    }
+}
+
+/* Go's TestParsePAXTime vectors. */
+static void test_tar_pax_time(void)
+{
+    static const struct {
+        const char *in;
+        int ok;
+        double want;
+    } cases[] = {
+        {"1350244992.023960108", 1, 1350244992.023960108},
+        {"1350244992.02396010", 1, 1350244992.0239601},
+        {"1350244992.3", 1, 1350244992.3},
+        {"1350244992", 1, 1350244992.0},
+        {"-1.000000001", 1, -1.000000001},
+        {"-1.0", 1, -1.0},
+        {"-0.5", 1, -0.5},
+        {"0", 1, 0.0},
+        {"1.9999999999", 1, 1.999999999},
+        {"-1.25", 1, -1.25},
+        {"", 0, 0},
+        {".5", 0, 0},
+        {"1.", 1, 1.0},
+        {"1..5", 0, 0},
+        {"1e5", 0, 0},
+        {"-", 0, 0},
+        {"+1", 1, 1.0},
+        {"1.-5", 0, 0},
+        {"0x10", 0, 0},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        double got = -99;
+        int r = zuar_tar_pax_time(cases[i].in, strlen(cases[i].in), &got);
+        CHECK((r == 0) == cases[i].ok);
+        if (cases[i].ok) {
+            CHECK(fabs(got - cases[i].want) < 1e-6);
+        }
+        if ((r == 0) != cases[i].ok) {
+            fprintf(stderr, "  pax time case %u: \"%s\"\n", (unsigned)i,
+                    cases[i].in);
+        }
+    }
+}
+
+/* A header block whose checksum field holds `sum` in octal, then the
+ * compressors' magic numbers as their formats state them. */
+static void test_tar_checksum_magic(void)
+{
+    unsigned char b[512];
+    unsigned long sum = 0;
+    memset(b, 0, sizeof b);
+    memcpy(b, "a.txt", 5);
+    b[156] = '0';
+    memset(b + 148, ' ', 8);
+    for (size_t i = 0; i < sizeof b; i++) {
+        sum += b[i];
+    }
+    sprintf((char *)b + 148, "%06lo", sum);
+    b[155] = ' ';
+    CHECK(zuar_tar_checksum_ok(b));
+    b[149]++;
+    CHECK(!zuar_tar_checksum_ok(b));
+    b[149]--;
+    /* A byte with the high bit set: the unsigned sum differs from the
+     * signed one, and a header with either is accepted. */
+    b[0] = 0xe9;
+    CHECK(!zuar_tar_checksum_ok(b));
+    sum += 0xe9 - 'a';
+    sprintf((char *)b + 148, "%06lo", sum);
+    b[155] = ' ';
+    CHECK(zuar_tar_checksum_ok(b));
+    sum -= 256;
+    sprintf((char *)b + 148, "%06lo", sum);
+    b[155] = ' ';
+    CHECK(zuar_tar_checksum_ok(b));
+    /* RFC 1952 2.3.1; bzip2's "BZh"; xz's 6-byte magic; RFC 8878 3.1.1;
+     * the LZ4 frame format; compress(1)'s 0x1f9d. */
+    static const unsigned char gz[] = {0x1f, 0x8b, 0x08};
+    static const unsigned char bz[] = {'B', 'Z', 'h', '9'};
+    static const unsigned char xz[] = {0xfd, '7', 'z', 'X', 'Z', 0x00};
+    static const unsigned char zs[] = {0x28, 0xb5, 0x2f, 0xfd};
+    static const unsigned char lz[] = {0x04, 0x22, 0x4d, 0x18};
+    static const unsigned char z[] = {0x1f, 0x9d};
+    CHECK(strcmp(zuar_tar_compressed(gz, sizeof gz), "gzip") == 0);
+    CHECK(strcmp(zuar_tar_compressed(bz, sizeof bz), "bzip2") == 0);
+    CHECK(strcmp(zuar_tar_compressed(xz, sizeof xz), "xz") == 0);
+    CHECK(strcmp(zuar_tar_compressed(zs, sizeof zs), "zstd") == 0);
+    CHECK(strcmp(zuar_tar_compressed(lz, sizeof lz), "lz4") == 0);
+    CHECK(strcmp(zuar_tar_compressed(z, sizeof z), "compress") == 0);
+    CHECK(zuar_tar_compressed(gz, 1) == NULL);
+    CHECK(zuar_tar_compressed(xz, 5) == NULL);
+    CHECK(zuar_tar_compressed(b, sizeof b) == NULL);
+}
+
+/* zuar_link_resolve(), row by row: the target resolved from the link's
+ * directory, and every way out refused. */
+static void test_link_resolve(void)
+{
+    static const struct {
+        const char *member, *target;
+        int windows;
+        zuar_path_reason why;
+        const char *rel, *resolved;
+    } cases[] = {
+        {"l", "a", 0, ZUAR_PATH_OK, "a", "a"},
+        {"d/l", "f", 0, ZUAR_PATH_OK, "f", "d/f"},
+        {"d/l", "../f", 0, ZUAR_PATH_OK, "../f", "f"},
+        {"d/e/l", "../../f", 0, ZUAR_PATH_OK, "../../f", "f"},
+        {"d/e/l", "../f", 0, ZUAR_PATH_OK, "../f", "d/f"},
+        {"d/l", "./e//f/", 0, ZUAR_PATH_OK, "e/f", "d/e/f"},
+        {"d/l", "../d", 0, ZUAR_PATH_OK, "../d", "d"},
+        {"l", "../f", 0, ZUAR_PATH_OUTSIDE, "", ""},
+        {"d/l", "../../f", 0, ZUAR_PATH_OUTSIDE, "", ""},
+        {"d/l", "..", 0, ZUAR_PATH_OUTSIDE, "", ""},
+        {"l", ".", 0, ZUAR_PATH_OUTSIDE, "", ""},
+        {"l", "./", 0, ZUAR_PATH_OUTSIDE, "", ""},
+        {"d/l", "e/../f", 0, ZUAR_PATH_DOTDOT, "", ""},
+        {"d/l", "e/..", 0, ZUAR_PATH_DOTDOT, "", ""},
+        {"l", "", 0, ZUAR_PATH_EMPTY, "", ""},
+        {"l", "/etc/passwd", 0, ZUAR_PATH_ABSOLUTE, "", ""},
+        {"l", "C:/x", 0, ZUAR_PATH_COLON, "", ""},
+        {"l", "a:b", 0, ZUAR_PATH_COLON, "", ""},
+        {"l", "..\\x", 0, ZUAR_PATH_BACKSLASH, "", ""},
+        {"l", "aux", 0, ZUAR_PATH_OK, "aux", "aux"},
+        {"l", "aux", 1, ZUAR_PATH_RESERVED, "", ""},
+        {"l", "x./y", 1, ZUAR_PATH_TRAILING, "", ""},
+    };
+    char rel[64], res[64];
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        size_t rl = 99, sl = 99;
+        zuar_path_reason why = (zuar_path_reason)-1;
+        zuar_status st = zuar_link_resolve(
+            cases[i].member, strlen(cases[i].member), cases[i].target,
+            strlen(cases[i].target), cases[i].windows, rel, &rl, res, &sl,
+            &why);
+        int ok = cases[i].why == ZUAR_PATH_OK;
+        CHECK((st == ZUAR_OK) == ok);
+        CHECK(why == cases[i].why);
+        if (ok && st == ZUAR_OK) {
+            CHECK(strcmp(rel, cases[i].rel) == 0 && rl == strlen(rel));
+            CHECK(strcmp(res, cases[i].resolved) == 0 && sl == strlen(res));
+        }
+        if ((st == ZUAR_OK) != ok || why != cases[i].why) {
+            fprintf(stderr, "  link case %u: %s -> %s\n", (unsigned)i,
+                    cases[i].member, cases[i].target);
+        }
+    }
+    {
+        size_t rl, sl;
+        zuar_path_reason why;
+        CHECK(zuar_link_resolve("l", 1, "a\0b", 3, 0, rel, &rl, res, &sl,
+                                &why) == ZUAR_E_PATH &&
+              why == ZUAR_PATH_NUL);
+    }
+}
+
+/* One ustar field as text: the octal number it holds. */
+static uint64_t octal_field(const unsigned char *f, size_t n)
+{
+    uint64_t v = 0;
+    for (size_t i = 0; i < n && f[i] >= '0' && f[i] <= '7'; i++) {
+        v = v * 8 + (uint64_t)(f[i] - '0');
+    }
+    return v;
+}
+
+/* The writer's headers against POSIX's layout: plain ustar up to 100
+ * ASCII bytes, a pax 'x' header with a "path" record past that or for
+ * UTF-8, a "size" record from 8^11 bytes, and the mtime bounds. */
+static void test_tarw_header(void)
+{
+    static unsigned char out[ZUAR_TARW_HEADER_MAX];
+    char name[300];
+    size_t len = 0;
+    memset(name, 'a', sizeof name);
+
+    CHECK(zuar_tarw_header(out, sizeof out, &len, name, 100, 5, 0) ==
+          ZUAR_OK);
+    CHECK(len == 512);
+    CHECK(out[156] == '0');
+    CHECK(memcmp(out + 257, USTAR, 6) == 0 && memcmp(out + 263, "00", 2) == 0);
+    CHECK(octal_field(out + 124, 12) == 5);
+    CHECK(zuar_tar_checksum_ok(out));
+    CHECK(memcmp(out, name, 100) == 0);
+
+    CHECK(zuar_tarw_header(out, sizeof out, &len, name, 101, 5, 0) ==
+          ZUAR_OK);
+    /* The pax header, its record padded to a block, the ustar header. */
+    CHECK(len == 1536);
+    CHECK(out[156] == 'x' && out[1024 + 156] == '0');
+    CHECK(zuar_tar_checksum_ok(out) && zuar_tar_checksum_ok(out + 1024));
+    CHECK(memcmp(out + 1024, name, 100) == 0);
+    /* The record: "<len> path=<101 a>\n", 3 + 1 + 5 + 101 + 1 = 111. */
+    CHECK(octal_field(out + 124, 12) == 111);
+    CHECK(memcmp(out + 512, "111 path=", 9) == 0);
+    CHECK(memcmp(out + 512 + 9, name, 101) == 0 && out[512 + 110] == '\n');
+
+    /* Not ASCII: a pax path even when short. */
+    CHECK(zuar_tarw_header(out, sizeof out, &len, "caf\xc3\xa9", 5, 1, 0) ==
+          ZUAR_OK);
+    CHECK(len == 1536 && out[156] == 'x');
+
+    /* 8^11 - 1 bytes fit the 11 octal digits; 8^11 needs a size record. */
+    CHECK(zuar_tarw_header(out, sizeof out, &len, "a", 1,
+                           (UINT64_C(1) << 33) - 1, 0) == ZUAR_OK);
+    CHECK(len == 512);
+    CHECK(octal_field(out + 124, 12) == (UINT64_C(1) << 33) - 1);
+    CHECK(zuar_tarw_header(out, sizeof out, &len, "a", 1,
+                           UINT64_C(1) << 33, 0) == ZUAR_OK);
+    CHECK(len == 1536 && out[156] == 'x');
+    CHECK(memcmp(out + 512, "19 size=8589934592\n", 19) == 0);
+    {
+        /* The reader agrees: an archive of this header and nothing more
+         * declares 8 GiB and is cut short. */
+        int64_t sz = -1;
+        CHECK(zuar_tar_numeric(out + 1024 + 124, 12, &sz) == 0 && sz == 0);
+    }
+
+    /* mtime: 0 and 8^11 - 1 written, past them refused; a fraction is
+     * dropped. */
+    CHECK(zuar_tarw_header(out, sizeof out, &len, "a", 1, 0, 0) == ZUAR_OK);
+    CHECK(octal_field(out + 136, 12) == 0);
+    CHECK(zuar_tarw_header(out, sizeof out, &len, "a", 1, 0,
+                           ZUAR_TARW_MAX_TIME) == ZUAR_OK);
+    CHECK(octal_field(out + 136, 12) == UINT64_C(8589934591));
+    CHECK(zuar_tarw_header(out, sizeof out, &len, "a", 1, 0, 12.75) ==
+          ZUAR_OK);
+    CHECK(octal_field(out + 136, 12) == 12);
+    CHECK(zuar_tarw_header(out, sizeof out, &len, "a", 1, 0, -1) ==
+          ZUAR_E_UNWRITABLE);
+    CHECK(zuar_tarw_header(out, sizeof out, &len, "a", 1, 0,
+                           ZUAR_TARW_MAX_TIME + 1) == ZUAR_E_UNWRITABLE);
+    /* Names: empty, a NUL, past ZUAR_TAR_NAME_MAX; and a short buffer. */
+    CHECK(zuar_tarw_header(out, sizeof out, &len, "", 0, 0, 0) ==
+          ZUAR_E_UNWRITABLE);
+    CHECK(zuar_tarw_header(out, sizeof out, &len, "a\0b", 3, 0, 0) ==
+          ZUAR_E_UNWRITABLE);
+    {
+        char *big = malloc(ZUAR_TAR_NAME_MAX + 1);
+        CHECK(big != NULL);
+        if (big != NULL) {
+            memset(big, 'n', ZUAR_TAR_NAME_MAX + 1);
+            CHECK(zuar_tarw_header(out, sizeof out, &len, big,
+                                   ZUAR_TAR_NAME_MAX, 0, 0) == ZUAR_OK);
+            CHECK(len <= ZUAR_TARW_HEADER_MAX);
+            CHECK(zuar_tarw_header(out, sizeof out, &len, big,
+                                   ZUAR_TAR_NAME_MAX + 1, 0, 0) ==
+                  ZUAR_E_UNWRITABLE);
+            free(big);
+        }
+    }
+    CHECK(zuar_tarw_header(out, 511, &len, "a", 1, 0, 0) == ZUAR_E_ARG);
+}
+
+typedef struct {
+    unsigned char buf[4096];
+    size_t n;
+} tar_collect;
+
+static int tar_collect_sink(void *ctx, const unsigned char *b, size_t n)
+{
+    tar_collect *c = (tar_collect *)ctx;
+    if (c->n + n > sizeof c->buf) {
+        return 1;
+    }
+    memcpy(c->buf + c->n, b, n);
+    c->n += n;
+    return 0;
+}
+
+/* Written by the writer, read by the reader, from a path and from
+ * memory: names, sizes, times and bytes come back. */
+static void test_tar_round_trip(const char *dir)
+{
+    char *src = zuar_path_join(dir, "zuar-ctest-src.bin", 18);
+    char *arc = zuar_path_join(dir, "zuar-ctest.tar", 14);
+    char longname[200];
+    unsigned char data[700];
+    zuar_tarw *w = NULL;
+    zuar_tar *t = NULL;
+    zuar_limits lim;
+    double v[ZUAR_N_LIMITS] = {1e6, 1073741824.0, 4294967296.0, 1000, 4096};
+    FILE *f;
+
+    CHECK(src != NULL && arc != NULL);
+    if (src == NULL || arc == NULL) {
+        free(src);
+        free(arc);
+        return;
+    }
+    for (size_t i = 0; i < sizeof data; i++) {
+        data[i] = (unsigned char)(i * 7);
+    }
+    f = fopen(src, "wb");
+    CHECK(f != NULL);
+    if (f == NULL) {
+        free(src);
+        free(arc);
+        return;
+    }
+    fwrite(data, 1, sizeof data, f);
+    fclose(f);
+    memset(longname, 'L', sizeof longname);
+    CHECK(zuar_limits_set(&lim, v, ZUAR_N_LIMITS) == ZUAR_OK);
+
+    CHECK(zuar_tarw_open(&w, arc, NULL, NULL) == ZUAR_OK);
+    CHECK(zuar_tarw_add(w, "a.bin", 5, src, sizeof data, 1000) == ZUAR_OK);
+    CHECK(zuar_tarw_add(w, longname, sizeof longname, src, sizeof data,
+                        ZUAR_TARW_MAX_TIME) == ZUAR_OK);
+    /* The source does not hold the size given: refused. */
+    CHECK(zuar_tarw_add(w, "b", 1, src, sizeof data + 1, 0) == ZUAR_E_READ);
+    CHECK(zuar_tarw_finish(w) == ZUAR_OK);
+    zuar_tarw_close(w);
+
+    /* Again without the refused member's leftovers. */
+    CHECK(zuar_tarw_open(&w, arc, NULL, NULL) == ZUAR_OK);
+    CHECK(zuar_tarw_add(w, "a.bin", 5, src, sizeof data, 1000) == ZUAR_OK);
+    CHECK(zuar_tarw_add(w, longname, sizeof longname, src, sizeof data,
+                        ZUAR_TARW_MAX_TIME) == ZUAR_OK);
+    CHECK(zuar_tarw_finish(w) == ZUAR_OK);
+    zuar_tarw_close(w);
+
+    CHECK(zuar_tar_open(&t, NULL, 0, arc, &lim) == ZUAR_OK);
+    if (t != NULL) {
+        const zuar_tar_entry *e;
+        size_t idx = 99;
+        tar_collect c;
+        uint64_t got = 0;
+        CHECK(zuar_tar_count(t) == 2);
+        e = zuar_tar_entry_at(t, 0);
+        CHECK(e != NULL && e->name_len == 5 && memcmp(e->name, "a.bin", 5) == 0);
+        CHECK(e != NULL && e->size == sizeof data && e->mtime == 1000);
+        e = zuar_tar_entry_at(t, 1);
+        CHECK(e != NULL && e->name_len == sizeof longname &&
+              memcmp(e->name, longname, sizeof longname) == 0);
+        CHECK(e != NULL && e->mtime == ZUAR_TARW_MAX_TIME);
+        CHECK(zuar_tar_entry_at(t, 2) == NULL);
+        CHECK(zuar_tar_find(t, longname, sizeof longname, &idx) == ZUAR_OK &&
+              idx == 1);
+        CHECK(zuar_tar_find(t, "zz", 2, &idx) == ZUAR_E_NO_MEMBER);
+        CHECK(zuar_tar_check(t, 1) == ZUAR_OK);
+        c.n = 0;
+        CHECK(zuar_tar_stream(t, 1, 100, tar_collect_sink, &c, &got) == ZUAR_OK);
+        CHECK(got == sizeof data && c.n == sizeof data &&
+              memcmp(c.buf, data, sizeof data) == 0);
+        zuar_tar_close(t);
+    }
+    /* A max_member one byte short refuses the member before a byte. */
+    v[1] = (double)sizeof data - 1;
+    CHECK(zuar_limits_set(&lim, v, ZUAR_N_LIMITS) == ZUAR_OK);
+    t = NULL;
+    CHECK(zuar_tar_open(&t, NULL, 0, arc, &lim) == ZUAR_OK);
+    if (t != NULL) {
+        CHECK(zuar_tar_check(t, 0) == ZUAR_E_LIMIT_MEMBER);
+        zuar_tar_close(t);
+    }
+    /* From memory: the same file's bytes. */
+    {
+        static unsigned char mem[8192];
+        size_t n;
+        f = fopen(arc, "rb");
+        CHECK(f != NULL);
+        if (f != NULL) {
+            n = fread(mem, 1, sizeof mem, f);
+            fclose(f);
+            /* a.bin: header, 700 bytes in two blocks; the long name: pax
+             * header, record, ustar header, two blocks; the end. */
+            CHECK(n == 512 + 1024 + 1536 + 1024 + 1024);
+            v[1] = 1073741824.0;
+            CHECK(zuar_limits_set(&lim, v, ZUAR_N_LIMITS) == ZUAR_OK);
+            t = NULL;
+            CHECK(zuar_tar_open(&t, mem, n, NULL, &lim) == ZUAR_OK);
+            CHECK(t != NULL && zuar_tar_count(t) == 2);
+            zuar_tar_close(t);
+            /* Cut inside the second member's data: malformed. */
+            t = NULL;
+            CHECK(zuar_tar_open(&t, mem, 512 + 1024 + 1536 + 600, NULL,
+                                &lim) == ZUAR_E_MALFORMED);
+            CHECK(t == NULL);
+            /* Compressed magic first: COMPRESSED, not MALFORMED. */
+            mem[0] = 0x1f;
+            mem[1] = 0x8b;
+            CHECK(zuar_tar_open(&t, mem, n, NULL, &lim) == ZUAR_E_COMPRESSED);
+            CHECK(zuar_tar_open(&t, mem, 10, NULL, &lim) == ZUAR_E_COMPRESSED);
+        }
+    }
+    remove(src);
+    remove(arc);
+    free(src);
+    free(arc);
+}
+
 int main(void)
 {
     const char *dir = getenv("TMPDIR");
@@ -1117,6 +1558,12 @@ int main(void)
     test_fs(dir);
     test_cfb_read(dir);
     test_cfb_helpers();
+    test_tar_numeric();
+    test_tar_pax_time();
+    test_tar_checksum_magic();
+    test_link_resolve();
+    test_tarw_header();
+    test_tar_round_trip(dir);
     printf("zuar_ctest: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

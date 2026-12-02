@@ -1,0 +1,8 @@
+zuarchive is Copyright 2026 the zuarchive authors, under the MIT licence
+(LICENSE), with the exception below.
+
+tests/testthat/fixtures/go/
+  ZIP archives from Go's archive/zip test data (src/archive/zip/testdata,
+  tag go1.25.0), used unmodified as a test corpus.
+  Copyright 2009 The Go Authors.
+  BSD-3-Clause; the full licence is tests/testthat/fixtures/go/LICENSE.

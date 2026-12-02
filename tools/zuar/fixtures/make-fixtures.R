@@ -12,14 +12,17 @@
 
 out <- file.path("tests", "testthat", "fixtures")
 stopifnot(dir.exists(out))
+dir.create(file.path(out, "hostile"), showWarnings = FALSE)
 
-write_fixture <- function(bytes, name) {
-  writeBin(bytes, file.path(out, name))
-  cat(sprintf("%-18s %5d bytes\n", name, length(bytes)))
+write_fixture <- function(bytes, name, dir = out) {
+  writeBin(bytes, file.path(dir, name))
+  cat(sprintf("%-28s %6d bytes\n", name, length(bytes)))
 }
 
-le16 <- function(x) as.raw(c(x %% 256, x %/% 256))
-le32 <- function(x) c(le16(x %% 65536), le16(x %/% 65536))
+# The tests' ZIP writer (le16(), le32(), crc32_bytes(), deflate_raw(),
+# zip_member(), zip_build()), checked against the zip package in
+# test-zipbuild.R.
+source(file.path("tests", "testthat", "helper-zipbuild.R"))
 
 # zip-empty.zip: a ZIP archive with no members, which is its end of central
 # directory record alone (APPNOTE.TXT 6.3.10, 4.3.16): the signature
@@ -69,19 +72,28 @@ local({
     field("0000000", 8),
     field("0000000", 8),
     field(sprintf("%011o", length(body)), 12),
-    field(sprintf("%011o", as.integer(as.POSIXct("2026-12-02", tz = "UTC"))), 12),
+    field(
+      sprintf("%011o", as.integer(as.POSIXct("2026-12-02", tz = "UTC"))),
+      12
+    ),
     charToRaw("        "), # checksum, filled in below
     charToRaw("0"),
     raw(100), # linkname
-    charToRaw("ustar  "), as.raw(0), # magic and version, OLDGNU_MAGIC
+    charToRaw("ustar  "),
+    as.raw(0), # magic and version, OLDGNU_MAGIC
     field("root", 32),
     field("root", 32),
-    raw(8), raw(8), # devmajor, devminor
+    raw(8),
+    raw(8), # devmajor, devminor
     raw(167) # GNU's atime, ctime, offset, sparse map and padding
   )
   stopifnot(length(header) == 512L)
   sum <- sum(as.integer(header))
-  header[149:156] <- c(charToRaw(sprintf("%06o", sum)), as.raw(0), charToRaw(" "))
+  header[149:156] <- c(
+    charToRaw(sprintf("%06o", sum)),
+    as.raw(0),
+    charToRaw(" ")
+  )
   data <- c(body, raw(512 - length(body)))
   write_fixture(c(header, data, raw(1024)), "tar-gnu.tar")
 })
@@ -98,7 +110,11 @@ local({
   header <- c(
     as.raw(c(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1)),
     raw(16), # header CLSID
-    le16(0x003E), le16(0x0003), le16(0xFFFE), le16(9), le16(6),
+    le16(0x003E),
+    le16(0x0003),
+    le16(0xFFFE),
+    le16(9),
+    le16(6),
     raw(6), # reserved
     le32(0), # directory sectors (0 in version 3)
     le32(0), # FAT sectors
@@ -126,6 +142,169 @@ local({
     !identical(bytes[258:262], charToRaw("ustar"))
   )
   write_fixture(bytes, "random.bin")
+})
+
+# ---- ZIP read (roadmap Stage 2) -------------------------------------------
+
+# inst/extdata/hello.zip, the examples' archive: one stored member,
+# hello.txt, holding "hello", dated 1980-01-01 (MS-DOS date 0x0021).
+write_fixture(
+  zip_build(list(zip_member("hello.txt", charToRaw("hello"), dos_date = 33))),
+  "hello.zip",
+  dir = file.path("inst", "extdata")
+)
+
+# The hostile corpus, tests/testthat/fixtures/hostile/: each breaks one rule
+# of APPNOTE.TXT, or one limit of design section 6, and test-hostile.R
+# asserts the subclass each is refused with. The member they start from:
+text <- charToRaw("zuarchive hostile fixture\n")
+hostile <- function(bytes, name) {
+  write_fixture(bytes, name, dir = file.path(out, "hostile"))
+}
+
+# bomb-ratio.zip: a zip bomb with an honest header, 4 MiB of zeros
+# DEFLATEd by the zip package at level 9, which reaches about 1028:1, past
+# the default max_ratio of 1000. Refused before anything is inflated.
+local({
+  d <- tempfile("zuarchive-bomb-")
+  dir.create(d)
+  old <- setwd(d)
+  on.exit({
+    setwd(old)
+    unlink(d, recursive = TRUE)
+  })
+  writeBin(raw(2^22), "zeros")
+  zip::zip("bomb.zip", "zeros", compression_level = 9, mode = "mirror")
+  bytes <- readBin("bomb.zip", "raw", file.size("bomb.zip"))
+  setwd(old)
+  hostile(bytes, "bomb-ratio.zip")
+})
+
+# bomb-size.zip: a zip bomb that lies: 64 KiB of zeros DEFLATEd, declared
+# as 1000 bytes. Inflating stops at the declared size (_malformed), having
+# delivered no more than 1000 bytes.
+hostile(
+  zip_build(list(zip_member("zeros", raw(65536), "deflate", size = 1000))),
+  "bomb-size.zip"
+)
+
+# overlap.zip: two central directory entries for one local header, the
+# overlapping-member construction of zip bombs (D. Fifield, "A better zip
+# bomb", WOOT 2019). Refused as _malformed before anything is inflated.
+local({
+  a <- zip_member("a.txt", text)
+  b <- zip_member("b.txt", text, offset = 0)
+  bytes <- zip_build(list(a, b))
+  # zip_build() wrote b's local header too; the directory points both
+  # entries at a's.
+  hostile(bytes, "overlap.zip")
+})
+
+# entries.zip: the end of central directory record claims 65535 entries,
+# the central directory holds one (APPNOTE.TXT 4.3.16). _malformed.
+hostile(
+  zip_build(list(zip_member("a.txt", text)), entries = 65535),
+  "entries.zip"
+)
+
+# truncated-cd.zip: the central directory cut short: the record says it
+# is 10 bytes longer than the bytes between its offset and the record.
+# _malformed.
+local({
+  m <- list(zip_member("a.txt", text))
+  full <- zip_build(m)
+  cd_len <- length(full) - 22 - (30 + 5 + length(text))
+  hostile(zip_build(m, cd_size = cd_len + 10), "truncated-cd.zip")
+})
+
+# bad-crc.zip: a stored member whose bytes were changed after its CRC-32
+# was computed: the first byte of its data flipped. _crc on read.
+local({
+  m <- zip_member("a.txt", text)
+  m$payload[1] <- xor(m$payload[1], as.raw(0x01))
+  hostile(zip_build(list(m)), "bad-crc.zip")
+})
+
+# zipcrypto.zip: general purpose flag bit 0 set, as a ZipCrypto writer sets
+# it (APPNOTE.TXT 4.4.4, 6.1). Listed with encrypted = TRUE; _encrypted on
+# read.
+hostile(
+  zip_build(list(zip_member("secret.txt", text, flags = 0x0001))),
+  "zipcrypto.zip"
+)
+
+# aes.zip: WinZip AES: method 99 with the AE-x extra field 0x9901 (vendor
+# version 2, vendor ID "AE", strength 3, actual method 8), bit 0 not set
+# to show method 99 alone is recognised. _encrypted on read.
+local({
+  aex <- c(le16(0x9901), le16(7), le16(2), charToRaw("AE"), as.raw(3), le16(8))
+  hostile(
+    zip_build(list(zip_member(
+      "secret.txt",
+      text,
+      method = 99,
+      extra = aex,
+      local_extra = aex
+    ))),
+    "aes.zip"
+  )
+})
+
+# zstd.zip: a member with method 93, Zstandard (APPNOTE.TXT 4.4.5), which
+# Stage 6 reads; here, _format on read, never mis-read as stored.
+hostile(
+  zip_build(list(zip_member("data.bin", text, method = 93))),
+  "zstd.zip"
+)
+
+# duplicate.zip: two members named a.txt with different bytes. Listed
+# twice; _malformed on read, since readers disagree on which one wins.
+hostile(
+  zip_build(list(
+    zip_member("a.txt", charToRaw("first\n")),
+    zip_member("a.txt", charToRaw("second\n"))
+  )),
+  "duplicate.zip"
+)
+
+# nul-name.zip: a member name with a NUL byte inside: "a\0b.txt". _path.
+hostile(
+  zip_build(list(zip_member(
+    c(charToRaw("a"), as.raw(0), charToRaw("b.txt")),
+    text
+  ))),
+  "nul-name.zip"
+)
+
+# truncated-deflate.zip: a DEFLATE stream cut in half, its sizes saying
+# so: it ends before its final block. _malformed on read.
+local({
+  data <- charToRaw(strrep("zuarchive truncated deflate ", 40))
+  z <- deflate_raw(data)
+  hostile(
+    zip_build(list(zip_member(
+      "cut.txt",
+      data,
+      "deflate",
+      payload = z[seq_len(length(z) %/% 2)]
+    ))),
+    "truncated-deflate.zip"
+  )
+})
+
+# bad-local.zip: the local header's signature broken (APPNOTE.TXT 4.3.7),
+# the central directory intact. Listed; _malformed on read.
+local({
+  bytes <- zip_build(list(zip_member("a.txt", text)))
+  bytes[1] <- as.raw(0x51)
+  hostile(bytes, "bad-local.zip")
+})
+
+# out-of-bounds.zip: the central directory puts the member's local header
+# past the start of the central directory. _malformed.
+local({
+  m <- zip_member("a.txt", text, offset = 4096)
+  hostile(zip_build(list(m)), "out-of-bounds.zip")
 })
 
 unlink(src, recursive = TRUE)

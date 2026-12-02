@@ -18,3 +18,47 @@ zip-one.zip     zip::zip(mode = "mirror"), zip 3.0.2            0f901499dbd8986d
 
 zip-one.zip, tar-ustar.tar and tar-gnu.tar hold one member, hello.txt,
 containing "zuarchive fixture\n", modified 2026-12-02 00:00:00 UTC.
+
+The same script writes inst/extdata/hello.zip, the archive the examples
+read: one stored member, hello.txt, containing "hello", built by
+tests/testthat/helper-zipbuild.R (md5 ee394dff24a35fc8836113692a700627).
+
+
+hostile/
+--------
+
+The hostile corpus (roadmap Stage 2): each file breaks one rule of
+APPNOTE.TXT or one limit of design section 6, and test-hostile.R names the
+subclass each raises. All but bomb-ratio.zip are built by
+tests/testthat/helper-zipbuild.R, field by field; make-fixtures.R says
+which field each one sets wrong.
+
+file                   made by                                      md5
+---------------------  -------------------------------------------  --------------------------------
+aes.zip                builder, method 99 with a 0x9901 extra       2580bc7f2efed319769db9385516ad65
+bad-crc.zip            builder, first data byte flipped after CRC   9724bb75cb27714c44f51ba0bb5cbc08
+bad-local.zip          builder, local header signature broken       abf3b4107e1a27ca0094f259ccc8178f
+bomb-ratio.zip         zip::zip of 4 MiB of zeros, level 9, zip     3b14666bc62e4538294a643150661497
+                       3.0.2
+bomb-size.zip          builder, 64 KiB of zeros declared as 1000    71bf0a5bd89bd210fbbdc9627c59a05b
+duplicate.zip          builder, two members named a.txt             02f311f4a5f2d3bcd76835d36253fb2c
+entries.zip            builder, end record counts more entries      cda08f71a6f762f2e8b417a9b23369f3
+nul-name.zip           builder, a NUL byte inside a name            053730fecc3d6230583c70df3c84e013
+out-of-bounds.zip      builder, header offset past the data         618b957d144a4ff740cb81addf920a97
+overlap.zip            builder, two entries sharing one member      3c1ddc4423ced27e3c7dde1fdbaea99e
+truncated-cd.zip       builder, central directory size too large    ea5d934a3c7933852803b52993b6b6e3
+truncated-deflate.zip  builder, DEFLATE stream cut short            f6eb46609f981de216f82195ff7adf33
+zipcrypto.zip          builder, flag bit 0 (traditional PKWARE)     178420c6638a7bdf635e1910f11841b3
+zstd.zip               builder, method 93                           bbcc4a2e2b803819e1fc8ecef9bd7630
+
+
+go/
+---
+
+Go's archive/zip test files, at go1.25.0 (commit
+6e676ab2b809d46623acb5988248d95d1eb7939c), fetched by
+tools/fixtures/fetch-go-corpus.sh with Go's licence (BSD-3-Clause) beside
+them in go/LICENSE; go-no-datadesc-sig.zip is decoded from Go's base64
+copy. Unmodified. The answers they are checked against are transcribed
+from the same tag's reader_test.go into helper-gocorpus.R; design section
+7 lists where zuarchive and Go differ.

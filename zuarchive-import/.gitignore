@@ -54,3 +54,6 @@ po/*~
 src/Makevars
 src/Makevars.win
 ctest/zuar_ctest
+
+# Debug symbols the macOS toolchain writes beside a binary
+*.dSYM

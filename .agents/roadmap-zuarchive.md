@@ -15,7 +15,7 @@ one sub-issue per stage;
 | --- | --- | --- | --- | --- | --- |
 | 0 | [Package identity](#stage-0--package-identity) | quick | [#2](https://github.com/pedrobtz/zuarchive/issues/2) | [#24](https://github.com/pedrobtz/zuarchive/pull/24) | 2026-12-02 |
 | 1 | [miniz and the archive handle](#stage-1--miniz-and-the-archive-handle) | full | [#3](https://github.com/pedrobtz/zuarchive/issues/3) | [#26](https://github.com/pedrobtz/zuarchive/pull/26) | 2026-12-02 |
-| 2 | [ZIP read](#stage-2--zip-read) | full | [#4](https://github.com/pedrobtz/zuarchive/issues/4) | | |
+| 2 | [ZIP read](#stage-2--zip-read) | full | [#4](https://github.com/pedrobtz/zuarchive/issues/4) | [#27](https://github.com/pedrobtz/zuarchive/pull/27) | 2026-12-02 |
 | 3 | [ZIP extract and write](#stage-3--zip-extract-and-write) | quick | [#5](https://github.com/pedrobtz/zuarchive/issues/5) | | |
 | 4 | [Compound File read](#stage-4--compound-file-read) | quick | [#6](https://github.com/pedrobtz/zuarchive/issues/6) | | |
 | 5 | [tar read and write](#stage-5--tar-read-and-write) | full | [#7](https://github.com/pedrobtz/zuarchive/issues/7) | | |
@@ -266,6 +266,41 @@ every hostile one refused with its class.
 **Design.** [§2](design.md#2-scope) ZIP read,
 [§5](design.md#5-public-api-proposed), [§6](design.md#6-hostile-input),
 [§7](design.md#7-testing-and-validation).
+
+**Notes and deviations.**
+
+- `src/zuar_miniz.c` is gone: the version probe moved into
+  `src/core/zuar_zip.c`, the only file that includes `miniz.h`. ctest
+  now links `libzukomp.a` too (`make -C ctest ZUKOMP=<zukomp's
+  installed directory>`; by default it asks Rscript), so `make -C ctest`
+  needs zukomp installed.
+- The differential has listed exceptions, recorded in design §7:
+  `comment-truncated.zip` (read, as `zip` does; Go refuses),
+  `test-badbase.zip` and `test-baddirsz.zip` (refused, as `zip` does; Go
+  repairs), `utf8-osx.zip` (UTF-8 name, as Go; `zip` reads code page
+  437), and `dupdir.zip` and `zip-empty.zip` (names only: `zip::unzip()`
+  cannot extract them). The Info-ZIP corpus design §7 mentions is not
+  used (licence not established).
+- The hostile corpus goes past the five the Work line lists: also an
+  honest and a lying zip bomb, ZipCrypto, WinZip AES, zstd (method 93,
+  `_format` until Stage 6), duplicate names, a NUL in a name, a cut
+  DEFLATE stream, a broken local header and a header offset past the
+  data.
+- Deviation (2026-12-02): `alloc-failure.yaml` also runs on pull
+  requests labelled `full-ci` (the r-actions example runs it on a
+  schedule only). A new workflow cannot be dispatched before it is on
+  the default branch, and a temporary `pull_request:` trigger on this
+  pull request's first commit was lost to a GitHub Actions outage; a
+  `full-ci` pull request is the stage that changes the C most, so the
+  sweep runs where it matters, and weekly.
+- Deviation (2026-12-02): `reach-floor: 70` was set from the seed
+  corpus replayed locally through a coverage build (74% of
+  `zuar_zip.c`'s lines; Apple's clang has no libFuzzer). Raise it to a
+  little under what the scheduled runs report.
+- `DESCRIPTION` names The Go Authors as copyright holder of the Go
+  corpus, with `inst/COPYRIGHTS`.
+- The Get started vignette stays `eval = FALSE`: its input is written by
+  `archive_write()` (Stage 3).
 
 ## Stage 3 — ZIP extract and write
 

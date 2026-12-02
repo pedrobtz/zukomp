@@ -370,8 +370,9 @@ static void zkt_flush(void)
 
     /* Repeated flushes through the driver, at small chunks. */
     for (size_t c = 0; c < ZKT_N_CODECS; c++) {
-        if (zkt_codecs[c] == ZU_CODEC_LZ4_BLOCK) {
-            continue;
+        if (zkt_codecs[c] == ZU_CODEC_LZ4_BLOCK ||
+            zkt_codecs[c] == ZU_CODEC_SNAPPY_RAW) {
+            continue;   /* blocks: no ZU_CAN_FLUSH */
         }
         zkt_drive_opts o = zkt_defaults();
         o.in_chunk = 97;

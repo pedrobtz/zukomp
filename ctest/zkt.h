@@ -49,8 +49,8 @@ extern long zkt_failures;
         }                                                                  \
     } while (0)
 
-/* The seven codecs this build implements, in registration order. */
-#define ZKT_N_CODECS 7
+/* The nine codecs this build implements, in registration order. */
+#define ZKT_N_CODECS 9
 extern const zu_codec zkt_codecs[ZKT_N_CODECS];
 
 /* A growable byte vector for test outputs. */

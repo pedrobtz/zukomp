@@ -184,8 +184,11 @@ static void zkt_trailing(void)
     static const uint8_t junk[5] = { 'j', 'u', 'n', 'k', '!' };
     for (size_t c = 0; c < ZKT_N_CODECS; c++) {
         zu_codec codec = zkt_codecs[c];
-        if (codec == ZU_CODEC_IDENTITY || codec == ZU_CODEC_LZ4_BLOCK) {
-            continue;   /* no end of stream of their own */
+        if (codec == ZU_CODEC_IDENTITY || codec == ZU_CODEC_LZ4_BLOCK ||
+            codec == ZU_CODEC_SNAPPY_RAW || codec == ZU_CODEC_SNAPPY_FRAME) {
+            continue;   /* no end of stream of their own: snappy's framing
+                           format has none, so bytes after it are read as
+                           chunks (INVALID_DATA for this junk) */
         }
         zkt_bytes enc = {0}, got = {0};
         zkt_encode_ok(codec, text, N, &enc);
@@ -537,6 +540,13 @@ static void zkt_truncation(void)
             if (codec == ZU_CODEC_LZ4_BLOCK && st == ZU_OK) {
                 failed = got.n < N && memcmp(got.p, text, got.n) == 0;
             }
+            /* Nor has snappy's framing format: a prefix that stops on a
+               chunk boundary is a valid shorter stream (the empty one
+               included). The same rule: only a strict prefix. */
+            if (codec == ZU_CODEC_SNAPPY_FRAME && st == ZU_OK) {
+                failed = got.n < N &&
+                         (got.n == 0 || memcmp(got.p, text, got.n) == 0);
+            }
             ZKT_CHECK(failed);
             if (!failed) {
                 fprintf(stderr, "  codec %d prefix %zu of %zu: %s\n", (int) codec,
@@ -598,7 +608,7 @@ static void zkt_corruption(void)
     for (size_t c = 0; c < ZKT_N_CODECS; c++) {
         zu_codec codec = zkt_codecs[c];
         if (codec == ZU_CODEC_IDENTITY || codec == ZU_CODEC_DEFLATE_RAW ||
-            codec == ZU_CODEC_LZ4_BLOCK) {
+            codec == ZU_CODEC_LZ4_BLOCK || codec == ZU_CODEC_SNAPPY_RAW) {
             continue;    /* no checksum: a flip can decode to other bytes */
         }
         zkt_bytes enc = {0};

@@ -231,6 +231,12 @@ jobs:
         run: make -C ctest strict
       - name: ASan and UBSan
         run: make -C ctest asan CC=clang
+      # libzukomp.a's own compilation (#173): zukomp_static_api() over the
+      # archive's objects, with no R, plain and under ASan and UBSan.
+      - name: The static table, plain and under ASan and UBSan
+        run: |
+          make -C ctest static CC=clang
+          make -C ctest static-asan CC=clang
       # The thread contract of zukomp_api_v1 (#133, design 19): 8 threads
       # decoding and encoding zstd and lz4, each with states of its own,
       # under ThreadSanitizer; then the negative control, which shares one

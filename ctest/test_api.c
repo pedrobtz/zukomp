@@ -36,8 +36,8 @@ static void zkt_lookup(void)
         { "zstd", ZU_CODEC_ZSTD, 1 },
         { "lz4-frame", ZU_CODEC_LZ4_FRAME, 1 },
         { "lz4-block", ZU_CODEC_LZ4_BLOCK, 1 },
-        { "snappy-frame", ZU_CODEC_SNAPPY_FRAME, 0 },
-        { "snappy-raw", ZU_CODEC_SNAPPY_RAW, 0 }
+        { "snappy-frame", ZU_CODEC_SNAPPY_FRAME, 1 },
+        { "snappy-raw", ZU_CODEC_SNAPPY_RAW, 1 }
     };
     for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
         ZKT_CHECK(zu_codec_lookup(t[i].name) == t[i].codec);

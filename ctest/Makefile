@@ -3,6 +3,8 @@
 #   make -C ctest          build and run zkt_ctest
 #   make -C ctest strict   from clean, with warnings as errors
 #   make -C ctest asan     ASan + UBSan, in its own build directory
+#   make -C ctest static   zukomp_static_api() from the archive's objects
+#   make -C ctest static-asan   the same under ASan + UBSan
 #
 # It links the same sources the package compiles, under the same miniz, zstd
 # and lz4 defines as src/Makevars and fuzz/build.sh, so it tests the build
@@ -29,7 +31,8 @@ BUILD  := build
 BIN    := zkt_ctest
 SAN    :=
 
-INC    := -I$(SRC) -I../inst/include -I$(VEND)/miniz -I$(VEND)/zstd -I$(VEND)/lz4 -I. \
+INC    := -I$(SRC) -I../inst/include -I$(VEND)/miniz -I$(VEND)/zstd -I$(VEND)/lz4 \
+          -I$(VEND)/snappy -I. \
           -I../tools/zukomptest/src
 
 # src/Makevars' trim set. MINIZ_NO_ASSERT as well: the package sets it.
@@ -54,7 +57,7 @@ VFLAGS   := $(CFLAGS) $(SAN) -w $(INC)
 # The pure-C core: src/*.c minus the R glue (init.c, zu_whole.c,
 # zukomp_r.c, zukomp_api.c, zukomp_test.c), the same list as fuzz/build.sh.
 CORE   := zu_status zu_registry zu_buf zu_stream codec_identity \
-          codec_deflate zu_gzip zu_frames codec_zstd codec_lz4
+          codec_deflate zu_gzip zu_frames codec_zstd codec_lz4 codec_snappy
 TESTS  := test_main test_api test_roundtrip test_fixtures test_limits test_gzip \
           test_miniz test_threads
 
@@ -67,9 +70,10 @@ OWNOBJ  := $(patsubst %,$(BUILD)/%.o,$(CORE) $(TESTS))
 # directory, so two files of one name cannot collide.
 ZSTD_OBJ := $(foreach s,$(ZSTD_SRC),$(BUILD)/v_zstd_$(notdir $(patsubst %/,%,$(dir $(s))))_$(notdir $(s:.c=.o)))
 VENDOBJ  := $(BUILD)/v_miniz.o $(ZSTD_OBJ) \
-            $(patsubst %.c,$(BUILD)/v_lz4_%.o,$(notdir $(LZ4_SRC)))
+            $(patsubst %.c,$(BUILD)/v_lz4_%.o,$(notdir $(LZ4_SRC))) \
+            $(BUILD)/v_snappy.o
 
-.PHONY: all run strict asan tsan tsan-negative clean
+.PHONY: all run strict asan tsan tsan-negative static static-asan clean
 all: run
 
 # Rewritten, and so every object rebuilt, whenever the compiler or flags
@@ -101,6 +105,9 @@ $(foreach s,$(ZSTD_SRC),$(eval $(call zstd_rule,$(s))))
 
 $(BUILD)/v_lz4_%.o: $(VEND)/lz4/%.c $(STAMP)
 	$(CC) $(VFLAGS) $(LZ4_DEFS) -MMD -MP -c -o $@ $<
+
+$(BUILD)/v_snappy.o: $(VEND)/snappy/snappy.c $(STAMP)
+	$(CC) $(VFLAGS) -MMD -MP -c -o $@ $<
 
 -include $(wildcard $(BUILD)/*.d)
 
@@ -152,6 +159,47 @@ tsan-negative:
 	    exit 1; }
 	@echo "tsan-negative: ThreadSanitizer reported the shared-state race, as it must"
 
+# zukomp_static_api() from the archive's own compilation (#173): every
+# wrapper in src/archive/ (each includes zu_archive.h, then the real source)
+# and the archive's miniz, compiled as src/Makevars compiles libzukomp.a,
+# linked with ctest/test_static.c and nothing else. `static-asan` is the
+# same under ASan and UBSan.
+ARCH_SRC  := $(wildcard $(SRC)/archive/*.c)
+ARCH_DEFS := $(filter-out -DMINIZ_NO_ARCHIVE_APIS -DMINIZ_NO_ARCHIVE_WRITING_APIS \
+               -DMINIZ_NO_STDIO -DMINIZ_NO_TIME,$(MINIZ_DEFS)) -DMINIZ_NO_CLOCK \
+             $(ZSTD_DEFS) -DLZ4LIB_VISIBILITY= -DLZ4FLIB_VISIBILITY=
+SBUILD    := build-static
+SBIN      := zkt_static
+SOBJ      := $(patsubst $(SRC)/archive/%.c,$(SBUILD)/a_%.o,$(ARCH_SRC)) \
+             $(SBUILD)/a_miniz_zip.o $(SBUILD)/test_static.o
+
+$(SBUILD)/a_%.o: $(SRC)/archive/%.c
+	@mkdir -p $(SBUILD)
+	$(CC) $(VFLAGS) $(ARCH_DEFS) -fvisibility=hidden -c -o $@ $<
+
+$(SBUILD)/a_miniz_zip.o: $(VEND)/miniz/miniz.c
+	@mkdir -p $(SBUILD)
+	$(CC) $(VFLAGS) $(ARCH_DEFS) -fvisibility=hidden -c -o $@ $<
+
+$(SBUILD)/test_static.o: test_static.c
+	@mkdir -p $(SBUILD)
+	$(CC) -std=c99 $(CFLAGS) $(SAN) $(WARN) -I../inst/include -c -o $@ $<
+
+$(SBIN): $(SOBJ)
+	$(CC) $(CFLAGS) $(SAN) -pthread -o $@ $(SOBJ)
+
+static:
+	$(MAKE) $(SBIN)
+	./$(SBIN)
+
+static-asan:
+	$(MAKE) SBUILD=build-static-asan SBIN=zkt_static_asan \
+	  SAN='-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined' \
+	  zkt_static_asan
+	ASAN_OPTIONS=detect_leaks=$(if $(filter Darwin,$(shell uname -s)),0,1):abort_on_error=1 \
+	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ./zkt_static_asan
+
 clean:
 	rm -rf build build-asan build-tsan build-tsan-neg zkt_ctest zkt_ctest_asan \
-	  zkt_ctest_tsan zkt_ctest_tsan_neg tsan-negative.log *.dSYM
+	  zkt_ctest_tsan zkt_ctest_tsan_neg tsan-negative.log *.dSYM \
+	  build-static build-static-asan zkt_static zkt_static_asan

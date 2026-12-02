@@ -50,6 +50,29 @@ jobs:
       # one; a pull request stops at the first, for a fast red.
       keep-going: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
+  # The Compound File reader (src/core/zuar_cfb.c, roadmap Stage 4) under
+  # the same engine, with the oracle tools/fuzz/cfb.c states. fuzz.yml takes
+  # one harness per call, so each reader is its own job; the corpus cache is
+  # keyed by the harness, so the two campaigns stay apart. The reader is
+  # zuarchive's own C with no dependency, so nothing is fetched.
+  fuzz-cfb:
+    uses: pedrobtz/r-actions/.github/workflows/fuzz.yml@v1
+    with:
+      harness: tools/fuzz/cfb.c
+      sources: src/core/zuar_cfb.c
+      cflags: -g -O1 -fno-omit-frame-pointer -Isrc/core
+      # The test fixtures: the Compound Files (the trees in both versions,
+      # zuxlsx's OLE2 files, the hostile ones) and everything else.
+      seed-corpus: tests/testthat/fixtures
+      dictionary: tools/fuzz/cfb.dict
+      profile: auto
+      max-total-time: ${{ github.event_name == 'schedule' && 1800 || 300 }}
+      # The seeds alone reach 80% of zuar_cfb.c's lines (2026-12-02, a
+      # local replay through a coverage build); the rest is mostly the
+      # path route, which an input in memory never takes.
+      reach-floor: 75
+      keep-going: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+
   # A red scheduled run otherwise notifies only whoever last edited the cron
   # line: one issue per distinct finding, labelled fuzz.
   report:
@@ -66,3 +89,17 @@ jobs:
       key: ${{ needs.fuzz.outputs.finding-key }}
       details: ${{ needs.fuzz.outputs.report }}
       findings: ${{ needs.fuzz.outputs.findings }}
+
+  report-cfb:
+    needs: fuzz-cfb
+    if: ${{ always() && github.event_name == 'schedule' && needs.fuzz-cfb.result != 'skipped' }}
+    permissions:
+      issues: write
+    uses: pedrobtz/r-actions/.github/workflows/report.yml@v1
+    with:
+      name: fuzz-cfb
+      result: ${{ needs.fuzz-cfb.result }}
+      finding: ${{ needs.fuzz-cfb.outputs.finding }}
+      key: ${{ needs.fuzz-cfb.outputs.finding-key }}
+      details: ${{ needs.fuzz-cfb.outputs.report }}
+      findings: ${{ needs.fuzz-cfb.outputs.findings }}

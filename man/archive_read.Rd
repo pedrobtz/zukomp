@@ -35,6 +35,12 @@ returned.
 
 A name that more than one member carries is refused: ZIP readers
 disagree on which of them it means, so zuarchive reads none.
+
+In a Compound File, \code{name} is a stream's path as \code{\link[=archive_list]{archive_list()}} shows
+it, root entry first. A storage reads as \code{raw(0)}. The format compares
+names without regard to case, so two paths that differ only in the case
+of ASCII letters are one name, and reading either is refused. The
+stream's sector chain is checked whole before its first byte is read.
 }
 \section{Conditions}{
 
@@ -45,12 +51,18 @@ of \code{\link[=archive_list]{archive_list()}}, and:
 \item \code{zuarchive_error_crc}: the member's bytes do not match its CRC-32.
 \item \code{zuarchive_error_malformed}: the member's data is corrupt, ends early,
 does not decode to the declared size, or lies outside its bounds; or
-more than one member has that name.
+more than one member has that name. For a Compound File, the stream's
+sector chain is broken or shorter than its size.
 \item \code{zuarchive_error_encrypted}: the member is encrypted.
 \item \code{zuarchive_error_format}: the member is compressed with a method other
 than stored or DEFLATE (zstd among them), or, for \code{as = "text"}, is not
 UTF-8 text; or \code{as} is neither \code{"raw"} nor \code{"text"}.
 \item \code{zuarchive_error_limit}: \code{max_member} or \code{max_ratio} is exceeded.
+}
+
+\code{archive_read()} and \code{archive_stream()} read ZIP and Compound File
+handles; a tar handle raises \code{zuarchive_error_format}.
+\itemize{
 \item \code{zuarchive_error_path}: \code{name} is not a single non-empty string.
 }
 

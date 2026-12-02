@@ -411,3 +411,170 @@ traversal(
 # elsewhere.
 traversal("windows-device.zip", list(zip_member("aux.c", evil)))
 traversal("windows-trailing.zip", list(zip_member("a./b", evil)))
+
+# ---- Compound File read (roadmap Stage 4) ---------------------------------
+
+# The tests' Compound File writer (cfb_build() and the field helpers), from
+# zuxlsx's helper-cfb.R, extended to nested storages; test-cfb.R checks
+# everything it writes against Python's olefile.
+source(file.path("tests", "testthat", "helper-cfbbuild.R"))
+dir.create(file.path(out, "cfb"), showWarnings = FALSE)
+
+# v3-tree.cfb and v4-tree.cfb: one tree, written in each version ([MS-CFB]
+# 2.2: 512- and 4096-byte sectors), so the two are spec-equivalent inputs.
+# Streams of every size class around the mini sector (64 bytes) and the
+# cutoff (4096); names with control characters (as Office's
+# "\005SummaryInformation"), outside ASCII and outside the BMP (a surrogate
+# pair); storages nested six deep, one empty, one with a modified time.
+local({
+  set.seed(20261203)
+  rnd <- function(n) as.raw(sample.int(256, n, replace = TRUE) - 1L)
+  tree <- list(
+    "WordDocument" = rnd(10000),
+    "\001CompObj" = rnd(100),
+    "\005SummaryInformation" = rnd(4096),
+    "empty" = raw(0),
+    "one" = rnd(1),
+    "mini63" = rnd(63),
+    "mini64" = rnd(64),
+    "mini65" = rnd(65),
+    "below-cutoff" = rnd(4095),
+    "above-cutoff" = rnd(4097),
+    "ObjectPool" = cfb_storage(
+      mtime = as.POSIXct("2026-12-02 12:34:56", tz = "UTC")
+    ),
+    "ObjectPool/_1234/\001Ole" = rnd(20),
+    "ObjectPool/_1234/Contents" = rnd(5000),
+    "Empty storage" = cfb_storage(),
+    "\u00dcn\u00efc\u00f6d\u00e9 \u2713" = rnd(10),
+    "key \U0001F511" = rnd(7),
+    "\u65e5\u672c\u8a9e" = rnd(30),
+    "d1/d2/d3/d4/d5/d6/leaf" = rnd(3)
+  )
+  for (v in 3:4) {
+    write_fixture(
+      cfb_build(tree, version = v),
+      sprintf("v%d-tree.cfb", v),
+      dir = file.path(out, "cfb")
+    )
+  }
+})
+
+# The hostile Compound Files, in hostile/: each built by cfb_build() and
+# then given one wrong field, named in its comment; test-hostile.R asserts
+# the subclass each is refused with, and where the reader refuses it
+# (listing, or reading one stream).
+local({
+  set.seed(20261204)
+  rnd <- function(n) as.raw(sample.int(256, n, replace = TRUE) - 1L)
+  hostile_cfb <- function(bytes, name) {
+    write_fixture(bytes, name, dir = file.path(out, "hostile"))
+  }
+  # "big": 10200 bytes, 20 regular sectors; "a" (300 bytes) and "b" (200)
+  # in the mini stream, a in mini sectors 0-4.
+  base <- cfb_build(list(big = rnd(10200), a = rnd(300), b = rnd(200)))
+  big <- cfb_entry_at(base, "big")
+  start <- cfb_le32(base, big + 0x74)
+
+  # cfb-fat-loop.cfb: big's first sector chains to itself in the FAT.
+  hostile_cfb(
+    cfb_put32(base, cfb_fat_at(base, start), start),
+    "cfb-fat-loop.cfb"
+  )
+  # cfb-fat-past-eof.cfb: big's second sector is 100000, past the file.
+  hostile_cfb(
+    cfb_put32(base, cfb_fat_at(base, start + 1), 100000),
+    "cfb-fat-past-eof.cfb"
+  )
+  # cfb-dir-loop.cfb: the directory's sector chains to itself.
+  dir <- cfb_le32(base, 0x30)
+  hostile_cfb(cfb_put32(base, cfb_fat_at(base, dir), dir), "cfb-dir-loop.cfb")
+  # cfb-truncated.cfb: the file cut 100 bytes into big's last sector, so
+  # that sector is not whole.
+  last <- length(base) / 512 - 1
+  hostile_cfb(base[seq_len(last * 512 + 100)], "cfb-truncated.cfb")
+  # cfb-minifat-cycle.cfb: a's first mini sector chains to itself.
+  hostile_cfb(
+    cfb_put32(base, cfb_minifat_at(base, 0), 0),
+    "cfb-minifat-cycle.cfb"
+  )
+  # cfb-minifat-past.cfb: a's first mini sector chains to mini sector
+  # 100000, past the mini stream.
+  hostile_cfb(
+    cfb_put32(base, cfb_minifat_at(base, 0), 100000),
+    "cfb-minifat-past.cfb"
+  )
+  # cfb-mini-short.cfb: the root entry's size (the mini stream's) cut to
+  # 320 bytes, so b's mini sectors (5-8) lie past it.
+  root <- cfb_entry_at(base, "Root Entry")
+  hostile_cfb(cfb_put32(base, root + 0x78, 320), "cfb-mini-short.cfb")
+  # cfb-size-chain.cfb: big declares two sectors more than its chain has.
+  hostile_cfb(
+    cfb_put32(base, big + 0x78, 10200 + 2 * 512),
+    "cfb-size-chain.cfb"
+  )
+  # cfb-size-file.cfb: big declares more bytes than the file holds.
+  hostile_cfb(
+    cfb_put32(base, big + 0x78, length(base) + 1),
+    "cfb-size-file.cfb"
+  )
+  # cfb-tree-loop.cfb: big's right sibling id is big itself.
+  big_id <- cfb_entry_id(base, big)
+  hostile_cfb(cfb_put32(base, big + 0x48, big_id), "cfb-tree-loop.cfb")
+  # cfb-tree-range.cfb: big's right sibling id is past the directory.
+  hostile_cfb(cfb_put32(base, big + 0x48, 5000), "cfb-tree-range.cfb")
+  # cfb-tree-root.cfb: big's right sibling is the root entry, id 0.
+  hostile_cfb(cfb_put32(base, big + 0x48, 0), "cfb-tree-root.cfb")
+  # cfb-duplicate.cfb: b renamed "A", the same name as "a" once
+  # upper-cased ([MS-CFB] 2.6.4 compares names that way).
+  b <- cfb_entry_at(base, "b")
+  dup <- base
+  dup[b + 1] <- charToRaw("A")
+  hostile_cfb(dup, "cfb-duplicate.cfb")
+  # cfb-nul-name.cfb: big's name is "b\0g".
+  nul <- base
+  nul[big + 3] <- as.raw(0)
+  hostile_cfb(nul, "cfb-nul-name.cfb")
+  # cfb-slash-name.cfb: big's name is "b/g", which [MS-CFB] 2.6.1
+  # forbids and which would read as a path.
+  slash <- base
+  slash[big + 3] <- charToRaw("/")
+  hostile_cfb(slash, "cfb-slash-name.cfb")
+  # cfb-byte-order.cfb: the byte order mark is 0xFFFF, not 0xFFFE.
+  bom <- base
+  bom[0x1D:0x1E] <- as.raw(c(0xFF, 0xFF))
+  hostile_cfb(bom, "cfb-byte-order.cfb")
+  # cfb-version.cfb: major version 5.
+  version <- base
+  version[0x1B] <- as.raw(5)
+  hostile_cfb(version, "cfb-version.cfb")
+  # cfb-root-type.cfb: the first directory entry is a storage, not the
+  # root.
+  rtype <- base
+  rtype[root + 0x43] <- as.raw(1)
+  hostile_cfb(rtype, "cfb-root-type.cfb")
+  # cfb-fat-count.cfb: the header counts 1000000 FAT sectors.
+  hostile_cfb(cfb_put32(base, 0x2C, 1e6), "cfb-fat-count.cfb")
+
+  # cfb-entry-twice.cfb: storage t's child is s's child too, an entry
+  # with two parents.
+  two <- cfb_build(list("s/x" = rnd(10), "t/y" = rnd(10)))
+  x_id <- cfb_entry_id(two, cfb_entry_at(two, "x"))
+  hostile_cfb(
+    cfb_put32(two, cfb_entry_at(two, "t") + 0x4C, x_id),
+    "cfb-entry-twice.cfb"
+  )
+  # cfb-v4-size-high.cfb: a version 4 stream whose size's high 32 bits
+  # are 1 ([MS-CFB] 2.6.3: in version 4 they count), more than the file.
+  v4 <- cfb_build(list(s = rnd(100)), version = 4L)
+  hostile_cfb(
+    cfb_put32(v4, cfb_entry_at(v4, "s") + 0x7C, 1),
+    "cfb-v4-size-high.cfb"
+  )
+})
+
+# cfb/zuxlsx/: zuxlsx's OLE2 fixtures, copied unmodified from
+# pedrobtz/zuxlsx@ffcb83de9ce9ea9784057e3a3b15819811cc1c97
+# (tests/testthat/fixtures/ole2/, MIT, same maintainer), as design section
+# 7 asks. Not regenerated here: two are made by msoffcrypto-tool with a
+# random salt. PROVENANCE says how each was made.

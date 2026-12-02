@@ -184,6 +184,26 @@ R:
   (3) or macOS (19), the MS-DOS directory attribute for hosts 0, 11 and
   14, and a name ending in `/` is a directory. `encrypted` is flag bit 0
   or 6, or method 99.
+  *Decided 2026-12-02 (Stage 4), Compound File:* one row per storage and
+  stream, the root entry excepted, in pre-order: each storage's children
+  in the order of its red-black tree ([MS-CFB] 2.6.4, by length of the
+  UTF-16 name, then by the upper-cased names), each storage followed at
+  once by what it holds. `name` is the path from the root entry's own
+  stored name, joined with `/` ("Root Entry/WordDocument"), each
+  component decoded from UTF-16LE (an unpaired surrogate becomes
+  U+FFFD). A storage is a `"directory"` with size 0; a stream is a
+  `"file"` with its declared size (version 3 ignores the high 32 bits,
+  as [MS-CFB] 2.6.3 says; in version 4 they count). `compressed` equals
+  `size`, `method` is `"stored"`, `encrypted` is `FALSE` (an encrypted
+  Office document is ordinary streams to the container), and `mtime` is
+  the entry's modified time (a FILETIME, UTC), `NA` when it is zero. A
+  name that is empty, or holds U+0000 or `/` (which [MS-CFB] 2.6.1
+  forbids, and which would break the path), is `_path`; a name length
+  that is odd or outside 2 to 64 bytes is `_malformed`. A directory
+  entry reached twice through sibling or child ids, an id past the
+  directory, or a sibling of a type other than storage or stream is
+  `_malformed`, so a cycle in the tree is refused rather than skipped
+  (stricter than zuxlsx's `cfb.c`, which skipped sibling cycles).
 - `archive_read(z, name, as = "raw")`: a raw vector, or a string when
   `as = "text"`.
   *Decided 2026-12-02 (Stage 2):* `name` is compared byte for byte with
@@ -207,16 +227,34 @@ R:
   error, an interrupt or an allocation failure frees everything and the
   handle reads again at once; a callback that releases its handle does
   not stop the stream, whose bytes the call itself keeps protected.
+  *Decided 2026-12-02 (Stage 4), Compound File:* names are matched byte
+  for byte as for ZIP. [MS-CFB] 2.6.4 compares names case-insensitively,
+  so two paths equal once ASCII letters are folded are one name: reading
+  either is `_malformed`, as a repeated ZIP name is. A storage reads as
+  `raw(0)` and streams nothing. A stream's whole sector chain is
+  checked before the first byte is handed over (every sector in range
+  and in the file, no sector twice, the chain long enough for the
+  declared size, and for a mini stream every mini sector inside the
+  mini stream's declared size), so a broken chain is `_malformed` with
+  `delivered = 0` and the callback is never called.
 - *Decided 2026-12-02 (Stage 2):* the readers' argument refusals: `z`
   not a handle, or `callback` not a function, is `zuarchive_error` (no
   subclass); a handle of a format this version does not read yet (tar
-  until Stage 5, CFB until Stage 4) is `_format`; `name` not a single
+  until Stage 5; CFB until Stage 4, and for extraction still, see
+  `archive_extract()`) is `_format`; `name` not a single
   non-`NA`, non-empty string is `_path`; `as` other than `"raw"` or
   `"text"` is `_format`; `chunk_size` not a whole number from 1 to
   `.Machine$integer.max` is `_limit` with `limit = "chunk_size"`.
 - `archive_extract(x, exdir, members = NULL)`: the paths written.
-  *Decided 2026-12-02 (Stage 3):* ZIP only, until Stages 4 and 5 add CFB and
-  tar; another format's handle is `_format`. `x` is a
+  *Decided 2026-12-02 (Stage 3):* ZIP only, until Stage 5 adds tar;
+  another format's handle is `_format`. *Decided 2026-12-02 (Stage 4):*
+  a Compound File handle stays `_format` for extraction. Its names are
+  UTF-16 and may hold control characters (`\001CompObj`,
+  `\005SummaryInformation` are in every Office file), which Windows
+  cannot create as file names and which the path rules below do not
+  cover; mapping them is a design question for a later version, not a
+  default to pick here. `archive_read()` and `archive_stream()` reach
+  every stream. `x` is a
   handle or what `archive_open()` takes; `members` is `NULL` (all) or
   names matched byte for byte as `archive_read()` matches them (an
   unknown name is `_not_found`, a repeated or `NA` one `_path`). `exdir`
@@ -289,6 +327,14 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   `NA`, `NaN`, zero-length, non-numeric, infinite, fractional where
   whole, and out-of-range values are refused with `_limit`. No "no
   limit" value: a caller who wants none passes the upper bound.
+  *Decided 2026-12-02 (Stage 4), on a Compound File:* `max_entries`
+  counts the rows `archive_list()` returns (storages and streams, not
+  the root entry or unused entries); `max_name` the bytes of the UTF-8
+  path, root entry's name included; `max_total` the sum of the streams'
+  declared sizes; `max_member` the declared size of the stream read.
+  All are checked at open, as for ZIP, except `max_member`, checked
+  before the stream's first byte. `max_ratio` does not apply: nothing is
+  compressed.
 - **Paths:** extraction refuses `..` components, absolute paths, drive
   letters, NUL bytes and backslashes treated as separators; symlinks
   and hard links in tar are refused unless asked for, and never point
@@ -356,6 +402,20 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   are the ones used. A failed allocation in the
   reader is an error with the message "zuarchive: out of memory"
   (no subclass, like R's own).
+- *Decided 2026-12-02 (Stage 4), the Compound File reader:*
+  `src/core/zuar_cfb.c`, adapted from `zuxlsx`'s `src/cfb.c`
+  (ffcb83de). A path and a raw vector go through the same reader, one
+  `read_at()` over a memory buffer or a `FILE *`. At open: the header
+  (signature, byte order, version 3 with 512-byte sectors or 4 with
+  4096, mini sector shift 6, cutoff 4096), the DIFAT and FAT, the
+  directory chain, the mini-FAT chain (a start of `FREESECT` means
+  none) and the root entry's chain, which holds the mini stream; each
+  chain walked once with a bitmap, so a loop or a sector past the file
+  is `_malformed`. The root entry must be type 5, the mini stream's size
+  no larger than the file; each stream's declared size no larger than
+  the file. A sector the bytes do not wholly hold is unreadable: a
+  truncated last sector is not padded with zeros. A stream's child id
+  is ignored.
 
 ## 7. Testing and validation
 
@@ -411,11 +471,37 @@ differs, and why:
 - The Info-ZIP corpus is not used: its licence terms for redistribution
   were not established; the Go corpus and the hostile fixtures cover its
   cases (ZIP64, data descriptors, extra-field times, prefixes).
+- *Decided 2026-12-02 (Stage 4), the Compound File read oracle's listed
+  differences.* Every file under `fixtures/cfb/` (the two trees and
+  `zuxlsx`'s five) is listed and read by Python's `olefile` 0.47 with
+  `raise_defects = DEFECT_INCORRECT` and compared entry by entry: name,
+  type, size, time and bytes. They agree on all; the one stream
+  `olefile` refuses (`EncryptionInfo` in `encrypted-agile.xlsx`, under
+  the cutoff but in regular sectors) zuarchive refuses too. Each hostile
+  `cfb-*.cfb` is offered to `olefile` as well; it refuses all but six,
+  which it reads around, where zuarchive refuses:
+  `cfb-dir-loop.cfb`, `cfb-fat-loop.cfb` and `cfb-minifat-cycle.cfb`
+  (`olefile` reads as many sectors as the size needs and does not
+  notice the chain loops back); `cfb-fat-count.cfb` (it trusts the
+  DIFAT over the header's FAT count); `cfb-nul-name.cfb` and
+  `cfb-slash-name.cfb` (it accepts the characters [MS-CFB] 2.6.1
+  forbids). `olefile` is installed from apt in the coverage job, the
+  one job that requires it (`ZUARCHIVE_SYSTEM_TOOLS=required`);
+  elsewhere the comparison is skipped with the reason.
 - The fuzz harness, `tools/fuzz/zip.c`, runs under libFuzzer through
   r-actions' `fuzz.yml` (the portfolio's required `fuzz` check) rather
   than `zufuzz`; its oracle is as above plus: what is delivered matches the declared size and CRC
   computed independently, never exceeds the declared size, and two
   chunkings agree.
+  *Decided 2026-12-02 (Stage 4):* `tools/fuzz/cfb.c`, a second job of
+  the same workflow, whose oracle is: every status from the set the
+  reader may return; each path well-formed UTF-8 starting with the root
+  name; a storage's size 0 and a stream's no larger than the input;
+  `find` agreeing with the case-folded duplicate rule; three chunkings
+  (whole, 1 byte, 61 bytes) delivering the same bytes, exactly the
+  declared size on success and none on `_malformed`; the total within
+  `max_total`; and `max_entries` and `max_total`, reopened at the found
+  count and one below it, passing and refusing.
 
 ## 8. Relationship to `zumime`
 

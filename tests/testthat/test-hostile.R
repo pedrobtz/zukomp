@@ -7,7 +7,7 @@
 test_that("every hostile fixture is covered here", {
   expect_setequal(
     list.files(test_path("fixtures", "hostile")),
-    names(hostile_cases)
+    c(names(hostile_cases), names(hostile_cfb_cases))
   )
 })
 
@@ -318,5 +318,65 @@ test_that("the fuzz inputs whose short member overran are refused with whole chu
       expect_identical(err$delivered, as.double(length(got)), info = info)
       expect_identical(length(got) %% size, 0, info = info)
     }
+  }
+})
+
+# ---- Compound File (roadmap Stage 4) ----------------------------------
+
+test_that("every hostile Compound File is refused with its subclass", {
+  for (file in names(hostile_cfb_cases)) {
+    case <- hostile_cfb_cases[[file]]
+    for (src in list(hostile(file), read_bytes(hostile(file)))) {
+      z <- archive_open(src, format = "cfb")
+      if (case$list != "ok") {
+        expect_error(
+          archive_list(z),
+          class = paste0("zuarchive_error_", case$list),
+          info = file
+        )
+        # Every reader walks the whole tree first.
+        expect_error(
+          archive_read(z, "Root Entry/a"),
+          class = paste0("zuarchive_error_", case$list),
+          info = file
+        )
+        next
+      }
+      l <- archive_list(z)
+      member <- paste0("Root Entry/", case$member)
+      expect_true(member %in% l$name, info = file)
+      out <- "untouched"
+      err <- expect_error(
+        out <- archive_read(z, member),
+        class = paste0("zuarchive_error_", case$read),
+        info = file
+      )
+      expect_identical(out, "untouched", info = file)
+      expect_identical(err$member, member)
+      # The damage is to one stream: another still reads, whole.
+      intact <- paste0("Root Entry/", case$intact)
+      expect_length(
+        archive_read(z, intact),
+        l$size[l$name == intact]
+      )
+    }
+  }
+})
+
+test_that("olefile refuses the hostile Compound Files too, but for those design section 7 lists", {
+  # The reference reader's view of the corpus: each file is broken by its
+  # account as well as zuarchive's, so the fixtures test what they say.
+  # Where olefile reads on, it hands back bytes it never checked (a chain
+  # that loops is read round the loop) or names zuarchive refuses; design
+  # section 7 lists these.
+  python <- olefile_python()
+  olefile_reads <- c(
+    "cfb-dir-loop.cfb", "cfb-fat-count.cfb", "cfb-fat-loop.cfb",
+    "cfb-minifat-cycle.cfb", "cfb-nul-name.cfb", "cfb-slash-name.cfb"
+  )
+  for (file in names(hostile_cfb_cases)) {
+    got <- olefile_read(hostile(file), python, md5 = TRUE)
+    refused <- is.null(got) || any(vapply(got$data, is.null, NA))
+    expect_identical(refused, !file %in% olefile_reads, info = file)
   }
 })

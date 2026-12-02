@@ -68,6 +68,9 @@ path or names a file; \code{members} is not a character vector without \code{NA}
 or repeated names.
 \item \code{zuarchive_error_not_found}: a name in \code{members} is no member of the
 archive.
+\item \code{zuarchive_error_format}: the archive is not a ZIP. Compound File
+stream names may hold control characters that some file systems
+cannot store, so this version reads them with \code{\link[=archive_read]{archive_read()}} only.
 }
 
 A failure to create a directory or write a file raises \code{zuarchive_error}

@@ -109,3 +109,73 @@ overrun-36ab11511eaa.zip  1 member, 6 bytes declared      767421b9d9e530de17397d
 overrun-c0d644c47c17.zip  1 member, 1 byte declared       5d69363cc6642cb27dd829c5475b45de
 overrun-d53858b7239e.zip  1 member, 3 bytes declared      70642d6f6ce284fe845d46419ad3f1cc
 overrun-f6fb67d7cebf.zip  1 member, 4 bytes declared      1bff63c1e15aa526964db22a2cd5e1ed
+
+
+cfb/
+----
+
+The Compound File corpus (roadmap Stage 4). v3-tree.cfb and v4-tree.cfb
+hold the same tree of storages and streams, written in version 3 (512-byte
+sectors) and version 4 (4096-byte sectors) by
+tests/testthat/helper-cfbbuild.R from set.seed(20261203); make-fixtures.R
+lists the tree: nested storages, mini and regular streams on both sides of
+the 4096-byte cutoff, empty ones, non-ASCII and control-character names,
+and modification times. test-cfb.R reads both against olefile.
+
+file         made by                                      md5
+-----------  -------------------------------------------  --------------------------------
+v3-tree.cfb  builder, version 3                           7c80746bec4d6f81bf2b016f2114e1ac
+v4-tree.cfb  builder, version 4                           7eea9e9069a9b052e4a0ac7f802fa2e3
+
+cfb/zuxlsx/ holds zuxlsx's OLE2 fixtures, copied unmodified from
+pedrobtz/zuxlsx at commit ffcb83de9ce9ea9784057e3a3b15819811cc1c97
+(tests/testthat/fixtures/ole2/; MIT, same maintainer and copyright
+holder). Not regenerated here. Three are written by zuxlsx's
+tools/make-ole2.R. The two encrypted ones are written by msoffcrypto-tool
+6.0.0, a writer that is not this package's, with a random salt, so they
+cannot be remade byte for byte; zuxlsx's ole2/README.md gives the
+commands. encrypted-agile.xlsx keeps a 293-byte stream in regular
+sectors with no mini stream, which [MS-CFB] 2.6.3 does not allow; olefile
+refuses that stream too (test-cfb.R).
+
+file                             made by                    md5
+-------------------------------  -------------------------  --------------------------------
+encrypted-agile.xlsx             zuxlsx tools/make-ole2.R   c1ad4f8d6e288ecf4855257edc075c12
+legacy.xls                       zuxlsx tools/make-ole2.R   0d5f53cbc4954e866bb514d30386c835
+two-sheets-encrypted-utf16.xlsx  msoffcrypto-tool 6.0.0     b369f8a08515c16a176e5bb1b0155640
+two-sheets-encrypted.xlsx        msoffcrypto-tool 6.0.0     b415f6407d93f62eb1516db6fe2c58f0
+unknown-ole2.bin                 zuxlsx tools/make-ole2.R   36451d33e7d3eb9321db9a3f2e407787
+
+
+hostile/cfb-*.cfb
+-----------------
+
+The hostile Compound Files (roadmap Stage 4, design section 6): each is
+built by helper-cfbbuild.R from set.seed(20261204) and then given one
+wrong field, which make-fixtures.R names. test-hostile.R asserts the
+subclass each raises and whether listing or reading one stream refuses
+it.
+
+file                   wrong field                                  md5
+---------------------  -------------------------------------------  --------------------------------
+cfb-byte-order.cfb     byte order mark 0xFFFF                       568894c900f7082e4c29702499500aea
+cfb-dir-loop.cfb       directory sector chains to itself            3a7d034f6174fc0ce2627824f7c567e8
+cfb-duplicate.cfb      two names equal once ASCII case is folded    09aed1d5a31fca377aa301bbc0d67cd0
+cfb-entry-twice.cfb    one entry child of two storages              10f61ada8ebcbe97d7884ae03669d4d7
+cfb-fat-count.cfb      header counts 1000000 FAT sectors            e4cfa3631060e59024df2472271b3380
+cfb-fat-loop.cfb       stream's first sector chains to itself       3f9da2bf390523faba6b032f28f75ae7
+cfb-fat-past-eof.cfb   stream's second sector past the file         89edea8670d2768784ca39e005527e90
+cfb-mini-short.cfb     mini stream size cut inside a stream         a330dfa78592dd46505e134af6dbf813
+cfb-minifat-cycle.cfb  mini sector chains to itself                 d5c7911bd50d1b5401746b102b88acc1
+cfb-minifat-past.cfb   mini sector chains past the mini stream      7beb865a34622fd77f11635bee0625dc
+cfb-nul-name.cfb       a NUL inside a name                          32f1bf347b6e9339b3ad1b6ac0ab6572
+cfb-root-type.cfb      first entry a storage, not the root          72d7bc9c01f22f554bb4c94960430da9
+cfb-size-chain.cfb     stream declares more than its chain holds    8fc1d6fa775fb90b2ed16aa71c2fe7ed
+cfb-size-file.cfb      stream declares more than the file holds     c2ecfd280c55b5476cf3bbb5e7136a6c
+cfb-slash-name.cfb     a "/" inside a name                          3d611c4a0e3e9f6c51c14f8b94d57a0e
+cfb-tree-loop.cfb      an entry its own right sibling               f20fe2eaf83889f994991dc95ff8aecd
+cfb-tree-range.cfb     a sibling id past the directory              177356f0d2272858b9f5882f375eda6a
+cfb-tree-root.cfb      a sibling id naming the root entry           c0bea015c4f2784e0e7fd5ea5d5247f8
+cfb-truncated.cfb      file cut inside a stream's last sector       874022d0b670557efd844ad607e2339a
+cfb-v4-size-high.cfb   version 4 size with high 32 bits set         91fcce18ab54ae4f40eaf0bcfc0669eb
+cfb-version.cfb        major version 5                              df950815f3eaed127adc374404970c51

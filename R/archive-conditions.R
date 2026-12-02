@@ -88,8 +88,10 @@ abort_status <- function(
   path = NA_character_,
   call = sys.call(-1L),
   member = NULL,
-  delivered = NULL
+  delivered = NULL,
+  format = "zip"
 ) {
+  cfb <- identical(format, "cfb")
   errors <- zuarchive_codes()
   errors <- errors[startsWith(names(errors), "ZUAR_E_")]
   name <- names(errors)[match(status, errors)]
@@ -158,10 +160,20 @@ abort_status <- function(
       paste0(
         "Cannot read ",
         what,
-        ": it is malformed (a truncated or ",
-        "inconsistent central directory, overlapping or out-of-bounds ",
-        "members, or compressed data that does not decode to the size ",
-        "declared)."
+        if (cfb) {
+          paste0(
+            ": it is malformed (a header the format does not allow, a ",
+            "sector chain that loops or leaves the file, a directory tree ",
+            "that is not a tree, or a size its sectors cannot hold)."
+          )
+        } else {
+          paste0(
+            ": it is malformed (a truncated or ",
+            "inconsistent central directory, overlapping or out-of-bounds ",
+            "members, or compressed data that does not decode to the size ",
+            "declared)."
+          )
+        }
       )
     ),
     ZUAR_E_ENCRYPTED = abort(
@@ -202,13 +214,19 @@ abort_status <- function(
         shown,
         " is named ",
         encodeString(member, quote = "\""),
+        if (cfb) " (names differing only in case are one name)",
         "; readers disagree on which ",
         "one that name means, so zuarchive reads neither."
       )
     ),
     ZUAR_E_NAME = abort(
       "path",
-      paste0("A member name in ", shown, " contains a NUL byte.")
+      paste0(
+        "A member name in ",
+        shown,
+        if (cfb) " is empty or contains a NUL character or a \"/\"." else
+          " contains a NUL byte."
+      )
     ),
     ZUAR_E_PATH = abort(
       "path",

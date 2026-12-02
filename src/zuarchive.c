@@ -26,6 +26,7 @@
 #include <R_ext/Rdynload.h>
 #include <R_ext/Visibility.h>
 
+#include "core/zuar_cfb.h"
 #include "core/zuar_core.h"
 #include "core/zuar_path.h"
 #include "core/zuar_zip.h"
@@ -280,14 +281,15 @@ SEXP zuarchive_miniz_version(void)
     return out;
 }
 
-/* ---- ZIP reading (roadmap Stage 2) -----------------------------------
+/* ---- ZIP and Compound File reading (roadmap Stages 2 and 4) ----------
  *
- * Each call opens a zuar_zip over the handle's bytes, does its work and
- * closes it, so no reader, descriptor or buffer outlives the call. The work
- * runs under R_UnwindProtect: when R leaves it by a jump (an allocation
- * failing, the archive_stream() callback raising an error, a user
- * interrupt) zip_cleanup() still closes the reader, and zuar_zip owns every
- * buffer its stream uses, so nothing leaks. Statuses go back to R, which
+ * Each call opens a reader over the handle's bytes (a zuar_zip, or a
+ * zuar_cfb for a Compound File handle), does its work and closes it, so no
+ * reader, descriptor or buffer outlives the call. The work runs under
+ * R_UnwindProtect: when R leaves it by a jump (an allocation failing, the
+ * archive_stream() callback raising an error, a user interrupt)
+ * zip_cleanup() still closes the reader, and each reader owns every buffer
+ * its stream uses, so nothing leaks. Statuses go back to R, which
  * raises the conditions after C has let go of everything.
  *
  * A memory handle's raw vector is PROTECTed for the whole call: the
@@ -302,6 +304,7 @@ typedef struct {
     SEXP rho;      /* the environment the callback is called from */
     size_t chunk;
     zuar_zip *zip;
+    zuar_cfb *cfb; /* a Compound File handle's reader, instead of zip */
     zuar_status status;
     uint64_t delivered;
 } zip_call;
@@ -316,14 +319,21 @@ static SEXP handle_raw(SEXP x)
     return R_ExternalPtrProtected(x);
 }
 
-static zuar_status zip_open_handle(zip_call *c)
+/* Opens the handle's reader: a zuar_zip when the handle reads ZIP, or, with
+ * cfb set, a zuar_cfb when it reads Compound File. Any other format is
+ * ZUAR_E_ARG: R refuses it first. */
+static zuar_status reader_open(zip_call *c, int cfb)
 {
     zuar_handle *h = handle_get(c->handle);
+    const unsigned char *mem = NULL;
+    const char *path = NULL;
+    size_t len = 0;
 
     if (h == NULL) {
         return ZUAR_E_CLOSED;
     }
-    if (h->format != ZUAR_FORMAT_ZIP) {
+    if (h->format != ZUAR_FORMAT_ZIP &&
+        !(cfb && h->format == ZUAR_FORMAT_CFB)) {
         return ZUAR_E_ARG;
     }
     if (h->source == ZUAR_SRC_MEM) {
@@ -331,24 +341,56 @@ static zuar_status zip_open_handle(zip_call *c)
         if (TYPEOF(raw) != RAWSXP) {
             return ZUAR_E_CLOSED;
         }
-        return zuar_zip_open(&c->zip, XLENGTH(raw) > 0 ? RAW(raw) : NULL,
-                             (size_t)XLENGTH(raw), NULL, &h->limits);
+        mem = XLENGTH(raw) > 0 ? RAW(raw) : NULL;
+        len = (size_t)XLENGTH(raw);
+    } else {
+        path = h->path;
     }
-    return zuar_zip_open(&c->zip, NULL, 0, h->path, &h->limits);
+    if (h->format == ZUAR_FORMAT_CFB) {
+        return zuar_cfb_open(&c->cfb, mem, len, path, &h->limits);
+    }
+    return zuar_zip_open(&c->zip, mem, len, path, &h->limits);
+}
+
+/* The ZIP reader alone, as extraction (ZIP only in this version) uses it. */
+static zuar_status zip_open_handle(zip_call *c)
+{
+    return reader_open(c, 0);
 }
 
 /* The one member named by c->name, checked and ready to read. */
 static zuar_status zip_member(zip_call *c, size_t *index)
 {
-    zuar_status st = zip_open_handle(c);
+    zuar_status st = reader_open(c, 1);
+    const char *name = (const char *)RAW(c->name);
+    size_t len = (size_t)XLENGTH(c->name);
+
     if (st == ZUAR_OK) {
-        st = zuar_zip_find(c->zip, (const char *)RAW(c->name),
-                           (size_t)XLENGTH(c->name), index);
+        st = c->cfb != NULL ? zuar_cfb_find(c->cfb, name, len, index)
+                            : zuar_zip_find(c->zip, name, len, index);
     }
     if (st == ZUAR_OK) {
-        st = zuar_zip_check(c->zip, *index);
+        st = c->cfb != NULL ? zuar_cfb_check(c->cfb, *index)
+                            : zuar_zip_check(c->zip, *index);
     }
     return st;
+}
+
+/* The member's declared size, in bytes. */
+static uint64_t member_size(const zip_call *c, size_t index)
+{
+    return c->cfb != NULL ? zuar_cfb_entry_at(c->cfb, index)->size
+                          : zuar_zip_entry_at(c->zip, index)->size;
+}
+
+static zuar_status member_stream(zip_call *c, size_t index, size_t chunk,
+                                 zuar_sink sink, void *ctx)
+{
+    return c->cfb != NULL
+               ? zuar_cfb_stream(c->cfb, index, chunk, sink, ctx,
+                                 &c->delivered)
+               : zuar_zip_stream(c->zip, index, chunk, sink, ctx,
+                                 &c->delivered);
 }
 
 static void zip_cleanup(void *data, Rboolean jump)
@@ -357,6 +399,8 @@ static void zip_cleanup(void *data, Rboolean jump)
     (void)jump;
     zuar_zip_close(c->zip);
     c->zip = NULL;
+    zuar_cfb_close(c->cfb);
+    c->cfb = NULL;
 }
 
 /* list(status, value, delivered), where value is R_NilValue unless the
@@ -391,11 +435,12 @@ static SEXP list_body(void *data)
                                    "method", "mtime", "type",
                                    "encrypted"};
 
-    c->status = zip_open_handle(c);
+    c->status = reader_open(c, 1);
     if (c->status != ZUAR_OK) {
         return R_NilValue;
     }
-    n = (R_xlen_t)zuar_zip_count(c->zip);
+    n = (R_xlen_t)(c->cfb != NULL ? zuar_cfb_count(c->cfb)
+                                  : zuar_zip_count(c->zip));
     out = PROTECT(Rf_allocVector(VECSXP, 7));
     names = PROTECT(Rf_allocVector(STRSXP, 7));
     for (int k = 0; k < 7; k++) {
@@ -410,6 +455,22 @@ static SEXP list_body(void *data)
     SET_VECTOR_ELT(out, 5, Rf_allocVector(INTSXP, n));
     SET_VECTOR_ELT(out, 6, Rf_allocVector(LGLSXP, n));
     for (R_xlen_t i = 0; i < n; i++) {
+        if (c->cfb != NULL) {
+            /* A Compound File stores its streams as they are: method 0,
+             * the compressed size the size; a stream has no time of its
+             * own ([MS-CFB] 2.6.3), and a zero time is none. */
+            const zuar_cfb_entry *e = zuar_cfb_entry_at(c->cfb, (size_t)i);
+            SET_STRING_ELT(VECTOR_ELT(out, 0), i,
+                           Rf_mkCharLenCE(e->name, (int)e->name_len,
+                                          CE_UTF8));
+            REAL(VECTOR_ELT(out, 1))[i] = (double)e->size;
+            REAL(VECTOR_ELT(out, 2))[i] = (double)e->size;
+            INTEGER(VECTOR_ELT(out, 3))[i] = 0;
+            REAL(VECTOR_ELT(out, 4))[i] = e->has_mtime ? e->mtime : NA_REAL;
+            INTEGER(VECTOR_ELT(out, 5))[i] = (int)e->type;
+            LOGICAL(VECTOR_ELT(out, 6))[i] = FALSE;
+            continue;
+        }
         const zuar_zip_entry *e = zuar_zip_entry_at(c->zip, (size_t)i);
         SET_STRING_ELT(VECTOR_ELT(out, 0), i,
                        Rf_mkCharLenCE(e->name, (int)e->name_len, CE_UTF8));
@@ -460,7 +521,7 @@ static int read_sink(void *ctx, const unsigned char *buf, size_t n)
 static SEXP read_body(void *data)
 {
     zip_call *c = (zip_call *)data;
-    const zuar_zip_entry *e;
+    uint64_t size;
     read_ctx r;
     size_t index = 0;
     SEXP out;
@@ -469,17 +530,20 @@ static SEXP read_body(void *data)
     if (c->status != ZUAR_OK) {
         return R_NilValue;
     }
-    e = zuar_zip_entry_at(c->zip, index);
-    if (e->size > (uint64_t)R_XLEN_T_MAX || e->size > (uint64_t)SIZE_MAX) {
+    size = member_size(c, index);
+    if (size > (uint64_t)R_XLEN_T_MAX || size > (uint64_t)SIZE_MAX) {
         c->status = ZUAR_E_NOMEM;
         return R_NilValue;
     }
-    out = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t)e->size));
+    out = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t)size));
     memset(&r, 0, sizeof r);
-    r.dst = e->size > 0 ? RAW(out) : NULL;
-    r.size = (size_t)e->size;
-    c->status = zuar_zip_stream(c->zip, index, 0, read_sink, &r,
-                                &c->delivered);
+    r.dst = size > 0 ? RAW(out) : NULL;
+    r.size = (size_t)size;
+    c->status = member_stream(c, index, 0, read_sink, &r);
+    /* A reader hands over exactly the declared size, or fails. */
+    if (c->status == ZUAR_OK && r.pos != r.size) {
+        c->status = ZUAR_E_MALFORMED;
+    }
     UNPROTECT(1);
     return out;
 }
@@ -521,8 +585,7 @@ static SEXP stream_body(void *data)
     if (c->status != ZUAR_OK) {
         return R_NilValue;
     }
-    c->status = zuar_zip_stream(c->zip, index, c->chunk, stream_sink, c,
-                                &c->delivered);
+    c->status = member_stream(c, index, c->chunk, stream_sink, c);
     return R_NilValue;
 }
 

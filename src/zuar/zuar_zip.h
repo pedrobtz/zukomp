@@ -21,12 +21,6 @@
 
 #include "zuar_core.h"
 
-typedef enum {
-    ZUAR_TYPE_FILE = 1,
-    ZUAR_TYPE_DIR = 2,
-    ZUAR_TYPE_SYMLINK = 3
-} zuar_entry_type;
-
 /* One central directory entry, as the reader decoded it. */
 typedef struct {
     char *name;          /* UTF-8, NUL-terminated, owned by the reader */
@@ -73,10 +67,6 @@ zuar_status zuar_zip_find(const zuar_zip *z, const char *name, size_t len,
 /* The member checks made before a member is read: encryption, method,
  * max_member, a stored member's two sizes, max_ratio. */
 zuar_status zuar_zip_check(const zuar_zip *z, size_t index);
-
-/* Receives n > 0 bytes of a member. Returns 0 to go on; anything else
- * stops the stream with ZUAR_E_SINK. */
-typedef int (*zuar_sink)(void *ctx, const unsigned char *buf, size_t n);
 
 /* Reads member index after zuar_zip_check(), handing its bytes to sink in
  * pieces of exactly chunk bytes (the last may be shorter), or, when chunk

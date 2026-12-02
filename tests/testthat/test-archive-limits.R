@@ -405,3 +405,112 @@ test_that("a member's limit refusal leaves the other members readable", {
   expect_error(archive_read(z, "big"), class = "zuarchive_error_limit")
   expect_identical(archive_read(z, "small"), small)
 })
+
+# ---- The Compound File path (roadmap Stage 4) ---------------------------
+#
+# The same limits, counted as design section 6 records for Compound Files:
+# max_entries the storages and streams listed (the root not among them),
+# max_name the bytes of a path as listed ("Root Entry/..."), max_total
+# the declared bytes of all streams, all at open; max_member a stream's
+# declared bytes, before it is read. Each on a mini stream (under 4096
+# bytes) and on a regular one.
+
+test_that("max_entries straddles the entries listed on the CFB path", {
+  for (size in c(10, 5000)) {
+    data <- as.raw(rep(1:250, length.out = size))
+    # Three entries: a storage and two streams, one inside it.
+    bytes <- cfb_build(list(a = data, "s/b" = as.raw(1:3)))
+    for (n in 2:4) {
+      expect_cfb_limit(
+        bytes,
+        archive_limits(max_entries = n),
+        "Root Entry/a",
+        data,
+        refused = if (n < 3) c("list", "read", "stream"),
+        limit = "max_entries",
+        info = paste(size, n)
+      )
+    }
+  }
+})
+
+test_that("max_name straddles a path's bytes on the CFB path", {
+  data <- as.raw(1:10)
+  # "Root Entry/s/abcdefghij": 23 bytes; and a name outside ASCII,
+  # "Root Entry/\u00e9t\u00e9" (16 bytes in UTF-8, 14 UTF-16 code units):
+  # the limit counts UTF-8 bytes.
+  cases <- list(
+    list(tree = list("s/abcdefghij" = data), member = "Root Entry/s/abcdefghij"),
+    list(
+      tree = list("\u00e9t\u00e9" = data),
+      member = "Root Entry/\u00e9t\u00e9"
+    )
+  )
+  for (case in cases) {
+    len <- nchar(case$member, type = "bytes")
+    bytes <- cfb_build(case$tree)
+    for (n in len + (-1:1)) {
+      expect_cfb_limit(
+        bytes,
+        archive_limits(max_name = n),
+        case$member,
+        data,
+        refused = if (n < len) c("list", "read", "stream"),
+        limit = "max_name",
+        info = paste(case$member, n)
+      )
+    }
+  }
+})
+
+test_that("max_total straddles the declared bytes of all streams on the CFB path", {
+  for (sizes in list(c(60, 40), c(5000, 100))) {
+    a <- as.raw(rep(1:250, length.out = sizes[1]))
+    bytes <- cfb_build(list(
+      a = a,
+      "s/b" = as.raw(rep(7, sizes[2]))
+    ))
+    total <- sum(sizes)
+    for (n in total + (-1:1)) {
+      expect_cfb_limit(
+        bytes,
+        archive_limits(max_total = n),
+        "Root Entry/a",
+        a,
+        refused = if (n < total) c("list", "read", "stream"),
+        limit = "max_total",
+        info = paste(total, n)
+      )
+    }
+  }
+})
+
+test_that("max_member straddles a stream's declared bytes on the CFB path", {
+  for (size in c(100, 5000)) {
+    data <- as.raw(rep(1:250, length.out = size))
+    bytes <- cfb_build(list(m = data, other = as.raw(1:3)))
+    for (n in size + (-1:1)) {
+      expect_cfb_limit(
+        bytes,
+        archive_limits(max_member = n),
+        "Root Entry/m",
+        data,
+        refused = if (n < size) c("read", "stream"),
+        limit = "max_member",
+        info = paste(size, n)
+      )
+    }
+    # The other stream still reads under the lowest of them.
+    z <- archive_open(bytes, limits = archive_limits(max_member = size - 1))
+    expect_identical(archive_read(z, "Root Entry/other"), as.raw(1:3))
+  }
+})
+
+test_that("max_ratio does not bind on the CFB path: nothing is compressed", {
+  # A Compound File stores its streams as they are, so every stream's ratio
+  # is 1, which the lowest max_ratio allows.
+  data <- as.raw(rep(0, 5000))
+  bytes <- cfb_build(list(zeros = data))
+  expect_cfb_limit(bytes, archive_limits(max_ratio = 1), "Root Entry/zeros",
+                   data)
+})

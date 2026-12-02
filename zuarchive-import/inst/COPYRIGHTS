@@ -6,3 +6,10 @@ tests/testthat/fixtures/go/
   tag go1.25.0), used unmodified as a test corpus.
   Copyright 2009 The Go Authors.
   BSD-3-Clause; the full licence is tests/testthat/fixtures/go/LICENSE.
+
+src/core/zuar_cfb.c, tests/testthat/fixtures/cfb/zuxlsx/
+  The Compound File reader is adapted from zuxlsx's src/cfb.c, and the
+  fixtures are copied unmodified from zuxlsx's tests/testthat/fixtures/ole2/,
+  at commit ffcb83de9ce9ea9784057e3a3b15819811cc1c97
+  (https://github.com/pedrobtz/zuxlsx). Copyright 2026 Pedro Baltazar,
+  the same holder, under the same MIT licence.

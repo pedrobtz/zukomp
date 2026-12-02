@@ -73,6 +73,29 @@ jobs:
       reach-floor: 75
       keep-going: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
+  # The tar reader (src/core/zuar_tar.c, roadmap Stage 5) under the same
+  # engine, with the oracle tools/fuzz/tar.c states, the writer's header
+  # code (src/core/zuar_tarw.c) in the loop for its round trip. Its own
+  # job and corpus cache, as for the Compound File reader.
+  fuzz-tar:
+    uses: pedrobtz/r-actions/.github/workflows/fuzz.yml@v1
+    with:
+      harness: tools/fuzz/tar.c
+      sources: src/core/zuar_tar*.c
+      cflags: -g -O1 -fno-omit-frame-pointer -Isrc/core
+      # The test fixtures: Go's archive/tar testdata, the archives GNU tar,
+      # bsdtar and utils::tar() wrote, the hostile ones, and the rest.
+      seed-corpus: tests/testthat/fixtures
+      dictionary: tools/fuzz/tar.dict
+      profile: auto
+      max-total-time: ${{ github.event_name == 'schedule' && 1800 || 300 }}
+      # The seeds alone reach 75% of the lines of zuar_tar.c and
+      # zuar_tarw.c together (82% and 48%; 2026-12-02, a local replay
+      # through a coverage build); the rest is the path route and the
+      # writer's file handling, which an input in memory never takes.
+      reach-floor: 70
+      keep-going: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+
   # A red scheduled run otherwise notifies only whoever last edited the cron
   # line: one issue per distinct finding, labelled fuzz.
   report:
@@ -103,3 +126,17 @@ jobs:
       key: ${{ needs.fuzz-cfb.outputs.finding-key }}
       details: ${{ needs.fuzz-cfb.outputs.report }}
       findings: ${{ needs.fuzz-cfb.outputs.findings }}
+
+  report-tar:
+    needs: fuzz-tar
+    if: ${{ always() && github.event_name == 'schedule' && needs.fuzz-tar.result != 'skipped' }}
+    permissions:
+      issues: write
+    uses: pedrobtz/r-actions/.github/workflows/report.yml@v1
+    with:
+      name: fuzz-tar
+      result: ${{ needs.fuzz-tar.result }}
+      finding: ${{ needs.fuzz-tar.outputs.finding }}
+      key: ${{ needs.fuzz-tar.outputs.finding-key }}
+      details: ${{ needs.fuzz-tar.outputs.report }}
+      findings: ${{ needs.fuzz-tar.outputs.findings }}

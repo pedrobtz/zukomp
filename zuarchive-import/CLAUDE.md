@@ -94,8 +94,9 @@ write-token callers pinned to the commit of `v1.48.1`):
 - `R-CMD-check.yaml`: `r-cmd-check.yml`, quick on pull requests, full on
   the weekly schedule, on dispatch and under `full-ci`; the full profile
   adds a Windows R-devel runner to the shared four.
-- `native-checks.yaml`: `sanitizers.yml` (with ASan), `valgrind.yml`,
-  `lto.yml`, `rchk.yml`, `analyzers.yml`, `cran-special.yml`.
+- `native-checks.yaml`: `valgrind.yml`, `lto.yml`, `rchk.yml`,
+  `analyzers.yml`, `cran-special.yml`; `sanitizers.yml` (ASan and UBSan)
+  joins in Stage 1 with the first real C (#25).
 - `gctorture.yaml`: `gctorture.yml`, the wide step under a 10-minute budget
   on pull requests, step 20 daily and on dispatch; a red scheduled run
   keeps a `gctorture` issue open.

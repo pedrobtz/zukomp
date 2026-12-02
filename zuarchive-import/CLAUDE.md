@@ -20,7 +20,8 @@ The `zu*` family's container layer: it reads and writes ZIP and tar, and
 reads Compound File Binary (OLE2), member by member, from a path or from
 bytes in memory, treating every input as hostile and sanitising every member
 path before it touches the file system. It sits one level above the byte
-codecs in `zukomp` (`LinkingTo: zukomp`, no `Imports`) and exposes a C API
+codecs in `zukomp` (`LinkingTo: zukomp` and its static `libzukomp.a`, no
+`Imports`) and exposes a C API
 and a static archive for packages such as `zuxlsx` that link it. It is not a
 codec package, not libarchive (no RAR, 7z, ISO), not an Office reader, and
 has no encrypted ZIP in 0.1.0.
@@ -55,9 +56,12 @@ To be written as stages land; see [`.agents/design.md`](.agents/design.md)
 
 - **No `Imports`** (design D5). Linking consumers must never load the R
   package.
-- **No vendored symbol exported.** miniz is compiled with hidden visibility,
-  as in `zukomp/src/Makevars`; an exported `mz_` symbol from `zuarchive.so`
-  or from a consumer linking the static archive clashes with `zukomp`.
+- **One miniz, and none of it exported.** miniz and the codecs come from
+  `zukomp`'s `libzukomp.a` (design D1, D6); never vendor a second copy.
+  Build with the defines the archive was built with
+  (`MINIZ_NO_ZLIB_COMPATIBLE_NAMES`), or the declarations will not match
+  it. An exported `mz_` symbol from `zuarchive.so`, or from a consumer
+  linking `libzuarchive.a`, can bind to another package's miniz.
 - **Extraction never writes outside `exdir`.** `..`, absolute paths, drive
   letters, NUL bytes, backslash separators, and links pointing out are
   refused (design §6).
@@ -76,9 +80,3 @@ corpora, differential reads, and `zufuzz` harnesses.
 
 Calls the shared r-actions workflows `r-cmd-check.yml`, `coverage.yml` and
 `cran-release.yml`, plus the scaffold's own `pkgdown.yaml` for the site.
-
-## Vendored native code
-
-miniz (MIT), the copy `zukomp` already pins, for ZIP (design D1). Pinned
-version, local patches and where the pin lives while both packages carry it
-(design §12): to fill in when it is vendored.

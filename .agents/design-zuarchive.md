@@ -13,7 +13,8 @@ is now a pointer here.
   `tools::CRAN_package_db()` (25,809 packages) and there is no
   `pedrobtz/zuarchive` repository, both checked on 2026-11-18).
   `LinkingTo: zukomp`. No `Imports`. `Suggests: testthat (>= 3.2.0),
-  withr`. Vendors miniz (MIT) for ZIP, the copy `zukomp` already pins.
+  withr`. ZIP through miniz as compiled into `zukomp`'s `libzukomp.a`
+  (D1, revised 2026-12-02); nothing vendored.
   The tar and Compound File readers are the package's own C. MIT.
 - **Source:** the default branches of `zukomp` (`ca31e8c`, 2026-11-12:
   `src/Makevars`, `.agents/roadmap.md` Stage 12b and its 2026-09-22
@@ -45,7 +46,8 @@ archive_write("out.zip", files, mtime = "fixed")
 ### 1.1 What zuarchive is not
 
 - Not a codec package. DEFLATE, gzip, zstd and LZ4 stay in `zukomp`;
-  zuarchive calls them through `zukomp`'s C table.
+  zuarchive calls them through `zukomp`'s static, R-free codec table in
+  `libzukomp.a` (D6).
 - Not `libarchive`. No RAR, 7z, ISO, cpio or xar. The `archive` package
   binds libarchive and is the answer for those.
 - Not an Office reader. It returns `word/document.xml` or the
@@ -116,14 +118,16 @@ zumime (sniffing) stays standalone: §10 D4
 ```
 
 `zuarchive` takes `LinkingTo: zukomp` and links its static archive, as
-`zuxlsx` does today. `zuxlsx` then links `libzuarchive.a` instead of
-taking miniz from `libzukomp.a`, and `zukomp` stops compiling the miniz
-archive APIs into its own archive (one release later, §9).
+`zuxlsx` does today: miniz's ZIP reader and writer and the codec table all
+come from `libzukomp.a` (D1, D6). `zuxlsx` then links `libzuarchive.a`
+for ZIP and CFB, and `libzukomp.a` underneath it, so a binary carries one
+miniz. `zukomp` keeps the miniz archive APIs in its archive; this reverses
+the proposal in pedrobtz/zukomp#131 (2026-12-02).
 
 ## 4. Architecture
 
-- miniz's `mz_zip_reader_*` and `mz_zip_writer_*` for ZIP, compiled with
-  hidden visibility as in `zukomp/src/Makevars`, so no `mz_` symbol is
+- miniz's `mz_zip_reader_*` and `mz_zip_writer_*` for ZIP, linked from
+  `libzukomp.a` (D1), with hidden visibility, so no `mz_` symbol is
   exported from `zuarchive.so` or from a consumer that links the static
   archive.
 - Own C for tar (a few hundred lines; microtar, the sketch's choice, has
@@ -221,6 +225,10 @@ The stages, their order and exit criteria are in [roadmap.md](roadmap.md).
 
 - **D1.** ZIP stays on miniz rather than a rewrite: `zukomp` already
   pins and patches it, and xlsxio is written against its API.
+  *Decided 2026-12-02 (maintainer):* zuarchive links the miniz in
+  `libzukomp.a` rather than vendoring a second copy, so one pin and one
+  set of patches serve the family. zukomp 0.2.0 ships the reader; the
+  writer is pedrobtz/zukomp#174, needed before Stage 3 of the roadmap.
 - **D2.** tar is own C, not microtar: pax and GNU long names are
   required to read what GNU tar and R's own `tar()` write.
 - **D3.** CFB is in scope. Without it every legacy Office reader (doc,
@@ -228,6 +236,13 @@ The stages, their order and exit criteria are in [roadmap.md](roadmap.md).
 - **D4.** `zumime` keeps its truncation-tolerant sniffing walkers and
   does not depend on zuarchive.
 - **D5.** No `Imports`, so linking consumers never load it.
+- **D6.** *Decided 2026-12-02 (maintainer):* the codecs (gzip, zstd,
+  lz4) come from `zukomp`'s static, R-free codec table in `libzukomp.a`,
+  pedrobtz/zukomp#173, which keeps D5. The alternatives were `Imports:
+  zukomp` with `R_GetCCallable()`, which C consumers of `libzuarchive.a`
+  could not use without loading zukomp, and deferring zstd and lz4.
+  zuarchive 0.1.0 is submitted only after a zukomp release on CRAN
+  carries #173 and #174.
 
 ## 11. Acceptance criteria for v0.1.0
 
@@ -244,12 +259,9 @@ The stages, their order and exit criteria are in [roadmap.md](roadmap.md).
 - Does `zip` 3.0.2 read a member into memory? Settles how §1.2 reads.
 - Should ZIP write offer zstd (method 93)? Few readers support it.
 - Should `archive_open()` accept a connection, or only paths and raw?
-- Where does the miniz pin live while both `zukomp` and `zuarchive`
-  carry it, and which one `zuxlsx` links during the move.
-- How does zuarchive reach `zukomp`'s zstd, lz4 and gzip codecs with no
-  `Imports` (D5)? `R_GetCCallable()` needs `zukomp`'s namespace loaded,
-  which `LinkingTo` does not do, and `libzukomp.a` holds only miniz's ZIP
-  object (`zukomp` `src/Makevars`, read 2026-12-02), not the codecs.
+- ~~Where does the miniz pin live?~~ Answered by D1 (2026-12-02).
+- ~~How does zuarchive reach `zukomp`'s codecs with no `Imports`?~~
+  Answered by D6 (2026-12-02).
 
 ## 13. Sources and verification
 

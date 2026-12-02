@@ -1,6 +1,8 @@
 # zuarchive: roadmap
 
-Status: draft 2026-12-02. Implements [design.md](design.md).
+Status: draft 2026-12-02, revised the same day for design D1 and D6
+(miniz and the codecs come from `libzukomp.a`). Implements
+[design.md](design.md).
 Target: v0.1.0, the first CRAN release.
 Tracking: [v0.1.0 (#1)](https://github.com/pedrobtz/zuarchive/issues/1), with
 one sub-issue per stage;
@@ -41,7 +43,7 @@ measured suite and a CI run under five minutes.
 
 - `DESCRIPTION`: real Title, Description and `Authors@R` (`cre`, `aut`,
   `cph`); `Suggests: testthat (>= 3.2.0), withr, zip`; `Version:
-  0.0.0.9000`. `LinkingTo: zukomp` waits for Stage 6.
+  0.0.0.9000`. `LinkingTo: zukomp` waits for Stage 1.
 - `.Rbuildignore` checked against the shared `r-package.md` list (already
   complete at scaffold).
 - `R-CMD-check.yaml` calling `r-cmd-check.yml@v1` with the Windows R-devel
@@ -78,23 +80,24 @@ measured suite and a CI run under five minutes.
 **Issue.** [#3](https://github.com/pedrobtz/zuarchive/issues/3), sub-issue of
 [v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
 
-**CI.** `full — a vendored library is added, and the first real compiled
-code with an external pointer and finalizer, which every reader builds on:
-sanitizers, valgrind, rchk, and a dispatched step-20 gctorture before
-merging.`
+**CI.** `full — the first real compiled code, with an external pointer
+and finalizer every reader builds on, and the first static link against
+libzukomp.a on every platform: sanitizers, valgrind, rchk, the platform
+legs, and a dispatched step-20 gctorture before merging.`
 
-**Goal.** miniz is vendored at a recorded pin with hidden visibility, and
-`archive_open()` returns a handle over a path or a raw vector whose format
-`archive_format()` names from the bytes.
+**Goal.** zuarchive links miniz from `zukomp`'s `libzukomp.a` with hidden
+visibility, and `archive_open()` returns a handle over a path or a raw
+vector whose format `archive_format()` names from the bytes.
 
 **Work.**
 
-- `src/vendor/miniz/` at the pin `zukomp` carries, with upstream licence,
-  `src/vendor/PROVENANCE`, `tools/patches/` (no stdio, no `assert`, as in
-  `zukomp`), `tools/vendor/verify`, `inst/COPYRIGHTS`, `vendor.yml` caller.
-- `src/Makevars` with `$(C_VISIBILITY)`; an `nm` check that `zuarchive.so`
-  exports only `R_init_zuarchive`, and `nm -u` refusing
-  `printf`/`abort`/`exit`/`stdout`/`stderr`/`rand`.
+- `LinkingTo: zukomp (>= 0.2.0)`, and the build finding `libzukomp.a` and
+  its headers as `zuxlsx` does (`configure` and `src/Makevars.in`), with
+  the defines the archive was built with (`MINIZ_NO_ZLIB_COMPATIBLE_NAMES`).
+- `$(C_VISIBILITY)`; an `nm` check that `zuarchive.so` exports only
+  `R_init_zuarchive`, and `nm -u` refusing
+  `printf`/`abort`/`exit`/`stdout`/`stderr`/`rand` in zuarchive's own
+  objects.
 - A C core under `src/core/` that compiles without R headers, and
   `ctest/` building it into a test binary, so C tests, fuzzing and
   mutation are possible from here on.
@@ -123,7 +126,8 @@ merging.`
 
 - Every `**Tests.**` line exists, compares against its oracle and was seen
   to fail.
-- `tools/vendor/verify` passes: upstream plus exactly the recorded patches.
+- `R CMD INSTALL` links `libzukomp.a` from the installed zukomp on the
+  Linux, macOS and Windows legs.
 - Full-profile run green on the pull request, and a dispatched step-20
   gctorture run green on its last commit.
 - `.agents/assurance.md`: the handle's Objects row filled (sequences,
@@ -197,6 +201,10 @@ every hostile one refused with its class.
 [v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
 
 **CI.** `quick`.
+
+**Prerequisite.** pedrobtz/zukomp#174 merged: the miniz ZIP writer in
+`libzukomp.a` (design D1). Until it is on CRAN, `Remotes:
+pedrobtz/zukomp`.
 
 **Goal.** Extraction never writes outside `exdir`, and `archive_write()`
 produces ZIPs that every reader accepts and that are byte-identical for the
@@ -329,15 +337,18 @@ asked for.
 **Issue.** [#8](https://github.com/pedrobtz/zuarchive/issues/8), sub-issue of
 [v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
 
-**CI.** `quick`. Becomes `full` if the answer to the blocking question
-below adds a `Suggests` guard (`nosuggests`).
+**CI.** `quick`.
+
+**Prerequisite.** pedrobtz/zukomp#173 merged: the codecs in
+`libzukomp.a` behind the static `zukomp_api_v1` table (design D6). Until
+it is on CRAN, `Remotes: pedrobtz/zukomp`.
 
 **Goal.** tar wrapped in gzip, zstd or lz4, and ZIP members with method 93
 (zstd), are read through `zukomp`, detected from the bytes.
 
 **Work.**
 
-- `LinkingTo: zukomp` and the codec access the blocking question settles.
+- The codecs through `zukomp_static_api()` (or the accessor #173 names).
 - Outer compression detected by magic number; `archive_format()` names the
   container inside it.
 - zstd ZIP members on read.
@@ -505,6 +516,8 @@ passes its own suite, proving the C API on its first real consumer.
 
 - `Version: 0.1.0` and the matching `NEWS.md` heading.
 - `cran-comments.md` listing the r-actions CI legs as test environments.
+- No `Remotes`; `LinkingTo: zukomp (>= <the CRAN release carrying
+  zukomp#173 and #174>)`.
 - The Get started vignette evaluated, with its output (`pkg-docs`).
 - `urlchecker::url_check()` and `spelling::spell_check_package()` clean.
 
@@ -555,15 +568,17 @@ is left.
 - [§2](design.md#2-scope) "Later": CFB write, encrypted ZIP read, tar
   sparse files. Not needed by any 0.1.0 consumer.
 - [§3](design.md#3-position-in-the-zu-family): `zuxlsx` released on
-  zuarchive, then the `zukomp` release that stops shipping the miniz
-  archive APIs. Both wait on zuarchive being on CRAN.
+  zuarchive. Waits on zuarchive being on CRAN.
 - [§1.3](design.md#13-the-admission-test): `anydoc`, `zufmi`, `zuxbrl`,
   `zak` and `dastash` as consumers. Their own roadmaps.
 
-## Blocking open questions
+## Prerequisites in other repositories
 
-- [§12](design.md#12-open-questions) blocks Stage 1: where the miniz pin
-  lives while both `zukomp` and zuarchive carry it, and whether zuarchive
-  vendors its own copy or links `libzukomp.a`'s ZIP object.
-- [§12](design.md#12-open-questions) blocks Stage 6: how zuarchive reaches
-  `zukomp`'s zstd, lz4 and gzip codecs with no `Imports` (D5).
+- [pedrobtz/zukomp#174](https://github.com/pedrobtz/zukomp/issues/174),
+  the miniz ZIP writer in `libzukomp.a`, blocks Stage 3
+  ([D1](design.md#10-decisions)).
+- [pedrobtz/zukomp#173](https://github.com/pedrobtz/zukomp/issues/173),
+  the codecs in `libzukomp.a`, blocks Stage 6
+  ([D6](design.md#10-decisions)).
+- A zukomp release on CRAN carrying both blocks the CRAN submission:
+  Stage 11 drops `Remotes` and raises `LinkingTo: zukomp (>= …)`.

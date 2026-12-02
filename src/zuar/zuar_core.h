@@ -41,7 +41,12 @@ typedef enum {
     ZUAR_E_LIMIT_TOTAL = 16,   /* zuar_limits.max_total exceeded */
     ZUAR_E_LIMIT_RATIO = 17,   /* zuar_limits.max_ratio exceeded */
     ZUAR_E_LIMIT_NAME = 18,    /* zuar_limits.max_name exceeded */
-    ZUAR_E_SINK = 19           /* the caller's sink asked to stop */
+    ZUAR_E_SINK = 19,          /* the caller's sink asked to stop */
+    /* Extraction and writing (zuar_path.h, zuar_zipw.h, roadmap Stage 3). */
+    ZUAR_E_WRITE = 20,      /* an output file could not be created or written */
+    ZUAR_E_PATH = 21,       /* a member path that is not safe to write */
+    ZUAR_E_EXISTS = 22,     /* the extraction target exists already */
+    ZUAR_E_UNWRITABLE = 23  /* a member the ZIP writer cannot represent */
 } zuar_status;
 
 /* Bytes read from the start of an input to detect its format: one tar

@@ -22,7 +22,9 @@ jobs:
   # with the oracle tools/fuzz/zip.c states. miniz is compiled into the
   # harness from zukomp's source at the tag zuarchive links (design D1), so
   # its central directory parsing is fuzzed too; its defines are those of
-  # src/Makevars.in and zukomp's own build. `profile: auto` fuzzes 30
+  # src/Makevars.in and zukomp's own build, less the ZIP writer, which the
+  # harness does not reach (src/core/zuar_zipw.c is not built here).
+  # `profile: auto` fuzzes 30
   # seconds on a pull request and the full budget on a schedule, a dispatch
   # and a `full-ci` pull request.
   fuzz:

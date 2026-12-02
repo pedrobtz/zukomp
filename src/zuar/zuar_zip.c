@@ -1,7 +1,7 @@
-/* See zuar_zip.h. No R headers. The one file of the package that includes
- * miniz.h, whose declarations must describe the miniz in libzukomp.a: the
- * build defines what zukomp's archive was built with
- * (MINIZ_NO_ZLIB_COMPATIBLE_NAMES, MINIZ_NO_ARCHIVE_WRITING_APIS).
+/* See zuar_zip.h. No R headers. With zuar_zipw.c, one of the two files of
+ * the package that include miniz.h, whose declarations must describe the
+ * miniz in libzukomp.a: the build defines what zukomp's archive was built
+ * with (MINIZ_NO_ZLIB_COMPATIBLE_NAMES).
  *
  * Specification: PKWARE's APPNOTE.TXT 6.3.10, cited by section; the extra
  * fields that carry times are Info-ZIP's extrafld.txt, as Go's archive/zip

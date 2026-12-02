@@ -28,6 +28,27 @@ if [ -z "${ZUKOMP_LIB}" ] || [ ! -f "${ZUKOMP_LIB}/libzukomp.a" ]; then
   exit 1
 fi
 
+# The ZIP writer (core/zuar_zipw.c) needs miniz's mz_zip_writer_* in the
+# archive, which pedrobtz/zukomp#174 added after zukomp 0.2.0. zukomp's
+# version cannot tell the two builds apart (its development version is
+# 0.2.0.9000 either side of the change), so the archive is asked directly:
+# the name of the function zuar_zipw.c calls is in the archive's symbol
+# table exactly when the writer was compiled in. Without this check an old
+# zukomp fails at link time on Linux and Windows but only when the package
+# is loaded on macOS, where R links with -undefined dynamic_lookup.
+if ! LC_ALL=C grep -a -q mz_zip_writer_add_read_buf_callback \
+  "${ZUKOMP_LIB}/libzukomp.a"; then
+  echo "configure: ${ZUKOMP_LIB}/libzukomp.a has no ZIP writer." >&2
+  echo "" >&2
+  echo "  zuarchive writes ZIP archives with the miniz writer that zukomp's" >&2
+  echo "  static archive carries since pedrobtz/zukomp#174; the zukomp" >&2
+  echo "  installed predates it. Until a zukomp release on CRAN has it," >&2
+  echo "  install zukomp from GitHub:" >&2
+  echo "" >&2
+  echo "    remotes::install_github(\"pedrobtz/zukomp\")" >&2
+  exit 1
+fi
+
 # The path is substituted into a single-quoted string in Makevars, so a
 # single quote cannot be represented there at all; and &, | and \ mean
 # something to sed's replacement, so they are escaped.

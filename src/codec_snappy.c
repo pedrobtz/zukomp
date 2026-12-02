@@ -173,6 +173,12 @@ static void zu_int_put_le32(uint8_t *p, uint32_t v)
 static zu_status zu_int_snappy_varint(const uint8_t *p, size_t n,
                                       uint32_t *value, size_t *used)
 {
+    /* The driver refuses a NULL input with a nonzero size before any codec
+       sees it (zu_stream.c), so a NULL here comes with n == 0; said here
+       too, so the loop below never reads through one. */
+    if (p == NULL) {
+        return (n == 0) ? ZU_ERR_TRUNCATED : ZU_ERR_INVALID_ARGUMENT;
+    }
     uint32_t v = 0;
     for (size_t i = 0; i < 5; i++) {
         if (i == n) {
@@ -474,10 +480,17 @@ static zu_status zu_int_snappy_raw_admit(const snappy_state *s,
     if (s->max_output != 0 && (uint64_t) *len > s->max_output) {
         return ZU_ERR_OUTPUT_LIMIT;
     }
-    if ((uint64_t) *len > ZU_INT_SNAPPY_RATIO * (uint64_t) n ||
-        (uint64_t) *len > (uint64_t) SIZE_MAX) {
+    if ((uint64_t) *len > ZU_INT_SNAPPY_RATIO * (uint64_t) n) {
         return ZU_ERR_INVALID_DATA;   /* more than these bytes can encode */
     }
+    /* A 32-bit length always fits a size_t of 32 bits or more, so this
+       test exists only where size_t is narrower; written as a comparison
+       it is always false elsewhere, which GCC's -Wtype-limits reports. */
+#if SIZE_MAX < UINT32_MAX
+    if (*len > SIZE_MAX) {
+        return ZU_ERR_INVALID_DATA;
+    }
+#endif
     return ZU_OK;
 }
 

@@ -15,7 +15,7 @@ one sub-issue per stage;
 | --- | --- | --- | --- | --- | --- |
 | 0 | [Package identity](#stage-0--package-identity) | quick | [#2](https://github.com/pedrobtz/zuarchive/issues/2) | [#24](https://github.com/pedrobtz/zuarchive/pull/24) | 2026-12-02 |
 | 1 | [miniz and the archive handle](#stage-1--miniz-and-the-archive-handle) | full | [#3](https://github.com/pedrobtz/zuarchive/issues/3) | [#26](https://github.com/pedrobtz/zuarchive/pull/26) | 2026-12-02 |
-| 2 | [ZIP read](#stage-2--zip-read) | full | [#4](https://github.com/pedrobtz/zuarchive/issues/4) | | |
+| 2 | [ZIP read](#stage-2--zip-read) | full | [#4](https://github.com/pedrobtz/zuarchive/issues/4) | [#27](https://github.com/pedrobtz/zuarchive/pull/27) | 2026-12-02 |
 | 3 | [ZIP extract and write](#stage-3--zip-extract-and-write) | quick | [#5](https://github.com/pedrobtz/zuarchive/issues/5) | | |
 | 4 | [Compound File read](#stage-4--compound-file-read) | quick | [#6](https://github.com/pedrobtz/zuarchive/issues/6) | | |
 | 5 | [tar read and write](#stage-5--tar-read-and-write) | full | [#7](https://github.com/pedrobtz/zuarchive/issues/7) | | |
@@ -289,8 +289,9 @@ every hostile one refused with its class.
 - Deviation (2026-12-02): `alloc-failure.yaml` carried a `pull_request:`
   trigger on this stage's pull request only, so the new workflow ran
   once before merge (a `workflow_dispatch` needs the workflow on the
-  default branch); the commit recording the pull request below removes
-  it, leaving the weekly schedule and dispatch.
+  default branch), on its first commit, `aecffc2`; the commit recording
+  the pull request in the table above removes it, leaving the weekly
+  schedule and dispatch.
 - Deviation (2026-12-02): `reach-floor: 70` was set from the seed
   corpus replayed locally through a coverage build (74% of
   `zuar_zip.c`'s lines; Apple's clang has no libFuzzer). Raise it to a

@@ -1,12 +1,7 @@
 on:
-  # Temporary, for Stage 2's pull request only: a workflow_dispatch needs the
-  # workflow on the default branch, and this one is new. The commit that
-  # records the pull request in the roadmap removes it (roadmap, Stage 2
-  # deviations).
-  pull_request:
+  # No `pull_request:`: the sweep restarts R once per allocation. Stage 2's
+  # pull request ran it once (roadmap, Stage 2 deviations).
   schedule:
-    # The sweep restarts R once per allocation, so it runs weekly, not on
-    # pull requests.
     - cron: "37 4 * * 0"
   workflow_dispatch:
 

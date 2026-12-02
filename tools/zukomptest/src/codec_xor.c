@@ -155,34 +155,37 @@ SEXP zukomptest_roundtrip_via_c(SEXP bytes)
  * count. A cache keyed on row count never rebuilds for it, so a table warmed
  * before this package loaded kept reporting the codec as not installed.
  *
- * snappy-raw is used purely as a declared identity to claim. This is not
- * Snappy -- it is the same trivial reversible transform as xor5a with a
- * different constant -- and the package is a test fixture that is never
+ * brotli is used purely as a declared identity to claim: since #173 it is
+ * the one declared codec zukomp does not build in (snappy-raw was, until
+ * snappy joined the core). This is not Brotli -- it is the same trivial
+ * reversible transform as xor5a -- and the package is a test fixture that is never
  * installed for real use. What is under test is registry and cache
  * semantics, not codec compatibility. The declared name must match exactly,
  * which is itself one of the registration invariants. */
-static zu_status snappy_stub_encoder_new(void **st, const zu_encoder_opts *o)
+static zu_status brotli_stub_encoder_new(void **st, const zu_encoder_opts *o)
 { return xor5a_encoder_new(st, o); }
-static zu_status snappy_stub_decoder_new(void **st, const zu_decoder_opts *o)
+static zu_status brotli_stub_decoder_new(void **st, const zu_decoder_opts *o)
 { return xor5a_decoder_new(st, o); }
 
-static const zu_codec_vtable snappy_stub_vtable = {
+static const zu_codec_vtable brotli_stub_vtable = {
     (uint32_t) sizeof(zu_codec_vtable),
-    (uint32_t) ZU_CODEC_SNAPPY_RAW,
-    "snappy-raw",         /* must equal the declared name, exactly */
-    NULL,                 /* declared with no content-coding token */
+    (uint32_t) ZU_CODEC_BROTLI,
+    "brotli",             /* must equal the declared name, exactly */
+    "br",                 /* and may carry its declared token, which is how
+                             test-http-contract.R sees a satellite's coding
+                             appear in Accept-Encoding */
     "zukomptest",
     0, 0, 0,
     ZU_CAN_ENCODE | ZU_CAN_DECODE | ZU_CAN_FLUSH,
     NULL, 0, 0, NULL,     /* headerless: `auto` must never pick it */
-    snappy_stub_encoder_new, xor5a_process, xor5a_encoder_reset, xor5a_free,
-    snappy_stub_decoder_new, xor5a_process, xor5a_decoder_reset, xor5a_free,
+    brotli_stub_encoder_new, xor5a_process, xor5a_encoder_reset, xor5a_free,
+    brotli_stub_decoder_new, xor5a_process, xor5a_decoder_reset, xor5a_free,
     xor5a_bound
 };
 
 const zu_codec_vtable *zukomptest_declared_vtable(void)
 {
-    return &snappy_stub_vtable;
+    return &brotli_stub_vtable;
 }
 
 /* Attempts a deliberately invalid registration and returns the status, so
@@ -199,7 +202,7 @@ SEXP zukomptest_try_bad_registration(SEXP which)
         Rf_error("zukomptest: could not resolve zukomp's API table");
     }
 
-    zu_codec_vtable v = snappy_stub_vtable;   /* a valid vtable to corrupt */
+    zu_codec_vtable v = brotli_stub_vtable;   /* a valid vtable to corrupt */
 
     switch (Rf_asInteger(which)) {
     case 0:  /* vendor id claiming a built-in's name */
@@ -207,8 +210,8 @@ SEXP zukomptest_try_bad_registration(SEXP which)
         v.name  = "gzip";
         break;
     case 1:  /* declared id paired with the wrong name */
-        v.codec = (uint32_t) ZU_CODEC_SNAPPY_RAW;
-        v.name  = "not-snappy-raw";
+        v.codec = (uint32_t) ZU_CODEC_BROTLI;
+        v.name  = "not-brotli";
         break;
     case 2:  /* unknown id below the vendor base */
         v.codec = 900;
@@ -216,7 +219,7 @@ SEXP zukomptest_try_bad_registration(SEXP which)
         break;
     case 3:  /* vendor id squatting a declared-but-absent name */
         v.codec = (uint32_t) ZU_CODEC_VENDOR_BASE + 8;
-        v.name  = "brotli";   /* zstd was the example until #55 built it in */
+        v.name  = "brotli";   /* declared, so reserved for its declared id */
         break;
     case 4:  /* duplicate of a name already registered by this package */
         v.codec = (uint32_t) ZU_CODEC_VENDOR_BASE + 9;
@@ -232,13 +235,13 @@ SEXP zukomptest_try_bad_registration(SEXP which)
         v.content_encoding = "gzip";
         break;
     case 8:  /* declared id claiming ANOTHER declared codec's HTTP token */
-        v.codec = (uint32_t) ZU_CODEC_SNAPPY_RAW;
-        v.name  = "snappy-raw";
-        v.content_encoding = "br";     /* brotli's, and brotli is declared */
+        v.codec = (uint32_t) ZU_CODEC_BROTLI;
+        v.name  = "brotli";
+        v.content_encoding = "zstd";   /* zstd's, and zstd is declared */
         break;
     case 9:  /* declared id claiming an available codec's token */
-        v.codec = (uint32_t) ZU_CODEC_SNAPPY_RAW;
-        v.name  = "snappy-raw";
+        v.codec = (uint32_t) ZU_CODEC_BROTLI;
+        v.name  = "brotli";
         v.content_encoding = "GZIP";   /* case-insensitively gzip's */
         break;
     case 7:  /* a vtable too short to carry the fields the core dereferences */

@@ -5,13 +5,14 @@
 # zukomp's own suite can reach these paths.
 
 test_that("a satellite implementing a declared codec becomes usable", {
-  # snappy-raw is declared by zukomp and implemented here. This is the case
+  # brotli is declared by zukomp and implemented here (by a stub: see
+  # src/codec_xor.c). This is the case
   # the table cache used to miss: it flips an existing row from
   # available = FALSE to TRUE without changing the number of rows.
-  expect_true(zukomp::komp_codec_available("snappy-raw"))
+  expect_true(zukomp::komp_codec_available("brotli"))
 
   d <- zukomp::komp_codecs()
-  row <- d[d$id == "snappy-raw", ]
+  row <- d[d$id == "brotli", ]
   expect_equal(nrow(row), 1L)
   expect_true(row$available)
   expect_identical(row$source, "zukomptest")
@@ -20,8 +21,8 @@ test_that("a satellite implementing a declared codec becomes usable", {
 
   # and it actually works through the ordinary R API, by name
   x <- charToRaw("declared codec, satellite implementation")
-  z <- zukomp::komp_compress(x, "snappy-raw")
-  expect_identical(zukomp::komp_decompress(z, "snappy-raw"), x)
+  z <- zukomp::komp_compress(x, "brotli")
+  expect_identical(zukomp::komp_decompress(z, "brotli"), x)
 })
 
 test_that("komp_codecs() has no duplicate ids", {
@@ -65,14 +66,16 @@ test_that("a rejected registration leaves the registry intact", {
   d <- zukomp::komp_codecs()
   expect_identical(anyDuplicated(d$id), 0L)
   expect_true(all(c("gzip", "zlib", "deflate-raw", "identity",
-                    "xor5a", "snappy-raw") %in% d$id))
+                    "xor5a", "brotli") %in% d$id))
 
   # the codecs whose names the rejected registrations tried to claim still work
   x <- charToRaw(strrep("still fine ", 50))
   expect_identical(zukomp::komp_decompress(zukomp::komp_compress(x, "gzip")), x)
   expect_identical(
     zukomp::komp_decompress(zukomp::komp_compress(x, "xor5a"), "xor5a"), x)
-  expect_identical(zukomp::komp_codec_available("brotli"), FALSE)
+  # brotli is this package's stub, not the vendor-id squatter of case 3.
+  d0 <- zukomp::komp_codecs()
+  expect_identical(d0$source[d0$id == "brotli"], "zukomptest")
 
   # The tokens the rejected registrations tried to claim still resolve to
   # their own codecs, and each to exactly one.
@@ -100,17 +103,17 @@ test_that("a cold codec table sees a satellite registered after it warmed", {
   script <- '
     library(zukomp)
     before <- komp_codecs()
-    warm <- before$available[before$id == "snappy-raw"]
+    warm <- before$available[before$id == "brotli"]
     loadNamespace("zukomptest")
     after <- komp_codecs()
     cat(sprintf("%s,%s,%s,%s\\n",
         warm,
-        after$available[after$id == "snappy-raw"],
+        after$available[after$id == "brotli"],
         identical(nrow(before), nrow(after)),
         isTRUE(tryCatch(
           identical(komp_decompress(komp_compress(charToRaw("xy"),
-                                                  "snappy-raw"),
-                                    "snappy-raw"), charToRaw("xy")),
+                                                  "brotli"),
+                                    "brotli"), charToRaw("xy")),
           error = function(e) FALSE))))
   '
   out <- suppressWarnings(withr::with_envvar(

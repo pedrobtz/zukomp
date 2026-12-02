@@ -16,3 +16,6 @@
 ^docs$
 ^pkgdown$
 ^tools/ci-run-tests\.R$
+^ctest$
+^src/Makevars$
+^src/Makevars\.win$

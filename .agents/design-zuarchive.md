@@ -14,7 +14,9 @@ is now a pointer here.
   `pedrobtz/zuarchive` repository, both checked on 2026-11-18).
   `LinkingTo: zukomp`. No `Imports`. `Suggests: testthat (>= 3.2.0),
   withr`. ZIP through miniz as compiled into `zukomp`'s `libzukomp.a`
-  (D1, revised 2026-12-02); nothing vendored.
+  (D1, revised 2026-12-02); nothing vendored. `Depends: R (>= 4.1)`
+  (2026-12-02, Stage 1: a versioned `LinkingTo` needs a stated R, and
+  4.1 is `zuxlsx`'s, the other `libzukomp.a` consumer).
   The tar and Compound File readers are the package's own C. MIT.
 - **Source:** the default branches of `zukomp` (`ca31e8c`, 2026-11-12:
   `src/Makevars`, `.agents/roadmap.md` Stage 12b and its 2026-09-22
@@ -145,6 +147,24 @@ R:
   handle; `x` is a path or a raw vector, and the format comes from the
   bytes.
 - `archive_format(x)`: `"zip"`, `"tar"`, `"cfb"` or `NA`.
+  *Decided 2026-12-02 (Stage 1):* `x` is a path, a raw vector or a
+  handle. Detection reads at most the first 512 bytes and looks only at
+  the specifications' magic numbers at their offsets: ZIP `PK\3\4` or
+  `PK\5\6` at 0 (APPNOTE.TXT 4.3.7, 4.3.16), Compound File
+  `D0 CF 11 E0 A1 B1 1A E1` at 0 ([MS-CFB] 2.2), tar `ustar\0` or GNU
+  `ustar  \0` at 257. ZIP and CFB are tried before tar, because a tar
+  header starts with a member name of arbitrary bytes. A ZIP with a
+  prefix (self-extracting) and a pre-POSIX tar are `NA`;
+  `archive_open(format = )` opens them.
+- `archive_open()` handle, *decided 2026-12-02 (Stage 1):* a path is made
+  absolute at open and reopened at each use, holding no descriptor
+  between calls; each use re-detects the bytes and refuses with
+  `_format` if they no longer match what open saw, `_not_found` if the
+  file has gone. A given `format` must not contradict a detected one; it
+  is accepted over bytes with no magic number. A raw handle keeps its
+  vector alive through the external pointer's protected slot. A handle
+  restored by `unserialize()` or `readRDS()` raises `zuarchive_error`
+  (no subclass) when used.
 - `archive_list(z)`: a data frame with `name`, `size`, `compressed`,
   `method`, `mtime`, `type` and `encrypted`.
 - `archive_read(z, name, as = "raw")`: a raw vector, or a string when
@@ -170,6 +190,18 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   (compressed to uncompressed), `max_name` bytes. A ZIP whose central
   directory declares more than the file can hold is malformed before
   anything is inflated.
+  *Decided 2026-12-02 (Stage 1), units, ranges and defaults:*
+  `max_entries` members, whole, 1 to `.Machine$integer.max`, default
+  1e6; `max_member` and `max_total` uncompressed bytes, whole, 1 to
+  2^53 (a double holds every whole number to there, so a value past
+  `.Machine$integer.max` is accepted and reaches C unchanged), defaults
+  1 GiB (zukomp's `max_output`) and 4 GiB; `max_ratio` uncompressed
+  over compressed bytes of one member, not necessarily whole, 1 to
+  `.Machine$integer.max`, default 1000 (DEFLATE tops out near 1032:1);
+  `max_name` bytes, whole, 1 to `.Machine$integer.max`, default 4096.
+  `NA`, `NaN`, zero-length, non-numeric, infinite, fractional where
+  whole, and out-of-range values are refused with `_limit`. No "no
+  limit" value: a caller who wants none passes the upper bound.
 - **Paths:** extraction refuses `..` components, absolute paths, drive
   letters, NUL bytes and backslashes treated as separators; symlinks
   and hard links in tar are refused unless asked for, and never point
@@ -178,6 +210,15 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   `_malformed`, `_encrypted`, `_limit`, `_path`, `_crc`, `_not_found`,
   matching the vocabulary `anydoc` exposes, so a document converter can
   map them one to one.
+  *Decided 2026-12-02 (Stage 1):* no further subclasses; argument
+  refusals take the nearest one. `x` that is not a single path or a raw
+  vector, is `NA` or empty, or names a directory is `_path`; a missing
+  or unreadable file is `_not_found`; bytes of no known format, a
+  `format` other than the three, or one contradicting the bytes is
+  `_format`; a bad `archive_limits()` value or `limits` not made by it
+  is `_limit`. Conditions are raised by one internal helper,
+  `zuarchive_abort()`, in base R (D5: no cli or rlang); C returns
+  status codes.
 
 ## 7. Testing and validation
 

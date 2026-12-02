@@ -43,10 +43,12 @@ sets of MINIZ_NO_* flags (see src/Makevars):
                         disabled so nothing collides with the zlib R links.
 
   libzukomp.a           the LinkingTo surface, for a consumer that has to
-                        read or write a ZIP container. Same sources and same
-                        patches, with the ZIP reader and writer, stdio and
-                        timestamps left in, and MINIZ_NO_CLOCK set so the
-                        writer reads no clock and no time zone.
+                        read or write a ZIP container, or decode with no R
+                        loaded. Same sources and same patches, with the ZIP
+                        reader and writer, stdio and timestamps left in, and
+                        MINIZ_NO_CLOCK set so the writer reads no clock and
+                        no time zone. It also holds the codecs, zstd, lz4
+                        and Snappy included (see below).
 
 An installed zukomp therefore contains third-party code in three places:
 compiled into <zukomp>/libs/, compiled into <zukomp>/lib/ as libzukomp.a,
@@ -216,10 +218,13 @@ listed in Authors@R in DESCRIPTION, with 'cph' roles and, for the two people,
 bundled licences.
 
 No other modification is made to the zstd or lz4 sources. Unlike miniz,
-neither library's headers are installed and neither is part of
-libzukomp.a: both exist only compiled into <zukomp>/libs/, and their
-licences are installed as <zukomp>/licenses/zstd-LICENSE and
-<zukomp>/licenses/lz4-LICENSE.
+neither library's headers are installed. Both are compiled into
+<zukomp>/libs/ and, since zukomp 0.3.0, a second time into
+<zukomp>/lib/ as part of libzukomp.a, with every external name prefixed
+zukompv_ so the archive can be linked beside another copy of either
+library; the renaming is done by macros at compile time and changes no
+source file. Their licences are installed as
+<zukomp>/licenses/zstd-LICENSE and <zukomp>/licenses/lz4-LICENSE.
 
 -------------------------------------------------------------------------------
 Snappy (src/vendor/snappy/)
@@ -278,6 +283,10 @@ The test suite also carries three malformed inputs from Google's Snappy
 test data (tests/testthat/fixtures/snappy-google/, google/snappy 1.2.2,
 BSD-3-Clause, Copyright 2011 Google Inc.); their provenance and licence are
 in that directory's README.
+
+Like zstd and lz4, Snappy is compiled into <zukomp>/libs/ and again into
+<zukomp>/lib/ as part of libzukomp.a, with its external names prefixed
+zukompv_ there; its header is not installed.
 
 Google Inc., carquet's contributors and Johan HG Natter are listed in
 Authors@R in DESCRIPTION.

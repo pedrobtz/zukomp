@@ -16,18 +16,19 @@ columns as they are.
 Evidence, kept free of code spans because this section's are read as
 kinds:
 
-- compiled: src/, with miniz, zstd and lz4 vendored.
+- compiled: src/, with miniz, zstd, lz4 and carquet's Snappy vendored;
+  libzukomp.a compiles the core a second time (#173).
 - untrusted-input: every decoder takes compressed bytes the package did
   not produce, and libzukomp.a ships miniz's ZIP reader to consumers.
 - spec: RFC 1950, 1951 and 1952, RFC 8878 (zstd), the LZ4 frame and
-  block formats.
+  block formats, Snappy's block and framing formats.
 - lifecycle: the C ABI's zu_encoder and zu_decoder handles outlive the
   call that made them; consumers such as zuarrow hold them across calls.
   Their lifecycle after an error, the end and a finish is design 9's,
   decision 28. No R-visible object outlives a .Call today (phase 2 adds
   them).
-- emits: every encoder writes bytes that gzip, zlib, zstd and lz4
-  readers consume, and libzukomp.a ships miniz's ZIP writer, whose
+- emits: every encoder writes bytes that gzip, zlib, zstd, lz4 and
+  Snappy readers consume, and libzukomp.a ships miniz's ZIP writer, whose
   archives any ZIP reader consumes (#174).
 
 ## Required checks
@@ -86,12 +87,20 @@ knows the answer:
 | lz4-block, decode                     | python-lz4 blocks (its own liblz4; default, fast, HC) decode to the known payload, told and not told the size, at every chunk size | tests/testthat/test-interop.R, test-acceptance.R             |
 | lz4-block, encode                     | python-lz4's `lz4.block`, and a decoder written from the LZ4 block format that also checks its end-of-block rules, read zukomp's whole and streamed blocks back to the input | tools/check-interop.sh (vendor.yaml)                         |
 | identity, both                        | round trip, output byte-identical to input                                                               | tests/testthat/test-stream.R                                 |
-| every codec, encode                   | zukomp and the codec's reference (system zlib, libzstd, liblz4) decode zukomp's output back, at fuzzer-chosen levels, chunkings and flushes; the output fits zu_compress_bound() | fuzz/fuzz_roundtrip.c (fuzz.yaml) |
+| every codec, encode                   | zukomp and the codec's reference (system zlib, libzstd, liblz4, fuzz_snappy_ref.h) decode zukomp's output back, at fuzzer-chosen levels, chunkings and flushes; the output fits zu_compress_bound() | fuzz/fuzz_roundtrip.c (fuzz.yaml) |
 | every codec, chunked against whole    | encode then decode at in/out chunk sizes 1, 2, 3, 7, 31, 32, 4096 gives the input back                   | tests/testthat/helper-expect.R `expect_chunked_roundtrip()`, its callers |
 | every codec, split against whole      | a decode split at fuzzer-chosen sizes, in both FINISH orders, gives the whole-buffer verdict and bytes; so do max_output and expected_size at the decoded size | fuzz/fuzz_stream_boundaries.c (fuzz.yaml) |
 | every codec, chunked against whole    | the same at a `max_output` or `expected_size` of the decoded size and one either side, at every chunking | tests/testthat/test-limit-edges.R                            |
 | detection (`komp_detect`, `zu_sniff`) | each codec's output, and every external fixture, is detected as its codec; headerless codecs never are   | tests/testthat/test-detect.R, test-frames.R                  |
 | detection (`zu_sniff`)                | the documented magic numbers of RFC 8878, the LZ4 frame format, RFC 1952 and RFC 1950, written from the specifications | fuzz/fuzz_sniff.c (fuzz.yaml) |
+| snappy-raw, decode                    | Google's hand-built vectors and its `baddata` blocks (google/snappy 1.2.2 test data); python-snappy blocks decode to the known payload | tests/testthat/test-snappy.R, test-acceptance.R |
+| snappy-raw, decode                    | a block interpreter written from format_description.txt alone agrees on verdict and bytes | fuzz/fuzz_decode_snappy_raw.c, fuzz/fuzz_snappy_ref.h (fuzz.yaml) |
+| snappy-frame, decode                  | python-snappy's framed streams decode to the known payload at every chunking; hand-built chunks follow framing_format.txt (stream identifier, skippable and reserved chunks, masked CRC-32C) | tests/testthat/test-snappy.R, test-acceptance.R |
+| snappy-frame, decode                  | a chunk walker with a bitwise CRC-32C, written from framing_format.txt alone, agrees on verdict and every byte delivered before a refusal | fuzz/fuzz_decode_snappy_frame.c, fuzz/fuzz_snappy_ref.h (fuzz.yaml) |
+| snappy-frame and snappy-raw, encode   | the decoders written from Google's format descriptions read zukomp's output back, at fuzzer-chosen chunkings and flushes; it fits zu_compress_bound() | fuzz/fuzz_roundtrip.c, fuzz/fuzz_snappy_ref.h (fuzz.yaml) |
+| C codecs through `zukomp_static_api()` | every committed codec fixture decodes, one-shot and streamed, to its regenerated plaintext, through the archive alone with zukomp uninstalled; limits straddled | consumer.yaml (tools/check-linking.sh, tools/zukomplink test-static-table.R) |
+| `zukomp_static_api()` against `zukomp_api()` | differential: the two tables give identical bytes and verdicts for every codec, level, fixture and malformed input (524 comparisons) | tools/check-static-differential.R (consumer.yaml, via check-linking.sh) |
+| `zukomp_static_api()`, no R           | round trips, limit straddle, sniff and four threads on an uninitialised table, under ASan and UBSan | native-checks.yaml, `ctest` job (`make -C ctest static`, `static-asan`) |
 | C ABI table, to a consumer            | a separate package drives the table; core limits bind on its own third-party codec                       | consumer.yaml (tools/zukomptest)                             |
 | C ABI table, on worker threads        | each thread's zstd, lz4-frame and lz4-block decodes and encodes, own states reused through reset, equal the single-threaded ones; ThreadSanitizer finds no race, and does find one when the states are shared (#133) | consumer.yaml (tools/zukomptest, test-threads.R); native-checks.yaml, `ctest` job (`make -C ctest tsan`, `tsan-negative`) |
 | ZIP reader in `libzukomp.a`, decode   | round trip: members of a zukomp-built `probe.zip` extract to the bytes compressed                        | consumer.yaml (tools/check-linking.sh, tools/zukomplink)     |

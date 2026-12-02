@@ -10,11 +10,12 @@
 zukomp compresses and decompresses raw vectors through a single codec-neutral
 interface backed by a runtime registry, so the set of available codecs is
 discovered rather than fixed at compile time. The DEFLATE family (`gzip`, `zlib`
-and headerless `deflate-raw`), `zstd`, and LZ4 (`lz4-frame` and the bare
-`lz4-block`) are built in from vendored
-[miniz](https://github.com/richgel999/miniz),
-[zstd](https://github.com/meta/zstd) and [lz4](https://github.com/lz4/lz4)
-sources, so no system compression library is required.
+and headerless `deflate-raw`), `zstd`, LZ4 (`lz4-frame` and the bare
+`lz4-block`) and Snappy (`snappy-frame` and the bare `snappy-raw`) are built in
+from vendored [miniz](https://github.com/richgel999/miniz),
+[zstd](https://github.com/meta/zstd), [lz4](https://github.com/lz4/lz4) and
+[carquet](https://github.com/Vitruves/carquet)'s Snappy sources, so no system
+compression library is required.
 
 ## Installation
 
@@ -103,10 +104,27 @@ zu_status st = api->decompress_one(&o, src, src_len, dst, n, &written);
 /* ZU_OK, or ZU_ERR_INVALID_DATA if the body is not exactly n bytes */
 ```
 
-**The static archive** is for a consumer that needs the ZIP *container* layer
-rather than a codec: reading or writing the members of a `.zip`, an `.xlsx` or
-any other ZIP-shaped format. That layer is trimmed out of `zukomp.so` on purpose and is
-not reachable through the table. An installed zukomp carries
+**The static archive** is for a consumer that cannot depend on zukomp at run
+time: one that needs the ZIP *container* layer (reading or writing the members
+of a `.zip`, an `.xlsx` or any other ZIP-shaped format, which is trimmed out of
+`zukomp.so` on purpose and is not reachable through the table), or one whose
+decoding runs with no R in the process. The archive holds miniz's ZIP layer and
+every built-in codec. `zukomp_static_api()`, declared in `zukomp.h`, returns the
+same `zukomp_api_v1` table `zukomp_api()` does, with nothing to look up and
+nothing to initialise:
+
+``` c
+#include <zukomp.h>
+const zukomp_api_v1 *api = zukomp_static_api();
+/* api->decompress_one(...), as above */
+```
+
+That table is complete and constant: `register_codec` returns
+`ZU_ERR_UNSUPPORTED`, and the codecs are those of the zukomp the consumer was
+built against. Its vendored zstd, LZ4 and Snappy symbols are renamed
+`zukompv_*`, so the archive links beside a package's own copy of any of them;
+miniz keeps its names, since `miniz.h` is the interface. An installed zukomp
+carries
 
 ```
 zukomp/include/miniz.h
@@ -114,8 +132,8 @@ zukomp/lib/libzukomp.a          # lib/x64/ on Windows; see below
 zukomp/licenses/miniz-LICENSE
 ```
 
-where the archive is a second compilation of the same vendored `miniz.c`, with
-the ZIP reader and writer, `stdio` and timestamps left in. `LinkingTo: zukomp` puts the
+where the archive is a second compilation of zukomp's sources, with miniz's
+ZIP reader and writer, `stdio` and timestamps left in. `LinkingTo: zukomp` puts the
 header on the include path; the archive's location comes from
 `system.file("lib", .Platform$r_arch, package = "zukomp")`, which a `configure`
 script can resolve into `src/Makevars` without adding an `Imports:` dependency:

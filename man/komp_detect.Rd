@@ -18,11 +18,12 @@ codec registered by another package becomes detectable as soon as it
 advertises magic bytes.
 }
 \details{
-\code{gzip}, \code{zstd} and \code{lz4-frame} are recognised by their magic bytes
-(\verb{1f 8b}, \verb{28 b5 2f fd} and \verb{04 22 4d 18}).
+\code{gzip}, \code{zstd}, \code{lz4-frame} and \code{snappy-frame} are recognised by their
+magic bytes (\verb{1f 8b}, \verb{28 b5 2f fd}, \verb{04 22 4d 18}, and Snappy's stream
+identifier \verb{ff 06 00 00 73 4e 61 50 70 59}).
 
 Not every format can be detected. Raw DEFLATE, raw LZ4 blocks
-(\code{lz4-block}), raw Snappy and brotli have no header to recognise, so
+(\code{lz4-block}), raw Snappy (\code{snappy-raw}) and brotli have no header to recognise, so
 they return \code{NA} and must be named explicitly. This is deliberate: guessing wrong for a
 headerless format means silently returning the wrong bytes.
 

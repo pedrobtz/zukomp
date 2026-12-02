@@ -162,19 +162,22 @@ and ratio limits applying to it automatically, because they live in the stream
 driver rather than in each codec. `tools/zukomptest` does exactly
 this, as a test.
 
-### The static archive, for ZIP containers
+### The static archive, for ZIP containers and code without R
 
 The registered table is the route to prefer, and it reaches every codec. It
 does not reach the ZIP *container* layer — reading the members of a `.zip`, an
 `.xlsx` or any other ZIP-shaped format — because that layer is trimmed out of
-`zukomp.so` deliberately and is not a codec.
+`zukomp.so` deliberately and is not a codec. And it needs R: the table is
+fetched through `R_GetCCallable()`.
 
-For that, an installed zukomp also ships a static archive: a second
-compilation of the same vendored `miniz.c` with the ZIP reader left in, at
-`system.file("lib", .Platform$r_arch, package = "zukomp")`, with miniz's own
-header beside `zukomp.h` on the `LinkingTo` include path. It is linked into
-the consumer's own binary rather than resolved at runtime, so the consumer
-gets a private copy of miniz that a zukomp update does not reach until they
+For both, an installed zukomp also ships a static archive at
+`system.file("lib", .Platform$r_arch, package = "zukomp")`: miniz with its ZIP
+reader and writer, and every built-in codec, with miniz's own header beside
+`zukomp.h` on the `LinkingTo` include path. `zukomp_static_api()` returns the
+codecs' table from the archive, the same `zukomp_api_v1` as `zukomp_api()`,
+complete and constant: no codec can be registered into it. The archive is
+linked into the consumer's own binary rather than resolved at runtime, so the
+consumer gets a private copy that a zukomp update does not reach until they
 rebuild.
 
 The [README](https://github.com/pedrobtz/zukomp#using-zukomp-from-c) has the
@@ -184,11 +187,12 @@ importantly that `MINIZ_NO_ZLIB_COMPATIBLE_NAMES` must be defined and
 
 ## Scope
 
-In: `identity`, `deflate-raw`, `zlib`, `gzip`, `zstd`, `lz4-frame` and
-`lz4-block`; streaming; detection; concatenated gzip members and zstd and LZ4
-frames; decompression limits; the C ABI.
+In: `identity`, `deflate-raw`, `zlib`, `gzip`, `zstd`, `lz4-frame`,
+`lz4-block`, `snappy-frame` and `snappy-raw`; streaming; detection;
+concatenated gzip members, zstd and LZ4 frames and Snappy streams;
+decompression limits; the C ABI.
 
 Not in: ZIP and other archive formats, tar, PNG, encryption, filesystem archive
-APIs, and a zlib-compatible ABI. Brotli and Snappy are planned as separate
-satellite packages; zstd and LZ4 were too, until they turned out small, C and
-BSD-licensed enough to ship here.
+APIs, and a zlib-compatible ABI. Brotli is planned as a separate
+satellite package; zstd, LZ4 and Snappy were too, until they turned out small,
+C and permissively licensed enough to ship here.

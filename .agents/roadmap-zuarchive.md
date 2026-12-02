@@ -1,4 +1,584 @@
-# zuarchive roadmap
+# zuarchive: roadmap
 
-The stages to v0.1.0, each with its exit criteria. Each stage is tracked
-as a sub-issue of the repository's v0.1.0 issue.
+Status: draft 2026-12-02, revised the same day for design D1 and D6
+(miniz and the codecs come from `libzukomp.a`). Implements
+[design.md](design.md).
+Target: v0.1.0, the first CRAN release.
+Tracking: [v0.1.0 (#1)](https://github.com/pedrobtz/zuarchive/issues/1), with
+one sub-issue per stage;
+[CRAN-submission (#15)](https://github.com/pedrobtz/zuarchive/issues/15).
+
+## Stages
+
+<!-- markdownlint-disable MD013 -->
+| Stage | Title | CI | Issue | Pull request | Done |
+| --- | --- | --- | --- | --- | --- |
+| 0 | [Package identity](#stage-0--package-identity) | quick | [#2](https://github.com/pedrobtz/zuarchive/issues/2) | | |
+| 1 | [miniz and the archive handle](#stage-1--miniz-and-the-archive-handle) | full | [#3](https://github.com/pedrobtz/zuarchive/issues/3) | | |
+| 2 | [ZIP read](#stage-2--zip-read) | full | [#4](https://github.com/pedrobtz/zuarchive/issues/4) | | |
+| 3 | [ZIP extract and write](#stage-3--zip-extract-and-write) | quick | [#5](https://github.com/pedrobtz/zuarchive/issues/5) | | |
+| 4 | [Compound File read](#stage-4--compound-file-read) | quick | [#6](https://github.com/pedrobtz/zuarchive/issues/6) | | |
+| 5 | [tar read and write](#stage-5--tar-read-and-write) | full | [#7](https://github.com/pedrobtz/zuarchive/issues/7) | | |
+| 6 | [Codecs from zukomp](#stage-6--codecs-from-zukomp) | quick | [#8](https://github.com/pedrobtz/zuarchive/issues/8) | | |
+| 7 | [C API and static archive](#stage-7--c-api-and-static-archive) | full | [#9](https://github.com/pedrobtz/zuarchive/issues/9) | | |
+| 8 | [zuxlsx on zuarchive](#stage-8--zuxlsx-on-zuarchive) | quick | [#10](https://github.com/pedrobtz/zuarchive/issues/10) | | |
+| 9 | [Assurance](#stage-9--assurance) | quick | [#11](https://github.com/pedrobtz/zuarchive/issues/11) | | |
+| 10 | [Full CI](#stage-10--full-ci) | full | [#12](https://github.com/pedrobtz/zuarchive/issues/12) | | |
+| 11 | [v0.1.0 readiness](#stage-11--v010-readiness) | full | [#13](https://github.com/pedrobtz/zuarchive/issues/13) | | |
+| 12 | [Review](#stage-12--review) | full | [#14](https://github.com/pedrobtz/zuarchive/issues/14) | | |
+<!-- markdownlint-enable MD013 -->
+
+## Stage 0 — Package identity
+
+**Issue.** [#2](https://github.com/pedrobtz/zuarchive/issues/2), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
+
+**CI.** `quick`.
+
+**Goal.** The package has its real identity, its CI economy and its
+assurance file, so every later stage is written against a shuffled,
+measured suite and a CI run under five minutes.
+
+**Work.**
+
+- `DESCRIPTION`: real Title, Description and `Authors@R` (`cre`, `aut`,
+  `cph`); `Suggests: testthat (>= 3.2.0), withr, zip`; `Version:
+  0.0.0.9000`. `LinkingTo: zukomp` waits for Stage 1.
+- `.Rbuildignore` checked against the shared `r-package.md` list (already
+  complete at scaffold).
+- `R-CMD-check.yaml` calling `r-cmd-check.yml@v1` with the Windows R-devel
+  runner row; `native-checks.yaml` (sanitizers, valgrind, lto, rchk,
+  analyzers, cran-special) and `gctorture.yaml` from the r-actions examples;
+  `assurance.yaml` with `ungated-jobs: fail`.
+- `.agents/assurance.md` from `templates/assurance.md`, kinds `compiled`
+  `untrusted-input` `spec` `lifecycle` `emits`; checks not yet wired are
+  `gap #<issue>`, and Boundaries, Objects and Limits start with one `gap`
+  row each, which the stages replace.
+- Test runner: `tools/ci-run-tests.R`, shuffled, printing its seed, with
+  coverage on, used by the CI callers.
+- The `full-ci`, `ci:minimal` and `ci:docs` labels: already exist.
+- `CLAUDE.md` from the template (done by `pkg-init`).
+
+**Tests.**
+
+- Runner: a deliberately order-dependent pair of tests fails under at
+  least one seed, in a throwaway commit not merged, so the shuffle is
+  seen to work.
+
+**Exit criteria.**
+
+- `R CMD check` passes on the quick profile, and the quick-profile pull
+  request run finishes in under five minutes (record the time here).
+- `assurance.yml` green on the pull request, with every unmet check a
+  tracked `gap`.
+- `DESCRIPTION` has no scaffold placeholder.
+
+**Design.** [§9](design.md#9-roadmap) step 1.
+
+## Stage 1 — miniz and the archive handle
+
+**Issue.** [#3](https://github.com/pedrobtz/zuarchive/issues/3), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
+
+**CI.** `full — the first real compiled code, with an external pointer
+and finalizer every reader builds on, and the first static link against
+libzukomp.a on every platform: sanitizers, valgrind, rchk, the platform
+legs, and a dispatched step-20 gctorture before merging.`
+
+**Goal.** zuarchive links miniz from `zukomp`'s `libzukomp.a` with hidden
+visibility, and `archive_open()` returns a handle over a path or a raw
+vector whose format `archive_format()` names from the bytes.
+
+**Work.**
+
+- `LinkingTo: zukomp (>= 0.2.0)`, and the build finding `libzukomp.a` and
+  its headers as `zuxlsx` does (`configure` and `src/Makevars.in`), with
+  the defines the archive was built with (`MINIZ_NO_ZLIB_COMPATIBLE_NAMES`).
+- `$(C_VISIBILITY)`; an `nm` check that `zuarchive.so` exports only
+  `R_init_zuarchive`, and `nm -u` refusing
+  `printf`/`abort`/`exit`/`stdout`/`stderr`/`rand` in zuarchive's own
+  objects.
+- A C core under `src/core/` that compiles without R headers, and
+  `ctest/` building it into a test binary, so C tests, fuzzing and
+  mutation are possible from here on.
+- The handle (design §4): external pointer with finalizer, owning the raw
+  vector it reads or the path it reopens; `archive_open()`,
+  `archive_format()`, `archive_limits()` (values only), and the
+  `zuarchive_error` condition classes of §6.
+- `tests/testthat/fixtures/` with `tools/fixtures/make-fixtures.R` and a
+  `PROVENANCE` file: every fixture says how it was made.
+
+**Tests.**
+
+- `archive_format()`: ZIP, tar (ustar and GNU magic), CFB, and `NA` for
+  empty, short, and random bytes, compared with the magic numbers in the
+  specifications, in `test-format.R`.
+- `archive_open()` refusals: not a path or raw, missing file, unknown
+  format each raise their named subclass, in `test-open.R`.
+- Handle (an object): open from raw, drop every R reference to the raw
+  vector, `gc()`, then use; a serialised and restored handle raises
+  `zuarchive_error` instead of dereferencing NULL; path handle after the
+  file is replaced, in `test-handle.R`.
+- Symbols: the exported-symbol and `nm -u` checks, in
+  `tools/check-symbols.sh`, run by `test-abi.R`.
+
+**Exit criteria.**
+
+- Every `**Tests.**` line exists, compares against its oracle and was seen
+  to fail.
+- `R CMD INSTALL` links `libzukomp.a` from the installed zukomp on the
+  Linux, macOS and Windows legs.
+- Full-profile run green on the pull request, and a dispatched step-20
+  gctorture run green on its last commit.
+- `.agents/assurance.md`: the handle's Objects row filled (sequences,
+  fork, unwind, owner).
+
+**Design.** [§4](design.md#4-architecture),
+[§5](design.md#5-public-api-proposed) (`archive_open`, `archive_format`,
+`archive_limits`), [§6](design.md#6-hostile-input) conditions,
+[D1](design.md#10-decisions), [D5](design.md#10-decisions).
+
+## Stage 2 — ZIP read
+
+**Issue.** [#4](https://github.com/pedrobtz/zuarchive/issues/4), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
+
+**CI.** `full — the first parser of untrusted input: ASan, valgrind and a
+fuzz harness, with the correctness.md oracle tests as exit criteria.`
+
+**Goal.** Any ZIP the corpus holds is listed and read member by member,
+stored and DEFLATE, with ZIP64, CRC checked and every limit enforced, and
+every hostile one refused with its class.
+
+**Work.**
+
+- `archive_list()`, `archive_read()` (raw and text), `archive_stream()`
+  over miniz's reader.
+- Limits of §6 enforced on the ZIP path; the central directory checked
+  against the file size before anything is inflated.
+- Encrypted members (ZipCrypto, WinZip AES) refused with
+  `zuarchive_error_encrypted`.
+- Corpus: Go `archive/zip` testdata (BSD-3, licence recorded), and hostile
+  fixtures from `make-fixtures.R`: zip bomb, overlapping members,
+  inflated entry count, bad CRC, truncated central directory.
+- `fuzz.yaml` with `tools/fuzz/zip.c` on the R-free core, an oracle beyond
+  no-crash (CRC of a read member matches; refusal is a coded error), and a
+  `reach-floor`; `alloc-failure.yaml` with `tools/alloc-exercise.R`.
+
+**Tests.**
+
+- List and bytes: every member of every corpus file, compared with
+  `zip::zip_list()` and `zip::unzip()` (differential, `zip` in
+  `Suggests`), in `test-zip-read.R`.
+- CRC: a member with one flipped byte raises `zuarchive_error_crc` and
+  `archive_read()` returns nothing; `archive_stream()` reports which bytes
+  the callback received before the error, in `test-zip-read.R`.
+- Limits `max_entries`, `max_member`, `max_total`, `max_ratio`,
+  `max_name`: each at `limit - 1`, `limit`, `limit + 1`, on stored and on
+  DEFLATE members, in `test-limits.R`.
+- Hostile corpus: each fixture raises its named subclass, in
+  `test-hostile.R`.
+- `archive_stream()` (a sequence): a callback that errors on the second
+  chunk, then a fresh read of the same member gives the whole member, in
+  `test-handle.R`.
+
+**Exit criteria.**
+
+- Every `**Tests.**` line exists, compares against its oracle and was seen
+  to fail.
+- Full-profile run green on the pull request; the fuzz harness runs in
+  `fuzz.yaml` above its reach floor.
+- `.agents/assurance.md`: ZIP read Boundaries row, the five Limits rows
+  (ZIP path), and the `fuzz`, `fuzz-reach`, `alloc-failure` rows `done`.
+
+**Design.** [§2](design.md#2-scope) ZIP read,
+[§5](design.md#5-public-api-proposed), [§6](design.md#6-hostile-input),
+[§7](design.md#7-testing-and-validation).
+
+## Stage 3 — ZIP extract and write
+
+**Issue.** [#5](https://github.com/pedrobtz/zuarchive/issues/5), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
+
+**CI.** `quick`.
+
+**Prerequisite.** pedrobtz/zukomp#174 merged: the miniz ZIP writer in
+`libzukomp.a` (design D1). Until it is on CRAN, `Remotes:
+pedrobtz/zukomp`.
+
+**Goal.** Extraction never writes outside `exdir`, and `archive_write()`
+produces ZIPs that every reader accepts and that are byte-identical for the
+same inputs.
+
+**Work.**
+
+- `archive_extract()` with the path rules of §6 and duplicate-name
+  refusal.
+- `archive_write()` for ZIP: stored and DEFLATE, ZIP64 when needed,
+  entries in the given order, `mtime = "fixed"` or given mtimes, no host
+  extra fields.
+- Traversal corpus in `make-fixtures.R`: `..`, absolute, drive letter,
+  NUL, backslash, duplicate names.
+- The Get started article's ZIP chunks agree with the API as built.
+
+**Tests.**
+
+- Traversal: every corpus member is refused with `zuarchive_error_path`,
+  and a listing of a fresh `exdir`'s parent before and after shows nothing
+  written outside it, in `test-extract.R`.
+- Write (emits): every written archive read back by `utils::unzip()`,
+  `zip::unzip()` and, in CI, `unzip -t` and `bsdtar -tf`, with member
+  bytes compared, in `test-zip-write.R`.
+- Reproducible: two writes give identical bytes, and their SHA-256
+  matches a committed golden value on every leg that runs, in
+  `test-zip-write.R`.
+- ZIP64: a member and an entry count past the 32-bit and 16-bit limits,
+  at `limit - 1`, `limit`, `limit + 1`, read back by `zip::unzip()`, in
+  `test-zip-write.R` (skipped on CRAN, for size).
+
+**Exit criteria.**
+
+- Every `**Tests.**` line exists, compares against its oracle and was seen
+  to fail.
+- `R CMD check` passes on the quick profile.
+- `.agents/assurance.md`: ZIP write and extraction-path Boundaries rows.
+
+**Design.** [§2](design.md#2-scope) ZIP write,
+[§5](design.md#5-public-api-proposed) (`archive_extract`,
+`archive_write`), [§6](design.md#6-hostile-input) paths.
+
+## Stage 4 — Compound File read
+
+**Issue.** [#6](https://github.com/pedrobtz/zuarchive/issues/6), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
+
+**CI.** `quick`. The reader is `zuxlsx`'s `cfb.c`, already fuzzed and
+sanitised there, moved with its harness; Stage 2 set the full-profile
+baseline for the reader pattern, and `Full CI` runs the set again.
+
+**Goal.** CFB versions 3 and 4 are listed and read by stream path through
+the same handle, limits and conditions as ZIP.
+
+**Work.**
+
+- `src/core/cfb.c` from `zuxlsx`, with its rule that every sector number
+  is checked before use; `archive_list()` and `archive_read()` on CFB.
+- `zuxlsx`'s OLE2 fixtures (provenance recorded) and hostile ones: FAT
+  loop, sector past end of file, mini-FAT chain cycle.
+- `tools/fuzz/cfb.c` added to `fuzz.yaml`.
+
+**Tests.**
+
+- Streams: every stream's path and bytes compared with Python `olefile`
+  run in CI over the same fixtures (reference implementation), in
+  `test-cfb.R`.
+- Hostile: each fixture raises its subclass, in `test-hostile.R`.
+- Limits on the CFB path, at `limit ± 1`, in `test-limits.R`.
+
+**Exit criteria.**
+
+- Every `**Tests.**` line exists, compares against its oracle and was seen
+  to fail.
+- `R CMD check` passes on the quick profile; the CFB harness runs in
+  `fuzz.yaml`.
+- `.agents/assurance.md`: CFB Boundaries row; Limits rows name the CFB
+  path.
+
+**Design.** [§2](design.md#2-scope) CFB read, [D3](design.md#10-decisions).
+
+## Stage 5 — tar read and write
+
+**Issue.** [#7](https://github.com/pedrobtz/zuarchive/issues/7), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
+
+**CI.** `full — a new own-C parser of untrusted input (ustar, pax, GNU
+long names): ASan, valgrind and a fuzz harness.`
+
+**Goal.** Uncompressed tar is read with pax and GNU long-name records, and
+written as ustar with pax when a name needs it, with links refused unless
+asked for.
+
+**Work.**
+
+- `src/core/tar.c`: ustar, pax extended and global headers, GNU `L`/`K`
+  records; `archive_list()`, `archive_read()`, `archive_extract()`,
+  `archive_write(format = "tar")`.
+- Symlinks and hard links refused unless asked for, never pointing outside
+  `exdir`.
+- Go `archive/tar` testdata (BSD-3, licence recorded), and fixtures written
+  by `utils::tar()`, GNU tar and bsdtar.
+- `tools/fuzz/tar.c` added to `fuzz.yaml`.
+
+**Tests.**
+
+- Read: names, sizes, types and bytes compared with the Go testdata's
+  expected values and with `utils::untar()` listing, in `test-tar.R`.
+- Write (emits): read back by `utils::untar()`, GNU tar and bsdtar in CI;
+  a 100-, 101- and 255-byte name straddles the ustar and pax cases, in
+  `test-tar-write.R`.
+- Links: a symlink pointing out of `exdir` is refused; one pointing inside
+  is refused by default and written when allowed, in `test-extract.R`.
+- Mid-input failure: a truncated member raises `_malformed` and
+  `archive_read()` returns nothing, in `test-tar.R`.
+
+**Exit criteria.**
+
+- Every `**Tests.**` line exists, compares against its oracle and was seen
+  to fail.
+- Full-profile run green on the pull request; the tar harness runs in
+  `fuzz.yaml`.
+- `.agents/assurance.md`: tar read and tar write Boundaries rows; Limits
+  rows name the tar path.
+
+**Design.** [§2](design.md#2-scope) tar, [D2](design.md#10-decisions).
+
+## Stage 6 — Codecs from zukomp
+
+**Issue.** [#8](https://github.com/pedrobtz/zuarchive/issues/8), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
+
+**CI.** `quick`.
+
+**Prerequisite.** pedrobtz/zukomp#173 merged: the codecs in
+`libzukomp.a` behind the static `zukomp_api_v1` table (design D6). Until
+it is on CRAN, `Remotes: pedrobtz/zukomp`.
+
+**Goal.** tar wrapped in gzip, zstd or lz4, and ZIP members with method 93
+(zstd), are read through `zukomp`, detected from the bytes.
+
+**Work.**
+
+- The codecs through `zukomp_static_api()` (or the accessor #173 names).
+- Outer compression detected by magic number; `archive_format()` names the
+  container inside it.
+- zstd ZIP members on read.
+
+**Tests.**
+
+- Outer compression: the Stage 5 fixtures compressed by system `gzip`,
+  `zstd` and `lz4` read to the same members as the plain tar, in
+  `test-codecs.R`.
+- Method 93: a ZIP written by `7z` or `zip` with zstd, compared with its
+  stored twin, in `test-codecs.R`.
+- Limits: `max_ratio` and `max_total` at `limit ± 1` counted in
+  decompressed bytes through the outer codec, in `test-limits.R`.
+
+**Exit criteria.**
+
+- Every `**Tests.**` line exists, compares against its oracle and was seen
+  to fail.
+- `R CMD check` passes on the quick profile.
+- `.agents/assurance.md`: Limits rows say which bytes they count under
+  outer compression.
+
+**Design.** [§2](design.md#2-scope), [§3](design.md#3-position-in-the-zu-family).
+
+## Stage 7 — C API and static archive
+
+**Issue.** [#9](https://github.com/pedrobtz/zuarchive/issues/9), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
+
+**CI.** `full — how the package builds and installs changes on every
+platform (a static archive installed by install.libs.R, a public header),
+and Stage 8 builds on it: every platform leg.`
+
+**Goal.** Other packages reach the readers through `R_RegisterCCallable`
+and `inst/include/zuarchive.h`, or link `inst/lib/libzuarchive.a` with no
+`Imports`.
+
+**Work.**
+
+- `inst/include/zuarchive.h` (standalone C99), the callables of §5, and
+  `cfb_stream()`.
+- `libzuarchive.a` built in `Makevars` and installed by
+  `src/install.libs.R`, as `zukomp` does.
+- `tools/check-linking.sh` with a fixture package that links the archive
+  and has no `Imports`, run from `tools/ci/platform.sh` under
+  `platforms.yaml`.
+
+**Tests.**
+
+- Header: compiles alone as C99 with `-Wall -pedantic`, in
+  `test-abi.R`.
+- Linking: the fixture package reads a ZIP and a CFB member and gets the
+  same bytes as `archive_read()`, on each OS leg, in
+  `tools/check-linking.sh`.
+- Symbols: no `mz_` or other vendored symbol exported from `zuarchive.so`
+  or from the fixture's shared object, in `tools/check-symbols.sh`.
+
+**Exit criteria.**
+
+- Every `**Tests.**` line exists, compares against its oracle and was seen
+  to fail.
+- Full-profile run green on the pull request, including the platform
+  legs.
+
+**Design.** [§5](design.md#5-public-api-proposed) C API,
+[§7](design.md#7-testing-and-validation) linking.
+
+## Stage 8 — zuxlsx on zuarchive
+
+**Issue.** [#10](https://github.com/pedrobtz/zuarchive/issues/10), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
+
+**CI.** `quick`.
+
+**Goal.** A `zuxlsx` branch links `libzuarchive.a` for ZIP and CFB and
+passes its own suite, proving the C API on its first real consumer.
+
+**Work.**
+
+- A `zuxlsx` branch that drops `cfb.c` and takes ZIP and CFB from
+  `libzuarchive.a`, with a pull request there left open until zuarchive is
+  on CRAN.
+- A `revdep.yaml` caller in zuarchive that checks that branch.
+
+**Tests.**
+
+- Consumer: `zuxlsx`'s whole suite on that branch, against this
+  repository's head, in `revdep.yaml`.
+
+**Exit criteria.**
+
+- `revdep.yaml` green against the `zuxlsx` branch.
+- `R CMD check` passes on the quick profile.
+
+**Design.** [§3](design.md#3-position-in-the-zu-family),
+[§11](design.md#11-acceptance-criteria-for-v010) criterion 4.
+
+## Stage 9 — Assurance
+
+**Issue.** [#11](https://github.com/pedrobtz/zuarchive/issues/11), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
+
+**CI.** `quick`.
+
+**Goal.** Every check the declared kinds require is wired, every row of
+`.agents/assurance.md` is filled, and the gaps that remain are known.
+
+**Work.**
+
+- `mutation.yaml` on a schedule over `ctest/`.
+- Read the mutation survivors, the fuzz-reach gap lists and the native
+  coverage gaps; file the ones that show a missing oracle as issues.
+
+**Tests.**
+
+- None new by design: each survivor or gap that needs a test becomes an
+  issue, fixed here or moved under "After 0.1.0" with a reason.
+
+**Exit criteria.**
+
+- `assurance.yml` green.
+- Every remaining `gap #<issue>` closed or moved under "After 0.1.0" with
+  a reason.
+
+**Design.** [§7](design.md#7-testing-and-validation).
+
+## Stage 10 — Full CI
+
+**Issue.** [#12](https://github.com/pedrobtz/zuarchive/issues/12), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
+
+**CI.** `full` (always).
+
+**Goal.** The full r-actions profile is green on the default branch's code.
+
+**Work.**
+
+- Run the full profile (`full-ci`) and fix what it finds: valgrind, ASan,
+  every platform leg, `nosuggests`, `nold`, cran-special.
+- Dispatch gctorture at step 20 on the branch and fix what it finds, with
+  any open `gctorture` issue.
+
+**Tests.**
+
+- Each fix carries the test that would have caught it.
+
+**Exit criteria.**
+
+- A full-profile run green on the pull request, a dispatched one green on
+  the merge commit, and a dispatched step-20 gctorture run green on the
+  pull request's last commit.
+
+**Design.** [§11](design.md#11-acceptance-criteria-for-v010).
+
+## Stage 11 — v0.1.0 readiness
+
+**Issue.** [#13](https://github.com/pedrobtz/zuarchive/issues/13), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
+
+**CI.** `full` (always).
+
+**Goal.** The package is versioned and documented for submission.
+
+**Work.**
+
+- `Version: 0.1.0` and the matching `NEWS.md` heading.
+- `cran-comments.md` listing the r-actions CI legs as test environments.
+- No `Remotes`; `LinkingTo: zukomp (>= <the CRAN release carrying
+  zukomp#173 and #174>)`.
+- The Get started vignette evaluated, with its output (`pkg-docs`).
+- `urlchecker::url_check()` and `spelling::spell_check_package()` clean.
+
+**Tests.**
+
+- The vignette's calls run and their output agrees with the prose around
+  them.
+
+**Exit criteria.**
+
+- A full-profile r-actions run green on the merge commit.
+
+**Design.** [§11](design.md#11-acceptance-criteria-for-v010).
+
+## Stage 12 — Review
+
+**Issue.** [#14](https://github.com/pedrobtz/zuarchive/issues/14), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
+
+**CI.** `full` (always).
+
+**Goal.** The release candidate is reviewed twice, and only the submission
+is left.
+
+**Work.**
+
+1. **Critical review**: `pkg-critical-review` (code, tests, style). Its
+   blocking and required findings become sub-issues of this stage's issue,
+   fixed together in one pull request that closes each of them.
+2. **CRAN review**: `pkg-cran-review`, after those fixes, every FAIL and
+   WARN resolved.
+
+**Tests.**
+
+- Each finding's fix carries the test that would have caught it.
+
+**Exit criteria.**
+
+- Every blocking and required review issue closed, the `pkg-cran-review`
+  table clean, `NEWS.md` reflecting any user-visible fix, and a
+  full-profile run green on the default branch, whose head becomes the
+  release commit. The review skills close this stage's issue.
+
+**Design.** [§11](design.md#11-acceptance-criteria-for-v010).
+
+## After 0.1.0
+
+- [§2](design.md#2-scope) "Later": CFB write, encrypted ZIP read, tar
+  sparse files. Not needed by any 0.1.0 consumer.
+- [§3](design.md#3-position-in-the-zu-family): `zuxlsx` released on
+  zuarchive. Waits on zuarchive being on CRAN.
+- [§1.3](design.md#13-the-admission-test): `anydoc`, `zufmi`, `zuxbrl`,
+  `zak` and `dastash` as consumers. Their own roadmaps.
+
+## Prerequisites in other repositories
+
+- [pedrobtz/zukomp#174](https://github.com/pedrobtz/zukomp/issues/174),
+  the miniz ZIP writer in `libzukomp.a`, blocks Stage 3
+  ([D1](design.md#10-decisions)).
+- [pedrobtz/zukomp#173](https://github.com/pedrobtz/zukomp/issues/173),
+  the codecs in `libzukomp.a`, blocks Stage 6
+  ([D6](design.md#10-decisions)).
+- A zukomp release on CRAN carrying both blocks the CRAN submission:
+  Stage 11 drops `Remotes` and raises `LinkingTo: zukomp (>= …)`.

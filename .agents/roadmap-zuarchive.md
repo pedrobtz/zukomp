@@ -286,12 +286,13 @@ every hostile one refused with its class.
   `_format` until Stage 6), duplicate names, a NUL in a name, a cut
   DEFLATE stream, a broken local header and a header offset past the
   data.
-- Deviation (2026-12-02): `alloc-failure.yaml` carried a `pull_request:`
-  trigger on this stage's pull request only, so the new workflow ran
-  once before merge (a `workflow_dispatch` needs the workflow on the
-  default branch), on its first commit, `aecffc2`; the commit recording
-  the pull request in the table above removes it, leaving the weekly
-  schedule and dispatch.
+- Deviation (2026-12-02): `alloc-failure.yaml` also runs on pull
+  requests labelled `full-ci` (the r-actions example runs it on a
+  schedule only). A new workflow cannot be dispatched before it is on
+  the default branch, and a temporary `pull_request:` trigger on this
+  pull request's first commit was lost to a GitHub Actions outage; a
+  `full-ci` pull request is the stage that changes the C most, so the
+  sweep runs where it matters, and weekly.
 - Deviation (2026-12-02): `reach-floor: 70` was set from the seed
   corpus replayed locally through a coverage build (74% of
   `zuar_zip.c`'s lines; Apple's clang has no libFuzzer). Raise it to a

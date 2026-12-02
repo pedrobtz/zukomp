@@ -144,7 +144,8 @@ write-token callers pinned to the commit of `v1.48.1`):
   with a `reach-floor`; 30 seconds on pull requests, longer under
   `full-ci`, 30 minutes weekly (Sunday 03:17 UTC).
 - `alloc-failure.yaml`: `alloc-failure.yml` over
-  `tools/alloc-exercise.R`, weekly (Sunday 04:37 UTC) and on dispatch.
+  `tools/alloc-exercise.R`, weekly (Sunday 04:37 UTC), on dispatch and on
+  `full-ci` pull requests.
 - `cran-release.yaml`: `cran-release.yml`.
 - `pkgdown.yaml`: the scaffold's own site build.
 

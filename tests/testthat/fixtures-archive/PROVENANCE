@@ -62,3 +62,50 @@ them in go/LICENSE; go-no-datadesc-sig.zip is decoded from Go's base64
 copy. Unmodified. The answers they are checked against are transcribed
 from the same tag's reader_test.go into helper-gocorpus.R; design section
 7 lists where zuarchive and Go differ.
+
+
+traversal/
+----------
+
+The extraction-path corpus (roadmap Stage 3, design section 6): valid
+ZIPs, each built by tests/testthat/helper-zipbuild.R, whose members would
+land outside the directory extracted into, or two on one path, if written
+as named. Each starts with a harmless member, good.txt ("harmless\n"), so
+a test can see that nothing at all is written. make-fixtures.R gives each
+member name byte for byte; test-extract.R asserts the refusal.
+
+file                  bad member name(s)                           md5
+--------------------  -------------------------------------------  --------------------------------
+absolute.zip          /tmp/zuarchive-evil.txt                      341bc24af6eadbaac99cc0d7794ac0eb
+backslash.zip         ..\zuarchive-evil.txt                        bb8245603df5976fc9867f33025fd59e
+dotdot-inner.zip      a/../../zuarchive-evil.txt                   2e7fd0aba1af69d5faafbf004f91c0b0
+dotdot.zip            ../zuarchive-evil.txt                        7ab873d54f60e73d5fdefcaa16375cee
+drive-relative.zip    C:zuarchive-evil.txt                         47a82a17641145412fa772f7fb54f898
+drive.zip             C:/zuarchive-evil.txt                        1f279935ee9e95213023fc97e935c911
+duplicate-clean.zip   a/b.txt, a//b.txt, ./a/b.txt                 aa0d0e8acf1c8be20ffd82b4830d859d
+duplicate.zip         a.txt twice                                  9188cef8ebcae3d89ca45497cb850497
+file-dir.zip          a (a file), a/b.txt                          d8b564cb8ba2c6afe870de0ecd7f943c
+nul-byte.zip          good\0/../../zuarchive-evil.txt              146c05f807c9160d5b8de787c13fa1f8
+symlink.zip           link (a Unix symlink to ..), link/...        a7421029e3501c976bc859f6657fb573
+windows-device.zip    aux.c (refused on Windows only)              39a4be24a38db0084ccb11eaec4479c8
+windows-trailing.zip  a./b (refused on Windows only)               d2ecfe4e7e168dae9fe84d0a3dcfc376
+
+
+fuzz/
+-----
+
+Inputs found by tools/fuzz/zip.c, kept as they were found, not written by
+make-fixtures.R: each is a regression test (test-hostile.R) and, being
+under this directory, a seed of the fuzz corpus (fuzz.yaml).
+
+overrun-*.zip: found on main's weekly full run, 2026-12-02
+(https://github.com/pedrobtz/zuarchive/actions/runs/46949075411), named
+after the libFuzzer crash files. Each has one DEFLATE member declared
+smaller than 7 bytes whose stream is refused after the declared size is
+reached; a chunk of 7 handed the whole short member over before the
+refusal.
+
+overrun-36ab11511eaa.zip  1 member, 6 bytes declared      767421b9d9e530de17397d0000eadc27
+overrun-c0d644c47c17.zip  1 member, 1 byte declared       5d69363cc6642cb27dd829c5475b45de
+overrun-d53858b7239e.zip  1 member, 3 bytes declared      70642d6f6ce284fe845d46419ad3f1cc
+overrun-f6fb67d7cebf.zip  1 member, 4 bytes declared      1bff63c1e15aa526964db22a2cd5e1ed

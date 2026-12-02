@@ -30,6 +30,8 @@ Suggests:
     testthat (>= 3.2.0),
     withr,
     zip
+Remotes:
+    pedrobtz/zukomp
 Config/testthat/edition: 3
 VignetteBuilder: knitr
 Config/roxygen2/version: 8.1.1

@@ -22,7 +22,16 @@ jobs:
       # Coverage of src/ too, with the functions no test enters and the
       # conditions taken one way. The suite runs as tools/ci-run-tests.R
       # runs it: shuffled, with its seed printed.
+      #
+      # It is also where the ZIP writer's system-tool oracle is required
+      # (test-zip-write.R, design section 7): Info-ZIP's unzip and bsdtar
+      # (libarchive-tools) are installed first, and
+      # ZUARCHIVE_SYSTEM_TOOLS=required turns a missing tool into a failure
+      # instead of a skip. Elsewhere the tests use the tools a runner has.
       native: true
-      native-run: Rscript tools/ci-run-tests.R
+      native-run: >-
+        sudo apt-get update -qq
+        && sudo apt-get install -y -qq --no-install-recommends unzip libarchive-tools
+        && ZUARCHIVE_SYSTEM_TOOLS=required Rscript tools/ci-run-tests.R
     permissions:
       contents: write

@@ -14,14 +14,16 @@ CORE = ../src/core
 # the reader links (design D1). test-ctest.R passes it; by hand it is
 # found through Rscript.
 ZUKOMP = $(shell Rscript --vanilla -e 'cat(system.file(package = "zukomp"))')
-MINIZ_DEFS = -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES -DMINIZ_NO_ARCHIVE_WRITING_APIS
-SRCS = test_core.c $(CORE)/zuar_core.c $(CORE)/zuar_zip.c
+MINIZ_DEFS = -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES
+SRCS = test_core.c $(CORE)/zuar_core.c $(CORE)/zuar_path.c \
+  $(CORE)/zuar_zip.c $(CORE)/zuar_zipw.c
 # Where the binary goes; test-ctest.R points it at a temporary file.
 BIN = ./zuar_ctest
 
 all: run
 
-$(BIN): $(SRCS) $(CORE)/zuar_core.h $(CORE)/zuar_zip.h
+$(BIN): $(SRCS) $(CORE)/zuar_core.h $(CORE)/zuar_path.h $(CORE)/zuar_zip.h \
+  $(CORE)/zuar_zipw.h
 	$(CC) $(WARN) $(CFLAGS) $(MINIZ_DEFS) -I$(CORE) -I'$(ZUKOMP)/include' -o $(BIN) $(SRCS) '$(ZUKOMP)/lib/libzukomp.a' -lm
 
 run: $(BIN)

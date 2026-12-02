@@ -274,3 +274,49 @@ test_that("a DEFLATE stream that ends short of its declared size hands over whol
     expect_identical(got, data[seq_along(got)])
   }
 })
+
+test_that("a DEFLATE member smaller than the chunk, refused once its declared size is reached, hands over nothing", {
+  # Found by tools/fuzz/zip.c (main, 2026-12-02): the chunk buffer was cut
+  # to the member's declared size, so reaching that size handed the member
+  # over as a whole chunk before the stream was refused. RFC 1951 3.2.3-4:
+  # "bad" is a non-final stored block of its 6 bytes, then a block of the
+  # reserved type 11; "over" inflates to 12 bytes against 6 declared.
+  data <- charToRaw("abcdef")
+  bad <- c(as.raw(c(0x00, 0x06, 0x00, 0xf9, 0xff)), data, as.raw(0x07))
+  z <- archive_open(zip_build(list(
+    zip_member("bad", data, "deflate", payload = bad),
+    zip_member("over", charToRaw("abcdefabcdef"), "deflate", size = 6)
+  )))
+  for (name in c("bad", "over")) {
+    for (size in c(6, 7, 100)) {
+      got <- raw(0)
+      err <- expect_error(
+        archive_stream(z, name, function(chunk) got <<- c(got, chunk), chunk_size = size),
+        class = "zuarchive_error_malformed"
+      )
+      info <- sprintf("%s, chunk_size %d", name, size)
+      expect_identical(err$delivered, as.double(length(got)), info = info)
+      # Whole chunks of `size` only: a 6-byte member has none of 7 or 100.
+      expect_identical(length(got) %% size, 0, info = info)
+      expect_identical(got, data[seq_along(got)], info = info)
+    }
+    expect_error(archive_read(z, name), class = "zuarchive_error_malformed")
+  }
+})
+
+test_that("the fuzz inputs whose short member overran are refused with whole chunks only", {
+  for (f in list.files(test_path("fixtures", "fuzz"), pattern = "^overrun-", full.names = TRUE)) {
+    z <- archive_open(f)
+    name <- archive_list(z)$name[[1]]
+    for (size in c(1, 7)) {
+      got <- raw(0)
+      err <- expect_error(
+        archive_stream(z, name, function(chunk) got <<- c(got, chunk), chunk_size = size),
+        class = "zuarchive_error_malformed"
+      )
+      info <- sprintf("%s, chunk_size %d", basename(f), size)
+      expect_identical(err$delivered, as.double(length(got)), info = info)
+      expect_identical(length(got) %% size, 0, info = info)
+    }
+  }
+})

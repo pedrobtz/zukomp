@@ -16,7 +16,7 @@ one sub-issue per stage;
 | 0 | [Package identity](#stage-0--package-identity) | quick | [#2](https://github.com/pedrobtz/zuarchive/issues/2) | [#24](https://github.com/pedrobtz/zuarchive/pull/24) | 2026-12-02 |
 | 1 | [miniz and the archive handle](#stage-1--miniz-and-the-archive-handle) | full | [#3](https://github.com/pedrobtz/zuarchive/issues/3) | [#26](https://github.com/pedrobtz/zuarchive/pull/26) | 2026-12-02 |
 | 2 | [ZIP read](#stage-2--zip-read) | full | [#4](https://github.com/pedrobtz/zuarchive/issues/4) | [#27](https://github.com/pedrobtz/zuarchive/pull/27) | 2026-12-02 |
-| 3 | [ZIP extract and write](#stage-3--zip-extract-and-write) | quick | [#5](https://github.com/pedrobtz/zuarchive/issues/5) | | |
+| 3 | [ZIP extract and write](#stage-3--zip-extract-and-write) | quick | [#5](https://github.com/pedrobtz/zuarchive/issues/5) | [#29](https://github.com/pedrobtz/zuarchive/pull/29) | 2026-12-02 |
 | 4 | [Compound File read](#stage-4--compound-file-read) | quick | [#6](https://github.com/pedrobtz/zuarchive/issues/6) | | |
 | 5 | [tar read and write](#stage-5--tar-read-and-write) | full | [#7](https://github.com/pedrobtz/zuarchive/issues/7) | | |
 | 6 | [Codecs from zukomp](#stage-6--codecs-from-zukomp) | quick | [#8](https://github.com/pedrobtz/zuarchive/issues/8) | | |
@@ -185,6 +185,7 @@ vector whose format `archive_format()` names from the bytes.
   zukomp not loaded. Stage 2 replaces it with the ZIP reader.
 - `src/Makevars.in` also defines `MINIZ_NO_ARCHIVE_WRITING_APIS`, as
   `libzukomp.a` is built; Stage 3 drops it with pedrobtz/zukomp#174.
+  (Dropped in Stage 3, 2026-12-02, here and in `ctest/Makefile`.)
 - Deviation (2026-12-02): `tools/` is not installed, so `test-abi.R`
   finds `tools/check-symbols.sh` in the source tree, or under R CMD check
   in `<pkg>.Rcheck/00_pkg_src/zuarchive`. It is behind `skip_on_cran()`,
@@ -300,7 +301,7 @@ every hostile one refused with its class.
 - `DESCRIPTION` names The Go Authors as copyright holder of the Go
   corpus, with `inst/COPYRIGHTS`.
 - The Get started vignette stays `eval = FALSE`: its input is written by
-  `archive_write()` (Stage 3).
+  `archive_write()` (Stage 3). (Evaluated from Stage 3, 2026-12-02.)
 
 ## Stage 3 — ZIP extract and write
 
@@ -353,6 +354,46 @@ same inputs.
 **Design.** [§2](design.md#2-scope) ZIP write,
 [§5](design.md#5-public-api-proposed) (`archive_extract`,
 `archive_write`), [§6](design.md#6-hostile-input) paths.
+
+**Done.** 2026-12-02.
+
+- Decisions written into the design: `archive_extract()` and
+  `archive_write()` (§5), the path rules (§6), the writer's source and
+  its ZIP64 policy (D1).
+- The writer is miniz's, from zukomp's development version
+  (pedrobtz/zukomp#175): `Remotes: pedrobtz/zukomp`, and `configure`
+  looks for the writer in `libzukomp.a`, as zukomp's version number does
+  not tell the builds apart. Two miniz ZIP64 defects found reading its
+  source are worked around in `src/core/zuar_zipw.c` (D1); an issue on
+  zukomp is to follow.
+- Deviation (2026-12-02): the `unzip -t` and `bsdtar -tf` oracles run
+  where the tools are. They are required (a missing tool fails instead
+  of skipping, `ZUARCHIVE_SYSTEM_TOOLS=required`) in the coverage job,
+  which installs `unzip` and `libarchive-tools` first; Ubuntu runners
+  have no bsdtar otherwise. macOS's `unzip` is built without Unicode
+  support, so there it checks the ASCII-named members only; bsdtar
+  checks them all.
+- Deviation (2026-12-02): the 4 GiB ZIP64 size tests (`limit - 1`,
+  `limit`, `limit + 1` at `0xFFFFFFFF`, a second member after each) run
+  where R CMD check runs on CI (`R_ACTIONS_WORKFLOW=r-cmd-check`) or with
+  `ZUARCHIVE_BIG_TESTS=true`, skipped on CRAN, on Windows (no sparse
+  input) and under valgrind. The entry-count tests (65534 to 65536) run
+  everywhere but CRAN.
+- Deviation (2026-12-02): `zip::zip_list()` cuts names at 511 bytes and
+  Info-ZIP's `unzip` at 4096, so the 65535-byte name is checked by
+  bsdtar and by the test's own reading of the central directory.
+- Fixed in this stage (2026-12-02), a Stage 2 defect found by
+  `fuzz.yaml` on `main`'s full run
+  ([46949075411](https://github.com/pedrobtz/zuarchive/actions/runs/46949075411)):
+  `archive_stream()` handed a DEFLATE member smaller than `chunk_size`
+  to the callback whole, before refusing its stream as `_malformed`. The
+  four inputs are in `tests/testthat/fixtures/fuzz/` (seeds and
+  regression tests), with a built case in `test-hostile.R`.
+- Deviation (2026-12-02): GitHub Actions was down for the whole stage,
+  so the pull request was verified locally only (macOS, arm64), as the
+  maintainer directed; its body lists what ran and what could not
+  (the Linux and Windows legs, valgrind, rchk). `main` is re-checked
+  with a full run when Actions recovers.
 
 ## Stage 4 — Compound File read
 

@@ -16,5 +16,20 @@
   `zuarchive_error_encrypted`, other compression methods
   `zuarchive_error_format`, corrupt archives `zuarchive_error_malformed`
   and a CRC mismatch `zuarchive_error_crc`.
+* `archive_write()` writes a ZIP from files: stored or DEFLATE, entries in
+  the order given, ZIP64 when sizes or counts need it, UTF-8 names. With
+  the default `mtime = "fixed"` the same inputs give the same bytes on
+  every platform, locale and time zone; no host-dependent field is
+  written. A failed write leaves `path` as it was.
+* `archive_extract()` writes a ZIP's members under `exdir`, and never
+  outside it: every member's path is checked before anything is written,
+  and `..`, absolute paths, drive letters, colons, backslashes, NUL bytes,
+  duplicate paths and symbolic links are refused with
+  `zuarchive_error_path` (on Windows, device names and trailing dots or
+  spaces too). Nothing is overwritten, and a symbolic link on the way is
+  not followed. A member found corrupt part-way is removed, and the
+  condition lists in `written` the files written before it.
 * miniz is linked statically from zukomp's `libzukomp.a` (`LinkingTo:
-  zukomp (>= 0.2.0)`); zukomp is not loaded at run time.
+  zukomp (>= 0.2.0)`); zukomp is not loaded at run time. The ZIP writer
+  needs zukomp's development version (`Remotes: pedrobtz/zukomp`), which
+  `configure` checks for.

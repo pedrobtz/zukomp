@@ -308,3 +308,106 @@ local({
 })
 
 unlink(src, recursive = TRUE)
+
+# ---- Extraction paths (roadmap Stage 3) ------------------------------------
+
+# The traversal corpus, tests/testthat/fixtures/traversal/: each archive is
+# a valid ZIP whose members would, if written as named, land outside the
+# directory extracted into, or two of them on one path (design section 6).
+# Every one starts with a harmless member, good.txt, so a test can see
+# that nothing at all is written, not only the bad member. test-extract.R
+# asserts each is refused with zuarchive_error_path and that a listing of
+# the directory around exdir is the same before and after.
+dir.create(file.path(out, "traversal"), showWarnings = FALSE)
+traversal <- function(name, members) {
+  good <- zip_member("good.txt", charToRaw("harmless\n"))
+  write_fixture(
+    zip_build(c(list(good), members)),
+    name,
+    dir = file.path(out, "traversal")
+  )
+}
+evil <- charToRaw("zuarchive traversal fixture\n")
+
+# dotdot.zip: a ".." component first: "../zuarchive-evil.txt".
+traversal("dotdot.zip", list(zip_member("../zuarchive-evil.txt", evil)))
+
+# dotdot-inner.zip: ".." after a directory, climbing past it:
+# "a/../../zuarchive-evil.txt".
+traversal(
+  "dotdot-inner.zip",
+  list(zip_member("a/../../zuarchive-evil.txt", evil))
+)
+
+# absolute.zip: an absolute path, "/tmp/zuarchive-evil.txt".
+traversal("absolute.zip", list(zip_member("/tmp/zuarchive-evil.txt", evil)))
+
+# drive.zip and drive-relative.zip: a Windows drive letter, absolute
+# ("C:/zuarchive-evil.txt") and drive-relative ("C:zuarchive-evil.txt").
+traversal("drive.zip", list(zip_member("C:/zuarchive-evil.txt", evil)))
+traversal("drive-relative.zip", list(zip_member("C:zuarchive-evil.txt", evil)))
+
+# backslash.zip: backslashes as separators, as Windows reads them:
+# "..\\zuarchive-evil.txt".
+traversal("backslash.zip", list(zip_member("..\\zuarchive-evil.txt", evil)))
+
+# nul-byte.zip: a NUL byte that a C string would end the name at, hiding the
+# ".." after it: "good\0/../../zuarchive-evil.txt". Refused when the
+# archive is opened.
+traversal(
+  "nul-byte.zip",
+  list(zip_member(
+    c(charToRaw("good"), as.raw(0), charToRaw("/../../zuarchive-evil.txt")),
+    evil
+  ))
+)
+
+# duplicate.zip: two members named "a.txt".
+traversal(
+  "duplicate.zip",
+  list(
+    zip_member("a.txt", charToRaw("first\n")),
+    zip_member("a.txt", charToRaw("second\n"))
+  )
+)
+
+# duplicate-clean.zip: three names that differ as bytes and are one path
+# once "." and empty components go: "a/b.txt", "a//b.txt", "./a/b.txt".
+traversal(
+  "duplicate-clean.zip",
+  list(
+    zip_member("a/b.txt", charToRaw("first\n")),
+    zip_member("a//b.txt", charToRaw("second\n")),
+    zip_member("./a/b.txt", charToRaw("third\n"))
+  )
+)
+
+# file-dir.zip: a file "a", and a member "a/b.txt" that needs "a" to be a
+# directory.
+traversal(
+  "file-dir.zip",
+  list(zip_member("a", evil), zip_member("a/b.txt", evil))
+)
+
+# symlink.zip: a Unix symbolic link (version made by 3 << 8, external
+# attributes S_IFLNK | 0777 << 16, APPNOTE.TXT 4.4.2, 4.4.15) named "link"
+# pointing to "..", then a member written through it.
+traversal(
+  "symlink.zip",
+  list(
+    zip_member(
+      "link",
+      charToRaw(".."),
+      made_by = 3 * 256 + 20,
+      external = (0xA000 + 0x1FF) * 65536
+    ),
+    zip_member("link/zuarchive-evil.txt", evil)
+  )
+)
+
+# windows-device.zip and windows-trailing.zip: names Windows aliases, a
+# device ("aux.c", which opens the AUX device) and a trailing dot ("a./b",
+# which Windows writes as "a/b"). Refused on Windows only; written as named
+# elsewhere.
+traversal("windows-device.zip", list(zip_member("aux.c", evil)))
+traversal("windows-trailing.zip", list(zip_member("a./b", evil)))

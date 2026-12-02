@@ -10,13 +10,12 @@
 #                  required: miniz.h would otherwise #define compress,
 #                  crc32, adler32 and the rest over every translation unit
 #                  here, colliding with the zlib R itself links
-#   MINIZ_NO_ARCHIVE_WRITING_APIS
-#                  the archive carries miniz's ZIP reader only; declaring the
-#                  writer would turn a call to it into a link error on one
-#                  platform and a load error on another (pedrobtz/zukomp#174
-#                  adds the writer, needed from roadmap Stage 3)
-PKG_CPPFLAGS = -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES \
-  -DMINIZ_NO_ARCHIVE_WRITING_APIS
+#
+# and nothing else. In particular not MINIZ_NO_ARCHIVE_WRITING_APIS,
+# MINIZ_NO_STDIO or MINIZ_NO_TIME, each of which removes declarations of the
+# ZIP writer the archive carries since pedrobtz/zukomp#174 (core/zuar_zipw.c
+# uses it); configure checks that the installed archive has it.
+PKG_CPPFLAGS = -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES
 
 # R's own substitution for -fvisibility=hidden, empty where the toolchain has
 # none (and on Windows, which exports from a .def file). zuarchive.so then
@@ -34,4 +33,6 @@ PKG_LIBS = '@ZUKOMP_LIB@/libzukomp.a'
 OBJECTS = \
   zuarchive.o \
   core/zuar_core.o \
-  core/zuar_zip.o
+  core/zuar_path.o \
+  core/zuar_zip.o \
+  core/zuar_zipw.o

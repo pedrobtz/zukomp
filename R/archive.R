@@ -46,7 +46,14 @@
 #' z
 #' archive_format(z)
 archive_open <- function(x, format = NULL, limits = archive_limits()) {
-  call <- sys.call()
+  open_handle(x, format, limits, call = sys.call())
+}
+
+# archive_open()'s work, for the functions that take a path or bytes as
+# well as a handle (archive_extract()), so their refusals name their own
+# call.
+open_handle <- function(x, format = NULL, limits = archive_limits(),
+                        call = sys.call(-1L)) {
   wanted <- check_format_arg(format, call = call)
   lims <- limits_vector(limits, call = call)
   src <- archive_source(x, call = call)

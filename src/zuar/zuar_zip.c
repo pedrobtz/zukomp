@@ -1,7 +1,7 @@
-/* See zuar_zip.h. No R headers. The one file of the package that includes
- * miniz.h, whose declarations must describe the miniz in libzukomp.a: the
- * build defines what zukomp's archive was built with
- * (MINIZ_NO_ZLIB_COMPATIBLE_NAMES, MINIZ_NO_ARCHIVE_WRITING_APIS).
+/* See zuar_zip.h. No R headers. With zuar_zipw.c, one of the two files of
+ * the package that include miniz.h, whose declarations must describe the
+ * miniz in libzukomp.a: the build defines what zukomp's archive was built
+ * with (MINIZ_NO_ZLIB_COMPATIBLE_NAMES).
  *
  * Specification: PKWARE's APPNOTE.TXT 6.3.10, cited by section; the extra
  * fields that carry times are Info-ZIP's extrafld.txt, as Go's archive/zip
@@ -661,38 +661,49 @@ zuar_status zuar_zip_check(const zuar_zip *z, size_t index)
 
 /* ---- stream ----------------------------------------------------------- */
 
+/* The pieces handed to the sink. With a chunk, every piece but the last
+ * is exactly chunk bytes, and the last, short one is handed over by
+ * out_flush() only once the member is known to be whole. The buffer holds
+ * cap bytes: chunk, or the member's declared size when that is smaller,
+ * in which case it never fills to a whole chunk and holds the member until
+ * out_flush(). */
 typedef struct {
     zuar_sink sink;
     void *ctx;
     unsigned char *buf; /* NULL when each piece goes straight to the sink */
-    size_t cap, len;
+    size_t chunk, cap, len;
     uint64_t delivered;
 } out_queue;
 
-static int out_put(out_queue *q, const unsigned char *p, size_t n)
+static zuar_status out_put(out_queue *q, const unsigned char *p, size_t n)
 {
     if (q->buf == NULL) {
         if (n > 0 && q->sink(q->ctx, p, n) != 0) {
-            return 1;
+            return ZUAR_E_SINK;
         }
         q->delivered += n;
-        return 0;
+        return ZUAR_OK;
     }
     while (n > 0) {
         size_t k = q->cap - q->len < n ? q->cap - q->len : n;
+        if (k == 0) {
+            /* More than the declared size: the callers refuse that before
+             * it gets here, but never write past the buffer. */
+            return ZUAR_E_MALFORMED;
+        }
         memcpy(q->buf + q->len, p, k);
         q->len += k;
         p += k;
         n -= k;
-        if (q->len == q->cap) {
+        if (q->len == q->chunk) {
             if (q->sink(q->ctx, q->buf, q->len) != 0) {
-                return 1;
+                return ZUAR_E_SINK;
             }
             q->delivered += q->len;
             q->len = 0;
         }
     }
-    return 0;
+    return ZUAR_OK;
 }
 
 static int out_flush(out_queue *q)
@@ -715,10 +726,11 @@ static zuar_status copy_stored(zuar_zip *z, uint64_t ofs, uint64_t n,
         if (read_at(z, ofs, z->inbuf, k) != k) {
             return short_read(z);
         }
+        zuar_status st;
         *crc = (uint32_t)mz_crc32(*crc, z->inbuf, k);
         *total += k;
-        if (out_put(q, z->inbuf, k)) {
-            return ZUAR_E_SINK;
+        if ((st = out_put(q, z->inbuf, k)) != ZUAR_OK) {
+            return st;
         }
         ofs += k;
         n -= k;
@@ -758,13 +770,14 @@ static zuar_status inflate_member(zuar_zip *z, uint64_t ofs, uint64_t n,
         in_pos += in_n;
         in_avail -= in_n;
         if (out_n > 0) {
+            zuar_status st;
             if (out_n > size - *total) {
                 return ZUAR_E_MALFORMED;
             }
             *crc = (uint32_t)mz_crc32(*crc, z->dict + dict_pos, out_n);
             *total += out_n;
-            if (out_put(q, z->dict + dict_pos, out_n)) {
-                return ZUAR_E_SINK;
+            if ((st = out_put(q, z->dict + dict_pos, out_n)) != ZUAR_OK) {
+                return st;
             }
             dict_pos = (dict_pos + out_n) & (TINFL_LZ_DICT_SIZE - 1);
         }
@@ -848,6 +861,7 @@ zuar_status zuar_zip_stream(zuar_zip *z, size_t index, size_t chunk,
     q.sink = sink;
     q.ctx = ctx;
     if (chunk > 0) {
+        q.chunk = chunk;
         q.cap = (uint64_t)chunk < e->size ? chunk : (size_t)e->size;
         if (q.cap == 0) {
             q.cap = 1;
@@ -863,9 +877,10 @@ zuar_status zuar_zip_stream(zuar_zip *z, size_t index, size_t chunk,
                                 &crc, &total);
         }
     }
-    /* A member that ends short of its declared size is refused before
-     * the last, short chunk is handed over: only a complete member ends
-     * in a short chunk. */
+    /* A member that ends short of its declared size, or is refused once
+     * it reaches it, is refused before the last, short chunk is handed
+     * over: only a complete member ends in a short chunk. A member smaller
+     * than the chunk is all one short chunk, held until here. */
     if (st == ZUAR_OK && total != e->size) {
         st = ZUAR_E_MALFORMED;
     }

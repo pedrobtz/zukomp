@@ -2,6 +2,9 @@
  * specifications state them (written out here, not taken from the core),
  * and the documented ranges of the limits. Exit status 0 when every check
  * passes; each failure prints its line. */
+/* symlink() and lstat() are POSIX, not C99: glibc declares them under
+ * -std=c99 only with this, as src/core does (macOS declares them anyway). */
+#define _POSIX_C_SOURCE 200809L
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
@@ -9,7 +12,14 @@
 #include <string.h>
 
 #include "zuar_core.h"
+#include "zuar_path.h"
 #include "zuar_zip.h"
+#include "zuar_zipw.h"
+
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 static int failures = 0;
 static int checks = 0;
@@ -370,7 +380,7 @@ static size_t build_zip(unsigned char *buf, unsigned long crc_s)
 }
 
 typedef struct {
-    unsigned char got[64];
+    unsigned char got[256];
     size_t n;
     size_t calls;
     size_t stop_at; /* refuse the stop_at-th call; 0: never */
@@ -473,6 +483,323 @@ static void test_zip_read(void)
     CHECK(strcmp(zuar_zip_miniz_version(), zuar_zip_miniz_header_version()) == 0);
 }
 
+/* ---- Stage 3: member paths, the file system, the writer ---------------- */
+
+typedef struct {
+    const char *in;
+    int windows;
+    zuar_status status;
+    zuar_path_reason why;
+    const char *out;
+} path_case;
+
+/* The rules of design section 6, one row per rule and its near misses. */
+static void test_path_clean(void)
+{
+    static const path_case cases[] = {
+        {"a.txt", 0, ZUAR_OK, ZUAR_PATH_OK, "a.txt"},
+        {"a/b/c.txt", 0, ZUAR_OK, ZUAR_PATH_OK, "a/b/c.txt"},
+        {"a//b", 0, ZUAR_OK, ZUAR_PATH_OK, "a/b"},
+        {"./a/./b/", 0, ZUAR_OK, ZUAR_PATH_OK, "a/b"},
+        {"dir/", 0, ZUAR_OK, ZUAR_PATH_OK, "dir"},
+        {"..a/b..", 0, ZUAR_OK, ZUAR_PATH_OK, "..a/b.."},
+        {"...", 0, ZUAR_OK, ZUAR_PATH_OK, "..."},
+        {"", 0, ZUAR_E_PATH, ZUAR_PATH_EMPTY, ""},
+        {"./", 0, ZUAR_E_PATH, ZUAR_PATH_EMPTY, ""},
+        {"/", 0, ZUAR_E_PATH, ZUAR_PATH_ABSOLUTE, ""},
+        {"/etc/passwd", 0, ZUAR_E_PATH, ZUAR_PATH_ABSOLUTE, ""},
+        {"..", 0, ZUAR_E_PATH, ZUAR_PATH_DOTDOT, ""},
+        {"../a", 0, ZUAR_E_PATH, ZUAR_PATH_DOTDOT, ""},
+        {"a/../b", 0, ZUAR_E_PATH, ZUAR_PATH_DOTDOT, ""},
+        {"a/..", 0, ZUAR_E_PATH, ZUAR_PATH_DOTDOT, ""},
+        {"C:/a", 0, ZUAR_E_PATH, ZUAR_PATH_COLON, ""},
+        {"C:a", 0, ZUAR_E_PATH, ZUAR_PATH_COLON, ""},
+        {"a:b", 0, ZUAR_E_PATH, ZUAR_PATH_COLON, ""},
+        {"a\\b", 0, ZUAR_E_PATH, ZUAR_PATH_BACKSLASH, ""},
+        {"..\\a", 0, ZUAR_E_PATH, ZUAR_PATH_BACKSLASH, ""},
+        {"aux.c", 0, ZUAR_OK, ZUAR_PATH_OK, "aux.c"},
+        {"aux.c", 1, ZUAR_E_PATH, ZUAR_PATH_RESERVED, ""},
+        {"d/CON", 1, ZUAR_E_PATH, ZUAR_PATH_RESERVED, ""},
+        {"Com1.txt", 1, ZUAR_E_PATH, ZUAR_PATH_RESERVED, ""},
+        {"lpt9", 1, ZUAR_E_PATH, ZUAR_PATH_RESERVED, ""},
+        {"nul .txt", 1, ZUAR_E_PATH, ZUAR_PATH_RESERVED, ""},
+        {"conin$", 1, ZUAR_E_PATH, ZUAR_PATH_RESERVED, ""},
+        {"com0", 1, ZUAR_OK, ZUAR_PATH_OK, "com0"},
+        {"com10", 1, ZUAR_OK, ZUAR_PATH_OK, "com10"},
+        {"console", 1, ZUAR_OK, ZUAR_PATH_OK, "console"},
+        {"a./b", 1, ZUAR_E_PATH, ZUAR_PATH_TRAILING, ""},
+        {"a /b", 1, ZUAR_E_PATH, ZUAR_PATH_TRAILING, ""},
+        {"a./b", 0, ZUAR_OK, ZUAR_PATH_OK, "a./b"},
+        {"a /b", 0, ZUAR_OK, ZUAR_PATH_OK, "a /b"},
+    };
+    char out[64];
+    size_t n = 99;
+    zuar_path_reason why = ZUAR_PATH_OK;
+
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        const path_case *t = &cases[i];
+        zuar_status st = zuar_path_clean(t->in, strlen(t->in), t->windows,
+                                         out, &n, &why);
+        CHECK(st == t->status);
+        CHECK(why == t->why);
+        CHECK(strcmp(out, t->out) == 0);
+        CHECK(n == strlen(t->out));
+        if (st != t->status || why != t->why || strcmp(out, t->out) != 0) {
+            fprintf(stderr, "  path case %u: \"%s\"\n", (unsigned)i, t->in);
+        }
+    }
+    /* A NUL byte inside the length given. */
+    CHECK(zuar_path_clean("a\0b", 3, 0, out, &n, &why) == ZUAR_E_PATH &&
+          why == ZUAR_PATH_NUL);
+    CHECK(zuar_path_clean(NULL, 0, 0, out, &n, &why) == ZUAR_E_PATH &&
+          why == ZUAR_PATH_EMPTY);
+    CHECK(zuar_path_clean(NULL, 1, 0, out, &n, &why) == ZUAR_E_ARG);
+    CHECK(zuar_path_clean("a", 1, 0, NULL, &n, &why) == ZUAR_E_ARG);
+}
+
+/* The two layouts miniz writes wrong, and their neighbours. */
+static void test_zipw_rules(void)
+{
+    const uint64_t M = ZUAR_ZIP_MAX32;
+    uint64_t sizes[3] = {10, 20, 30};
+    size_t lens[3] = {1, 1, 1};
+
+    CHECK(zuar_zipw_entry_ok(0, M - 1, M - 1, M - 1));
+    CHECK(!zuar_zipw_entry_ok(0, M, 10, 0));
+    CHECK(!zuar_zipw_entry_ok(0, 10, M, 0));
+    CHECK(!zuar_zipw_entry_ok(0, 10, 10, M));
+    CHECK(zuar_zipw_entry_ok(1, M - 1, M - 1, M + 5));
+    CHECK(!zuar_zipw_entry_ok(1, M - 1, M, 0));
+    CHECK(zuar_zipw_entry_ok(1, M, 10, M - 1));
+    CHECK(!zuar_zipw_entry_ok(1, M, 10, M));
+    CHECK(zuar_zipw_entry_ok(1, M, M, M));
+    CHECK(zuar_zipw_entry_ok(1, M + 1, M + 2, M + 3));
+
+    CHECK(zuar_zipw_bound(100, 0) == 100);
+    CHECK(zuar_zipw_bound(100, 1) > 100);
+    CHECK(zuar_zipw_bound(UINT64_MAX, 1) == UINT64_MAX);
+
+    CHECK(!zuar_zipw_needs_zip64(3, sizes, lens, 1));
+    CHECK(!zuar_zipw_needs_zip64(0, NULL, NULL, 1));
+    sizes[1] = M - 1;
+    CHECK(zuar_zipw_needs_zip64(3, sizes, lens, 0)); /* the total */
+    sizes[1] = M;
+    CHECK(zuar_zipw_needs_zip64(3, sizes, lens, 0));
+    sizes[1] = 20;
+    /* Counts: 0xFFFE members need no ZIP64, 0xFFFF do. */
+    {
+        uint64_t *z = calloc(0x10000, sizeof *z);
+        size_t *l = calloc(0x10000, sizeof *l);
+        if (z != NULL && l != NULL) {
+            CHECK(!zuar_zipw_needs_zip64(0xFFFE, z, l, 1));
+            CHECK(zuar_zipw_needs_zip64(0xFFFF, z, l, 1));
+            CHECK(zuar_zipw_needs_zip64(0x10000, z, l, 1));
+        }
+        free(z);
+        free(l);
+    }
+}
+
+static int write_file(const char *path, const char *data, size_t n)
+{
+    FILE *f = fopen(path, "wb");
+    int ok;
+    if (f == NULL) {
+        return 0;
+    }
+    ok = fwrite(data, 1, n, f) == n;
+    return fclose(f) == 0 && ok;
+}
+
+static char *tmp_path(const char *dir, const char *name)
+{
+    char *p = zuar_path_join(dir, name, strlen(name));
+    return p;
+}
+
+/* The writer, read back by the reader: names, order, methods, times,
+ * bytes; then each failure it reports. */
+static void test_zip_write(const char *dir)
+{
+    static const char text[] = "zuarchive writes this line, and this line, "
+                               "and this line again.\n";
+    char *src = tmp_path(dir, "zuar_ctest_src.txt");
+    char *arc = tmp_path(dir, "zuar_ctest_out.zip");
+    char *missing = tmp_path(dir, "zuar_ctest_missing.txt");
+    double v[ZUAR_N_LIMITS];
+    zuar_limits lim;
+    zuar_zipw *w = NULL;
+    zuar_zip *z = NULL;
+    uint64_t delivered;
+    collect c;
+
+    if (src == NULL || arc == NULL || missing == NULL) {
+        CHECK(0);
+        goto done;
+    }
+    remove(missing);
+    CHECK(write_file(src, text, sizeof text - 1));
+    defaults(v);
+    zuar_limits_set(&lim, v, ZUAR_N_LIMITS);
+
+    for (int zip64 = 0; zip64 <= 1; zip64++) {
+        CHECK(zuar_zipw_open(&w, arc, zip64, NULL, NULL) == ZUAR_OK);
+        if (w == NULL) {
+            goto done;
+        }
+        CHECK(zuar_zipw_add(w, "b/deflated.txt", 14, src, sizeof text - 1,
+                            ZUAR_ZIPW_FIXED_TIME, 1) == ZUAR_OK);
+        CHECK(zuar_zipw_add(w, "a.txt", 5, src, sizeof text - 1,
+                            1700000001.0, 0) == ZUAR_OK);
+        CHECK(zuar_zipw_finish(w) == ZUAR_OK);
+        zuar_zipw_close(w);
+        w = NULL;
+
+        z = NULL;
+        CHECK(zuar_zip_open(&z, NULL, 0, arc, &lim) == ZUAR_OK);
+        if (z == NULL) {
+            goto done;
+        }
+        CHECK(zuar_zip_count(z) == 2);
+        CHECK(strcmp(zuar_zip_entry_at(z, 0)->name, "b/deflated.txt") == 0);
+        CHECK(strcmp(zuar_zip_entry_at(z, 1)->name, "a.txt") == 0);
+        CHECK(zuar_zip_entry_at(z, 0)->method == 8);
+        CHECK(zuar_zip_entry_at(z, 1)->method == 0);
+        CHECK(zuar_zip_entry_at(z, 0)->mtime == 315532800.0);
+        /* MS-DOS time holds even seconds: ...01 is stored as ...00. */
+        CHECK(zuar_zip_entry_at(z, 1)->mtime == 1700000000.0);
+        for (size_t i = 0; i < 2; i++) {
+            memset(&c, 0, sizeof c);
+            CHECK(zuar_zip_stream(z, i, 0, collect_sink, &c, &delivered) ==
+                  ZUAR_OK);
+            CHECK(c.n == sizeof text - 1 &&
+                  memcmp(c.got, text, sizeof text - 1) == 0);
+        }
+        zuar_zip_close(z);
+        z = NULL;
+    }
+
+    /* An empty archive: the end record alone. */
+    CHECK(zuar_zipw_open(&w, arc, 0, NULL, NULL) == ZUAR_OK);
+    CHECK(zuar_zipw_finish(w) == ZUAR_OK);
+    zuar_zipw_close(w);
+    w = NULL;
+    CHECK(zuar_zip_open(&z, NULL, 0, arc, &lim) == ZUAR_OK);
+    if (z != NULL) {
+        CHECK(zuar_zip_count(z) == 0);
+        zuar_zip_close(z);
+        z = NULL;
+    }
+
+    /* What add() refuses. */
+    CHECK(zuar_zipw_open(&w, arc, 0, NULL, NULL) == ZUAR_OK);
+    if (w != NULL) {
+        CHECK(zuar_zipw_add(w, "m", 1, missing, 0, ZUAR_ZIPW_FIXED_TIME, 0) ==
+              ZUAR_E_OPEN);
+        /* The file is longer, or shorter, than the size given. */
+        CHECK(zuar_zipw_add(w, "s", 1, src, sizeof text - 2,
+                            ZUAR_ZIPW_FIXED_TIME, 0) == ZUAR_E_READ);
+        CHECK(zuar_zipw_add(w, "l", 1, src, sizeof text,
+                            ZUAR_ZIPW_FIXED_TIME, 1) == ZUAR_E_READ);
+        CHECK(zuar_zipw_add(w, "t", 1, src, sizeof text - 1, 1.5, 0) ==
+              ZUAR_E_UNWRITABLE);
+        CHECK(zuar_zipw_add(w, "t", 1, src, sizeof text - 1, 4354819200.0,
+                            0) == ZUAR_E_UNWRITABLE);
+        CHECK(zuar_zipw_add(w, "a\0b", 3, src, 1, ZUAR_ZIPW_FIXED_TIME, 0) ==
+              ZUAR_E_ARG);
+        CHECK(zuar_zipw_add(w, "", 0, src, 1, ZUAR_ZIPW_FIXED_TIME, 0) ==
+              ZUAR_E_ARG);
+        zuar_zipw_close(w);
+        w = NULL;
+    }
+    CHECK(zuar_zipw_open(&w, missing, 0, NULL, NULL) == ZUAR_OK);
+    zuar_zipw_close(w); /* closed unfinished: nothing leaks */
+    w = NULL;
+    remove(missing);
+    {
+        char *bad = tmp_path(missing, "x.zip"); /* under a missing directory */
+        CHECK(bad != NULL &&
+              zuar_zipw_open(&w, bad, 0, NULL, NULL) == ZUAR_E_WRITE &&
+              w == NULL);
+        free(bad);
+    }
+    CHECK(zuar_zipw_finish(NULL) == ZUAR_E_ARG);
+    zuar_zipw_close(NULL);
+
+done:
+    if (src != NULL) {
+        remove(src);
+    }
+    if (arc != NULL) {
+        remove(arc);
+    }
+    free(src);
+    free(arc);
+    free(missing);
+}
+
+/* Directories one component at a time; files created exclusively. */
+static void test_fs(const char *dir)
+{
+    char *root = tmp_path(dir, "zuar_ctest_root");
+    char *file = NULL, *nested = NULL;
+    FILE *f = NULL;
+
+    if (root == NULL) {
+        CHECK(0);
+        return;
+    }
+    file = zuar_path_join(root, "a/b/c.txt", 9);
+    nested = zuar_path_join(root, "a/b/c.txt/d", 11);
+    /* The root itself, made the way a member directory is. */
+    CHECK(zuar_fs_mkdirs(dir, "zuar_ctest_root", 15, 1) == ZUAR_OK);
+    CHECK(zuar_fs_mkdirs(root, "a/b/c.txt", 9, 0) == ZUAR_OK);
+    CHECK(zuar_fs_mkdirs(root, "a/b", 3, 1) == ZUAR_OK); /* again: fine */
+    CHECK(zuar_fs_create(file, &f) == ZUAR_OK && f != NULL);
+    if (f != NULL) {
+        fclose(f);
+        f = NULL;
+    }
+    CHECK(zuar_fs_create(file, &f) == ZUAR_E_EXISTS && f == NULL);
+    /* A file where a directory must go. */
+    CHECK(zuar_fs_mkdirs(root, "a/b/c.txt/d", 11, 0) == ZUAR_E_EXISTS);
+    CHECK(zuar_fs_mkdirs(root, "a/b/c.txt", 9, 1) == ZUAR_E_EXISTS);
+    CHECK(zuar_fs_create(nested, &f) == ZUAR_E_EXISTS);
+    CHECK(zuar_fs_create(NULL, &f) == ZUAR_E_ARG);
+    CHECK(zuar_fs_mkdirs(NULL, "a", 1, 1) == ZUAR_E_ARG);
+#if !defined(_WIN32)
+    {
+        /* A symbolic link among the directories is not followed. */
+        char *link = zuar_path_join(root, "link", 4);
+        char *through = zuar_path_join(root, "link/x", 6);
+        if (link != NULL && symlink(dir, link) == 0) {
+            CHECK(zuar_fs_mkdirs(root, "link/x", 6, 0) == ZUAR_E_EXISTS);
+            CHECK(zuar_fs_create(link, &f) == ZUAR_E_EXISTS);
+            remove(link);
+        }
+        free(link);
+        free(through);
+    }
+#endif
+    remove(file);
+    {
+        char *b = zuar_path_join(root, "a/b", 3);
+        char *a = zuar_path_join(root, "a", 1);
+        if (b != NULL) {
+            remove(b);
+        }
+        if (a != NULL) {
+            remove(a);
+        }
+        free(a);
+        free(b);
+    }
+    remove(root);
+    free(root);
+    free(file);
+    free(nested);
+}
+
 int main(void)
 {
     const char *dir = getenv("TMPDIR");
@@ -486,6 +813,10 @@ int main(void)
     test_utf8();
     test_extra_mtime();
     test_zip_read();
+    test_path_clean();
+    test_zipw_rules();
+    test_zip_write(dir);
+    test_fs(dir);
     printf("zuar_ctest: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

@@ -146,14 +146,31 @@ LZ4_OBJECTS = \
 #
 # -U after $(ALL_CPPFLAGS) rather than a second flag list: the compiler
 # applies -D and -U in command-line order, so this is the trim above minus
-# three entries, and the two cannot drift apart.
+# four entries plus one, and the two cannot drift apart:
 #
 #   ARCHIVE_APIS  the point of the exercise: mz_zip_reader_*
-#   STDIO         mz_zip_reader_init_file() opens a path, so it needs FILE*
+#   ARCHIVE_WRITING_APIS
+#                 mz_zip_writer_*, for zuarchive's ZIP writer (#174,
+#                 zuarchive's design D1): to memory, through a write
+#                 callback, or to a file, as the reader is
+#   STDIO         mz_zip_reader_init_file() opens a path, so it needs FILE*;
+#                 the writer's file entry points come with it
 #   TIME          keeps mz_zip_archive_file_stat.m_time real rather than
 #                 miniz's m_padding, so a consumer compiling miniz.h at its
-#                 defaults reads the field it thinks it is reading. No clock
-#                 is read: the writer is what calls time(), and it stays off.
+#                 defaults reads the field it thinks it is reading
+#
+# and one define added, which only this compilation needs:
+#
+#   CLOCK         local patch 0007. With TIME on, the writer would stamp a
+#                 member given no time with time() and convert a given time
+#                 through localtime(), so the same members would give
+#                 different bytes on every run and in every time zone. Under
+#                 MINIZ_NO_CLOCK a member given no time gets the zero DOS
+#                 fields, as under MINIZ_NO_TIME, and a given time is
+#                 converted in UTC by arithmetic. No clock and no time zone
+#                 is read; test-linking.R audits the archive for time() and
+#                 localtime(). It is in miniz.c only, so no declaration a
+#                 consumer sees depends on it.
 #
 # Still trimmed here, and a consumer must match the first of them or its
 # declarations will not describe this archive:
@@ -161,8 +178,6 @@ LZ4_OBJECTS = \
 #   ZLIB_COMPATIBLE_NAMES   or miniz #defines compress/crc32/adler32 over
 #                           every translation unit, colliding with the zlib
 #                           R itself links
-#   ARCHIVE_WRITING_APIS    reader only, per the design; writing an .xlsx is
-#                           not in scope for anything that consumes this
 #   PNG_APIS, ASSERT        local patches; neither changes a declaration a
 #                           consumer can reach
 # The archive inherits $(ALL_CFLAGS), which is the point rather than an
@@ -198,8 +213,10 @@ libzukomp.a: vendor/miniz/miniz_zip.o
 
 MINIZ_ZIP_CPPFLAGS = \
   -UMINIZ_NO_ARCHIVE_APIS \
+  -UMINIZ_NO_ARCHIVE_WRITING_APIS \
   -UMINIZ_NO_STDIO \
-  -UMINIZ_NO_TIME
+  -UMINIZ_NO_TIME \
+  -DMINIZ_NO_CLOCK
 
 # miniz.h as well as miniz.c: the header is what a re-vendor or a patch
 # changes as often as the source, and make tracks no includes on its own.

@@ -69,11 +69,42 @@ test_that("the archive defines the ZIP reader", {
   }
 })
 
-test_that("the archive stops at reading", {
-  # Reader only, per the design. A consumer that calls a writer function gets
-  # a link error, which is the loud failure; silently shipping a ZIP writer
-  # to every consumer is not.
-  expect_length(grep("\\bmz_zip_writer_", archive_defined(), value = TRUE), 0L)
+test_that("the archive defines the ZIP writer", {
+  # For zuarchive (#174): to memory and through a write callback, members
+  # whole or through a read callback, then finalize and end.
+  defined <- archive_defined()
+  required <- c("mz_zip_writer_init_heap", "mz_zip_writer_init_v2",
+                "mz_zip_writer_add_mem_ex_v2",
+                "mz_zip_writer_add_read_buf_callback",
+                "mz_zip_writer_finalize_archive",
+                "mz_zip_writer_finalize_heap_archive", "mz_zip_writer_end")
+  for (name in required) {
+    expect_length(grep(paste0("\\b_?", name, "\\b"), defined, value = TRUE),
+                  1L)
+  }
+})
+
+test_that("the archive reads no clock and links no stdout, abort, exit or RNG", {
+  # The archive is linked whole into a consumer's shared object, so what it
+  # needs from libc is what that consumer's R CMD check reads: the same
+  # banned set test-abi.R holds zukomp.so to, less file I/O, which the
+  # reader's and writer's file entry points need (fopen, fwrite).
+  #
+  # And no clock and no time zone on the writing side: upstream's writer
+  # calls time() for a member given no time and localtime() for one given
+  # a time, and patch 0007 (MINIZ_NO_CLOCK) removes both, so the same
+  # members give the same bytes whenever and wherever they are written.
+  # mktime() stays: the reader converts m_time with it.
+  syms <- archive_undefined()
+  banned <- c("abort", "exit", "_exit", "printf", "fprintf", "vprintf",
+              "vfprintf", "puts", "fputs", "putchar", "fputc",
+              "stderr", "stdout", "stderrp", "stdoutp", "iob", "acrt_iob_func",
+              "rand", "srand", "random", "srandom",
+              "assert_rtn", "assert_fail", "assert", "wassert",
+              "time", "time32", "time64", "localtime", "localtime_r",
+              "localtime_s", "localtime32", "localtime64", "localtime64_s",
+              "gmtime", "gmtime_r", "gettimeofday", "clock_gettime", "clock")
+  expect_identical(intersect(syms, banned), character())
 })
 
 test_that("the archive exports no zlib-ABI name and no R symbol", {

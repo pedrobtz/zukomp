@@ -43,16 +43,17 @@ sets of MINIZ_NO_* flags (see src/Makevars):
                         disabled so nothing collides with the zlib R links.
 
   libzukomp.a           the LinkingTo surface, for a consumer that has to
-                        read a ZIP container. Same sources and same patches,
-                        with the ZIP reader, stdio and timestamps left in.
-                        The ZIP writer stays compiled out.
+                        read or write a ZIP container. Same sources and same
+                        patches, with the ZIP reader and writer, stdio and
+                        timestamps left in, and MINIZ_NO_CLOCK set so the
+                        writer reads no clock and no time zone.
 
 An installed zukomp therefore contains third-party code in three places:
 compiled into <zukomp>/libs/, compiled into <zukomp>/lib/ as libzukomp.a,
 and as the patched header <zukomp>/include/miniz.h. miniz's licence is
 installed at <zukomp>/licenses/miniz-LICENSE, covering all three.
 
-Both compilations carry the same six local patches, all under
+Both compilations carry the same seven local patches, all under
 tools/patches/miniz/:
 
   0001-guard-png-writer.patch        puts the PNG writer behind
@@ -109,7 +110,18 @@ tools/patches/miniz/:
                                      and accepts such tables; zlib refuses
                                      all of them.
 
-All six are written to be upstreamable unchanged. No other modification is
+  0007-zip-writer-no-clock.patch     adds MINIZ_NO_CLOCK, under which the
+                                     ZIP writer stores zero date and time
+                                     fields for a member given no time
+                                     instead of reading time(), and converts
+                                     a given time to those fields in UTC by
+                                     arithmetic instead of through
+                                     localtime(), clamped to the range the
+                                     fields hold. It changes only the ZIP
+                                     writer, so only libzukomp.a is
+                                     affected.
+
+All seven are written to be upstreamable unchanged. No other modification is
 made to upstream sources.
 
 -------------------------------------------------------------------------------

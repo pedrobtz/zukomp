@@ -3548,6 +3548,36 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
     }
 
 #ifndef MINIZ_NO_ARCHIVE_WRITING_APIS
+#ifdef MINIZ_NO_CLOCK
+    /* The DOS fields of a time_t in UTC, by arithmetic: no localtime(), so
+       the same time gives the same bytes in every time zone, and no shared
+       static struct tm. Times outside what the fields can hold are clamped
+       to 1980-01-01 00:00:00 and 2107-12-31 23:59:58. The civil date is
+       Howard Hinnant's civil_from_days(). */
+    static void mz_zip_time_t_to_dos_time(MZ_TIME_T time, mz_uint16 *pDOS_time, mz_uint16 *pDOS_date)
+    {
+        const mz_int64 lo = (mz_int64)3652 * 86400, hi = (mz_int64)50402 * 86400 + 86398;
+        mz_int64 t = (mz_int64)time, secs, z, era, doe, yoe, y, doy, mp, d, m;
+
+        if (t < lo)
+            t = lo;
+        if (t > hi)
+            t = hi;
+        secs = t % 86400;
+        z = t / 86400 + 719468;
+        era = z / 146097;
+        doe = z - era * 146097;
+        yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        mp = (5 * doy + 2) / 153;
+        d = doy - (153 * mp + 2) / 5 + 1;
+        m = (mp < 10) ? mp + 3 : mp - 9;
+        y = yoe + era * 400 + (m <= 2);
+
+        *pDOS_time = (mz_uint16)(((secs / 3600) << 11) + (((secs / 60) % 60) << 5) + ((secs % 60) >> 1));
+        *pDOS_date = (mz_uint16)(((y - 1980) << 9) + (m << 5) + d);
+    }
+#else
     static void mz_zip_time_t_to_dos_time(MZ_TIME_T time, mz_uint16 *pDOS_time, mz_uint16 *pDOS_date)
     {
 #ifdef _MSC_VER
@@ -3567,6 +3597,7 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
         *pDOS_time = (mz_uint16)(((tm->tm_hour) << 11) + ((tm->tm_min) << 5) + ((tm->tm_sec) >> 1));
         *pDOS_date = (mz_uint16)(((tm->tm_year + 1900 - 1980) << 9) + ((tm->tm_mon + 1) << 5) + tm->tm_mday);
     }
+#endif /* MINIZ_NO_CLOCK */
 #endif /* MINIZ_NO_ARCHIVE_WRITING_APIS */
 
 #ifndef MINIZ_NO_STDIO
@@ -6484,12 +6515,14 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
         {
             mz_zip_time_t_to_dos_time(*last_modified, &dos_time, &dos_date);
         }
+#ifndef MINIZ_NO_CLOCK
         else
         {
             MZ_TIME_T cur_time;
             time(&cur_time);
             mz_zip_time_t_to_dos_time(cur_time, &dos_time, &dos_date);
         }
+#endif
 #else
         (void)last_modified;
 #endif /* #ifndef MINIZ_NO_TIME */

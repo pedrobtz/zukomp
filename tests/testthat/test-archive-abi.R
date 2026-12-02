@@ -19,14 +19,16 @@ test_that("zuarchive.so exports R_init_zuarchive alone and links no forbidden sy
   objects <- Sys.glob(file.path(root, "src", c("*.o", "core/*.o")))
   args <- c(
     script,
-    if (is_instrumented_build()) "--no-exports",
+    if (is_instrumented_build()) "--instrumented",
     shQuote(zuarchive_dll_path()),
     shQuote(objects)
   )
   out <- suppressWarnings(system2("sh", args, stdout = TRUE, stderr = TRUE))
   status <- attr(out, "status")
   expect_null(status, info = paste(out, collapse = "\n"))
-  expect_true(any(grepl("links no forbidden symbol", out)))
+  # Something was checked: the shared object, or in an instrumented build
+  # the objects (which R CMD check leaves in its unpacked source).
+  expect_true(any(grepl("links no forbidden symbol", out)), info = paste(out, collapse = "\n"))
 })
 
 test_that("check-symbols.sh fails on a forbidden symbol and an extra export", {

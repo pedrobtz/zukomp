@@ -1,7 +1,8 @@
-## Installs the shared object, and beside it the LinkingTo surface a consumer
-## needs to read a ZIP container: libzukomp.a, miniz's header, and miniz's
-## licence. See src/Makevars for why that archive is a second compilation of
-## miniz.c.
+## Installs the shared object, and beside it the LinkingTo surface:
+## libzukomp.a -- miniz's ZIP reader and writer, and since #173 zukomp's
+## codecs behind zukomp_static_api() -- miniz's header, and the licences of
+## everything compiled into either. See src/Makevars for why the archive is a
+## second compilation of the same sources.
 ##
 ## Defining this file makes R stop installing the shared object by itself, so
 ## the first block below is not optional boilerplate -- without it the package
@@ -66,10 +67,11 @@ if (!file.copy(file.path("vendor", "miniz", "LICENSE"),
   stop("zukomp: failed to install miniz's LICENSE from src/vendor/miniz/")
 }
 
-## zstd's and lz4's licences, for the binary-redistribution clause both BSD
-## licences carry: an installed zukomp contains both libraries compiled into
-## libs/, and the notice has to travel with that, not stop at the source
-## tarball. Neither library's headers are installed.
+## zstd's, lz4's and snappy's licences, for the binary-redistribution clause
+## the BSD licences carry: an installed zukomp contains all three compiled
+## into libs/ and, since #173, into lib/libzukomp.a, and the notice has to
+## travel with that, not stop at the source tarball. None of their headers
+## is installed: a consumer reaches them only through zukomp.h's table.
 ## snappy's LICENSE is carquet's MIT licence; Google's BSD notice, which
 ## snappy.c carries for the algorithm it follows, is reproduced in
 ## inst/COPYRIGHTS, which R installs as <zukomp>/COPYRIGHTS.

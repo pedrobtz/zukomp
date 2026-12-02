@@ -14,15 +14,17 @@
 
 /* A non-NULL, never-dereferenced handle. The core requires *st to be
    non-NULL so it can distinguish "created" from "failed", but identity has
-   nothing to remember between calls. */
-static int zu_int_identity_state;
+   nothing to remember between calls. const, so that neither build holds a
+   writable global (libzukomp.a promises none, #173); nothing writes through
+   the pointer. */
+static const int zu_int_identity_state = 0;
 
 static zu_status identity_new(void **st)
 {
     if (st == NULL) {
         return ZU_ERR_INVALID_ARGUMENT;
     }
-    *st = &zu_int_identity_state;
+    *st = (void *) &zu_int_identity_state;
     return ZU_OK;
 }
 

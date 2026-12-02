@@ -497,6 +497,33 @@ typedef struct {
     zu_status   (*register_codec)(const zu_codec_vtable *vtable);
 } zukomp_api_v1;
 
+/* The same table, with no R: zukomp's codecs as a static archive (#173).
+ *
+ * Defined in libzukomp.a only, not in zukomp's shared object, so calling it
+ * means linking that archive: <zukomp>/lib${R_ARCH}/libzukomp.a, which a
+ * consumer's ./configure resolves with system.file("lib", .Platform$r_arch,
+ * package = "zukomp") and puts in PKG_LIBS. Including this header is all
+ * else it takes -- no #define, no R, no Imports: entry, and zukomp need not
+ * be installed when the consumer runs. See "Using zukomp from C" in
+ * README.md.
+ *
+ * It never returns NULL. The table is const and complete: every codec
+ * zukomp builds in is available through it from the first call, on any
+ * thread, with no initialisation, and zukomp_api_v1's thread contract holds
+ * as written. Its register_codec refuses every vtable with
+ * ZU_ERR_UNSUPPORTED: the archive has no registry to write into, so a
+ * satellite codec is for the shared object's table (design decision 36).
+ *
+ * Its abi_version and struct_size are those of the header it was compiled
+ * with, which is this one: the header and the archive are installed
+ * together, so there is nothing to negotiate.
+ *
+ * Byte for byte, its codecs produce what zukomp_api()'s do: the same sources
+ * compiled a second time. The archive's copies of zstd, lz4 and snappy carry
+ * renamed symbols and all of it has hidden visibility, so it links into a
+ * shared object that has, or sits beside, another copy of any of them. */
+const zukomp_api_v1 *zukomp_static_api(void);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

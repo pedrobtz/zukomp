@@ -85,6 +85,13 @@ is_instrumented_build <- function() {
     return(TRUE)
   }
   syms <- tryCatch(exported_symbols(), condition = function(e) character())
+  # On macOS the sanitizer runtimes are dylibs, so an instrumented zukomp.so
+  # may export none of their names; the archive's objects still reference
+  # them.
+  # (Not condition = : archive_symbols() signals an expectation on success.)
+  syms <- c(syms, tryCatch(archive_undefined(),
+                           skip = function(e) character(),
+                           error = function(e) character()))
   # Not only the __asan_ prefix: an ASan build also exports the linker's
   # section bounds __start_asan_globals and __stop_asan_globals, which carry
   # no such prefix. Matching `__asan_` alone let the R-hub clang-asan leg
@@ -199,4 +206,59 @@ archive_undefined <- function() {
   syms <- grep("\\sU\\s", archive_symbols(), value = TRUE)
   syms <- sub("@.*$", "", sub("^.*[[:space:]]", "", syms))
   unique(sub("^_+", "", syms))
+}
+
+# The names the archive defines, bare: no Mach-O or Windows leading
+# underscore. Global ones only (nm -g), hidden or not -- hidden visibility
+# keeps them out of a consumer's export table, not out of its link.
+archive_defined_names <- function() {
+  syms <- sub("^.*[[:space:]]", "", archive_defined())
+  unique(sub("^_", "", syms))
+}
+
+# Every symbol, global or local, that libzukomp.a places in a writable
+# section: .data, .bss, common, or thread-local storage (#173). Read from the
+# section, not the nm letter, because a static in .bss is a local 'b' that
+# nm -g never lists. The same audit as zuarrow's helper-abi.R makes of its
+# own archive, which links this one.
+archive_writable <- function() {
+  nm <- Sys.which("nm")
+  skip_if(!nzchar(nm), "nm is not available on this platform")
+  archive <- file.path(installed_lib_dir(), "libzukomp.a")
+  expect_true(file.exists(archive))
+  run <- function(args) {
+    suppressWarnings(system2(nm, c(args, shQuote(archive)), stdout = TRUE,
+                             stderr = FALSE))
+  }
+  if (Sys.info()[["sysname"]] == "Darwin") {
+    out <- run("-m")
+    # The same positive control as archive_symbols(): an unreadable archive
+    # must not pass as one with nothing writable in it.
+    if (!any(grepl("_mz_zip_reader_init_mem$", out))) {
+      stop("nm -m lists no mz_zip_reader_init_mem in libzukomp.a",
+           call. = FALSE)
+    }
+    hits <- out[grepl("\\(__DATA,__(data|bss|common)\\)|\\(__DATA,__thread",
+                      out)]
+    names <- sub("^.*\\s", "", trimws(hits))
+  } else {
+    out <- run(c("-f", "sysv", "--defined-only"))
+    if (!any(grepl("mz_zip_reader_init_mem", out))) {
+      stop("nm -f sysv lists no mz_zip_reader_init_mem in libzukomp.a",
+           call. = FALSE)
+    }
+    rows <- strsplit(out[grepl("\\|", out)], "\\|")
+    rows <- rows[lengths(rows) >= 7L]
+    section <- trimws(vapply(rows, `[[`, "", 7L))
+    names <- trimws(vapply(rows, `[[`, "", 1L))
+    writable <- grepl("^\\.(data|bss|tdata|tbss)", section) &
+      !grepl("^\\.data\\.rel\\.ro", section)
+    names <- names[writable | section %in% c("*COM*", "COMMON")]
+  }
+  # Assembler-local labels, COFF's per-section symbols (".data") and
+  # instrumentation are not program state.
+  names[!grepl(
+    "^(\\.|L[0-9_.]|l_|ltmp|__odr_)|asan|ubsan|sancov|gcov|__llvm|__profc|__profd",
+    names
+  )]
 }

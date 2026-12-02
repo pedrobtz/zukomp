@@ -74,6 +74,14 @@ typedef struct {
 
 #define ZU_INT_DEFLATE_SLICE ((size_t) 0x7FFFFFFFu)
 
+#ifdef ZU_INT_ARCHIVE
+/* libzukomp.a has no test seam: it holds no writable global (#173), and
+   the seam is set only from zukomp_test.c, which the archive omits. */
+size_t zu_int_deflate_slice_max(void)
+{
+    return ZU_INT_DEFLATE_SLICE;
+}
+#else
 static size_t zu_int_deflate_test_slice = 0;
 
 size_t zu_int_deflate_slice_max(void)
@@ -88,6 +96,7 @@ size_t zu_int_deflate_set_test_slice(size_t slice)
     zu_int_deflate_test_slice = (slice <= ZU_INT_DEFLATE_SLICE) ? slice : 0;
     return prev;
 }
+#endif
 
 /* -- status mapping ------------------------------------------------------ */
 
@@ -486,10 +495,12 @@ static zu_status deflate_process(void *st, zu_buffer *buf, zu_flush flush)
                                               ? slice : avail_in);
             /* Same reasoning as next_in, from the other side: mz_inflate()
                memcpy()s into next_out even when it is copying zero bytes,
-               and a NULL destination is undefined behaviour UBSan flags. */
-            static unsigned char zu_int_no_output[1];
+               and a NULL destination is undefined behaviour UBSan flags.
+               const, so that libzukomp.a holds no writable global (#173):
+               with avail_out 0 nothing is ever written through it. */
+            static const unsigned char zu_int_no_output[1] = { 0 };
             unsigned char *next_out =
-                (buf->dst == NULL) ? zu_int_no_output
+                (buf->dst == NULL) ? (unsigned char *) zu_int_no_output
                                    : (unsigned char *) zu_int_at(buf->dst, buf->dst_pos);
 
             s->mz.next_out  = next_out;

@@ -210,6 +210,29 @@ abort_status <- function(
       "path",
       paste0("A member name in ", shown, " contains a NUL byte.")
     ),
+    ZUAR_E_PATH = abort(
+      "path",
+      paste0("Refusing ", what, ": its name is not a safe relative path.")
+    ),
+    ZUAR_E_EXISTS = abort(
+      "path",
+      paste0(
+        "Refusing to write ",
+        what,
+        ": something is already where it would go."
+      )
+    ),
+    ZUAR_E_WRITE = zuarchive_abort(
+      NULL,
+      paste0("Cannot write ", what, "."),
+      path = path,
+      member = member,
+      call = call
+    ),
+    ZUAR_E_UNWRITABLE = abort(
+      "format",
+      paste0("Cannot write ", what, " as a ZIP member.")
+    ),
     ZUAR_E_NOMEM = stop("zuarchive: out of memory", call. = FALSE),
     stop("internal error: unexpected status ", status, call. = FALSE)
   )

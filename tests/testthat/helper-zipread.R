@@ -98,6 +98,18 @@ expect_limit <- function(
           chunk_size = 7
         )
         got
+      },
+      # archive_extract() (Stage 3) reaches every limit through the same
+      # reader; a refusal writes nothing.
+      extract = function() {
+        exdir <- withr::local_tempdir()
+        done <- FALSE
+        withr::defer(
+          if (!done) expect_identical(tree(exdir), character(0), info = where)
+        )
+        written <- archive_extract(z, exdir, members = member)
+        done <- TRUE
+        read_bytes(written[[1]])
       }
     )
     for (reader in names(run)) {
@@ -117,9 +129,9 @@ expect_limit <- function(
   }
 }
 
-all_readers <- c("list", "read", "stream")
+all_readers <- c("list", "read", "stream", "extract")
 
-member_readers <- c("read", "stream")
+member_readers <- c("read", "stream", "extract")
 
 codecs <- c("stored", "deflate")
 

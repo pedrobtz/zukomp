@@ -205,14 +205,19 @@ test_that("zero-length input is a round trip for every codec", {
   # The empty payload still makes a whole stream: every codec writes one,
   # decodes it back to raw(0), and komp_detect() finds the codecs that have
   # a header and returns NA for the headerless ones (R2). An empty input is
-  # never a valid stream, except for identity: wrapper and framed codecs
-  # call it truncated, the bare formats invalid.
-  headerless <- c("identity", "deflate-raw", "lz4-block")
+  # never a valid stream, except for identity and snappy-frame: wrapper and
+  # framed codecs call it truncated, the bare formats invalid -- except
+  # snappy-raw, a bare block that still opens with its length, so empty
+  # input is that field arriving short. snappy-frame has no end marker and
+  # its reference encoders write nothing for nothing, so its decoders read
+  # an empty input as an empty stream.
+  headerless <- c("identity", "deflate-raw", "lz4-block", "snappy-raw")
   empty_class <- c("deflate-raw" = "zukomp_invalid_data",
                    "lz4-block" = "zukomp_invalid_data",
                    zlib = "zukomp_truncated", gzip = "zukomp_truncated",
                    zstd = "zukomp_truncated",
-                   "lz4-frame" = "zukomp_truncated")
+                   "lz4-frame" = "zukomp_truncated",
+                   "snappy-raw" = "zukomp_truncated")
   for (codec in available_codecs()) {
     z <- komp_compress(raw(0), codec)
     expect_identical(komp_decompress(z, codec), raw(0), info = codec)
@@ -221,8 +226,8 @@ test_that("zero-length input is a round trip for every codec", {
     expect_identical(komp_detect(z),
                      if (codec %in% headerless) NA_character_ else codec,
                      info = codec)
-    if (codec == "identity") {
-      expect_identical(komp_decompress(raw(0), codec), raw(0))
+    if (codec %in% c("identity", "snappy-frame")) {
+      expect_identical(komp_decompress(raw(0), codec), raw(0), info = codec)
     } else {
       expect_codec_error(komp_decompress(raw(0), codec), empty_class[[codec]],
                          info = codec)

@@ -1,0 +1,4 @@
+file	upstream	ref	sha256	expect
+baddata1.snappy	https://github.com/google/snappy/blob/1.2.2/testdata/baddata1.snappy	1.2.2	ca84adbcd5b4b784c3405fcdd4fa88f88a6614f2d5e5d4a527838785f1806623	error
+baddata2.snappy	https://github.com/google/snappy/blob/1.2.2/testdata/baddata2.snappy	1.2.2	06f0ca34f0de885d6a849e1c8df95391d4494bf430d3784ea2167113d6ca8947	error
+baddata3.snappy	https://github.com/google/snappy/blob/1.2.2/testdata/baddata3.snappy	1.2.2	2f60f8c9b5f3b9b0e3b4ff9aef983946552cdd1fdecdfad122292882894163bd	error

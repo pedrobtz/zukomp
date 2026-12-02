@@ -89,7 +89,9 @@ test_that("max_ratio straddles the exact ratio, whole-buffer", {
   # r and r + 1 decode. The driver allows total_out == max_ratio * total_in.
   # identity is excluded: its ratio is 1, and r - 1 = 0 means "no limit".
   for (codec in setdiff(available_codecs(), "identity")) {
-    for (n in 20000:20600) {
+    # 20000:20600 first, where every codec before snappy found its n; the
+    # snappy-raw stream for zeros has no exact multiple there.
+    for (n in c(20000:20600, 1000:19999)) {
       z <- komp_compress(raw(n), codec)
       if (n %% length(z) == 0L) break
     }
@@ -365,12 +367,13 @@ test_that("max_ratio bounds expansion as decoding proceeds, not the final ratio"
       character(0), info = paste(codec, "max_ratio = length(x)"))
     # Between them the reading decides. Offered the whole stream with room
     # for the whole output, a codec decodes in one call and is judged on the
-    # final ratio, so it decodes. lz4-block gathers all of its input before
-    # producing anything, so it is always judged that way.
+    # final ratio, so it decodes. lz4-block and snappy-raw gather all of
+    # their input before producing anything, so they are always judged that
+    # way.
     expect_identical(
       sweep_mismatches(z, codec, x, length(z), 1000000L, max_ratio = 3),
       character(0), info = paste(codec, "max_ratio = 3, one call"))
-    if (codec == "lz4-block") {
+    if (codec %in% c("lz4-block", "snappy-raw")) {
       expect_identical(decode_outcome(komp_decompress(z, codec, max_ratio = 3)),
                        x)
       expect_identical(
@@ -386,6 +389,11 @@ test_that("max_ratio bounds expansion as decoding proceeds, not the final ratio"
     for (k in ins) {
       for (m in outs) {
         if (k == length(z) && m == 1000000L) next
+        # snappy-frame decodes a chunk at a time, 64 KiB of output each. The
+        # first 64 KiB slice holds the three chunks of zeros and part of the
+        # fourth, so with room for all of it the first call yields exactly
+        # 3 * 65536 bytes for 65536 consumed: on the limit, not over it.
+        if (codec == "snappy-frame" && k == 65536L && m == 1000000L) next
         expect_identical(
           sweep_mismatches(z, codec, "zukomp_ratio_limit", k, m, max_ratio = 3),
           character(0), info = paste(codec, "max_ratio = 3"))

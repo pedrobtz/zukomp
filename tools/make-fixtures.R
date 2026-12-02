@@ -39,13 +39,16 @@ payload_specs <- list(
 
 # Clear the previous corpus -- but not fixtures/malformed/, which is a second
 # corpus with its own generator (tools/make-malformed.R) and lives under the
-# same directory. Unlinking the whole target used to delete it on every
-# in-place regeneration.
+# same directory, nor fixtures/snappy-google/, Google's own test vectors,
+# which are copied rather than generated (its README says from where).
+# Unlinking the whole target used to delete them on every in-place
+# regeneration.
 if (check_only) {
   unlink(target, recursive = TRUE)
 } else {
   old_entries <- list.files(target, full.names = TRUE, all.files = FALSE)
-  unlink(old_entries[basename(old_entries) != "malformed"], recursive = TRUE)
+  unlink(old_entries[!basename(old_entries) %in% c("malformed", "snappy-google")],
+         recursive = TRUE)
 }
 dir.create(target, recursive = TRUE, showWarnings = FALSE)
 

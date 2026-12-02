@@ -57,6 +57,7 @@ makevars_flags=$(sed 's/#.*//' src/Makevars)
 
 for src in $(awk 'NR > 1 { print $1 }' FS='\t' "$MANIFEST"); do
     for d in $(manifest_field "$src" defines | tr ',' ' '); do
+        [ "$d" = "-" ] && continue   # a source that needs no define
         if ! printf '%s\n' "$makevars_flags" | grep -q -- "-D$d\b"; then
             printf 'FAIL src/Makevars is missing -D%s (declared for %s)\n' "$d" "$src" >&2
             status=1
@@ -138,6 +139,21 @@ done
 #    patch and "no other modification", and would have shipped saying so.
 #    Checked in all three directions, for the same reason the define check is:
 #    a one-way check passes happily while the other side rots.
+# snappy (carquet) has no version macro to read. src/zukomp_r.c states the
+# release as a literal for komp_info()$vendored, and test-abi.R asserts what
+# that reports, so both are held to the manifest.
+snappy_declared=$(manifest_field snappy version_string)
+if ! grep -q "^#define ZU_INT_SNAPPY_VERSION \"$snappy_declared\"" src/zukomp_r.c; then
+    printf 'FAIL src/zukomp_r.c does not define ZU_INT_SNAPPY_VERSION "%s"\n' \
+        "$snappy_declared" >&2
+    status=1
+fi
+if ! grep -q "\"$snappy_declared\"" tests/testthat/test-abi.R; then
+    printf 'FAIL tests/testthat/test-abi.R does not assert snappy version %s\n' \
+        "$snappy_declared" >&2
+    status=1
+fi
+
 declared_patches=$(
     for src in $(awk 'NR > 1 { print $1 }' FS='\t' "$MANIFEST"); do
         p=$(manifest_field "$src" patches)

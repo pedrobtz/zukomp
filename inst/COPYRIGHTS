@@ -220,3 +220,64 @@ neither library's headers are installed and neither is part of
 libzukomp.a: both exist only compiled into <zukomp>/libs/, and their
 licences are installed as <zukomp>/licenses/zstd-LICENSE and
 <zukomp>/licenses/lz4-LICENSE.
+
+-------------------------------------------------------------------------------
+Snappy (src/vendor/snappy/)
+-------------------------------------------------------------------------------
+
+Upstream:  https://github.com/Vitruves/carquet (carquet, a C Parquet library
+           whose src/compression/snappy.c is a C implementation of Google's
+           Snappy format)
+Release:   v0.9.0 (commit d61c669606b480a7a1326971b852434e643e87c2)
+License:   The repository is MIT; snappy.c and snappy.h carry Google's
+           BSD-style notice, being based on Google's Snappy. Both apply.
+           carquet's MIT notice is reproduced verbatim in
+           src/vendor/snappy/LICENSE and installed as
+           <zukomp>/licenses/snappy-LICENSE; Google's notice is reproduced
+           below and at the head of src/vendor/snappy/snappy.c.
+
+  Copyright 2005 Google Inc. All Rights Reserved.
+  Copyright 2024 carquet contributors.
+  Copyright (c) 2025 Johan HG Natter
+
+Google's notice, as carried by snappy.c:
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are
+  met:
+    * Redistributions of source code must retain the above copyright
+      notice.
+    * Redistributions in binary form must reproduce the above copyright
+      notice in the documentation and/or other materials provided with the
+      distribution.
+    * Neither the name of Google Inc. nor the names of its contributors may
+      be used to endorse or promote products derived from this software
+      without specific prior written permission.
+
+Included: src/compression/snappy.c and snappy.h, include/carquet/error.h
+(the status enum snappy.c returns) and LICENSE. Nothing else from carquet.
+The snappy framing format and its masked CRC-32C are zukomp's own code
+(src/codec_snappy.c), written from Google's framing_format.txt.
+
+Two local patches, under tools/patches/snappy/:
+
+  0001-drop-stdio-diagnostics.patch  removes snappy.c's <stdio.h> include
+                                     and carquet_snappy_diag_format(), a
+                                     snprintf-based debugging helper nothing
+                                     in zukomp calls. R CMD check's compiled
+                                     code check reports stdio in a package.
+
+  0002-little-endian-loads.patch     makes the 32- and 64-bit loads and the
+                                     32-bit store explicit little-endian
+                                     byte assembly, as the Snappy format
+                                     requires. Upstream used native-endian
+                                     memcpy, which decodes and encodes
+                                     wrongly on a big-endian host.
+
+The test suite also carries three malformed inputs from Google's Snappy
+test data (tests/testthat/fixtures/snappy-google/, google/snappy 1.2.2,
+BSD-3-Clause, Copyright 2011 Google Inc.); their provenance and licence are
+in that directory's README.
+
+Google Inc., carquet's contributors and Johan HG Natter are listed in
+Authors@R in DESCRIPTION.

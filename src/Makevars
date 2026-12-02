@@ -34,7 +34,7 @@
 #                            zukomp.so and break the R_init_zukomp-only rule
 #                            that test-abi.R asserts
 PKG_CPPFLAGS = -I. -I../inst/include -Ivendor/miniz -Ivendor/zstd \
-  -Ivendor/lz4 \
+  -Ivendor/lz4 -Ivendor/snappy \
   -DMINIZ_NO_ARCHIVE_APIS \
   -DMINIZ_NO_ARCHIVE_WRITING_APIS \
   -DMINIZ_NO_STDIO \
@@ -87,12 +87,14 @@ OBJECTS = \
   zu_frames.o \
   codec_zstd.o \
   codec_lz4.o \
+  codec_snappy.o \
   zukomp_r.o \
   zukomp_api.o \
   zukomp_test.o \
   vendor/miniz/miniz.o \
   $(ZSTD_OBJECTS) \
-  $(LZ4_OBJECTS)
+  $(LZ4_OBJECTS) \
+  vendor/snappy/snappy.o
 
 ZSTD_OBJECTS = \
   vendor/zstd/common/debug.o \

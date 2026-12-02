@@ -55,6 +55,8 @@ extern const zu_codec_vtable zu_int_codec_gzip;
 extern const zu_codec_vtable zu_int_codec_zstd;
 extern const zu_codec_vtable zu_int_codec_lz4_frame;
 extern const zu_codec_vtable zu_int_codec_lz4_block;
+extern const zu_codec_vtable zu_int_codec_snappy_frame;
+extern const zu_codec_vtable zu_int_codec_snappy_raw;
 
 /* -- frame continuation, for zstd and lz4-frame (src/zu_frames.c) --------
  *

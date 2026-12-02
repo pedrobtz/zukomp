@@ -70,7 +70,10 @@ if (!file.copy(file.path("vendor", "miniz", "LICENSE"),
 ## licences carry: an installed zukomp contains both libraries compiled into
 ## libs/, and the notice has to travel with that, not stop at the source
 ## tarball. Neither library's headers are installed.
-for (lib_name in c("zstd", "lz4")) {
+## snappy's LICENSE is carquet's MIT licence; Google's BSD notice, which
+## snappy.c carries for the algorithm it follows, is reproduced in
+## inst/COPYRIGHTS, which R installs as <zukomp>/COPYRIGHTS.
+for (lib_name in c("zstd", "lz4", "snappy")) {
   if (!file.copy(file.path("vendor", lib_name, "LICENSE"),
                  file.path(licenses, paste0(lib_name, "-LICENSE")),
                  overwrite = TRUE)) {

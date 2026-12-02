@@ -1,0 +1,65 @@
+Drop the stdio-based diagnostic formatter from carquet's Snappy codec.
+
+carquet_snappy_diag_format() renders a rejection diagnostic with snprintf()
+and is the only reason snappy.c includes <stdio.h>. zukomp never calls it
+(it maps a rejection to a zu_status and keeps no message), and the shared
+native-code rules forbid stdio in compiled code, which R CMD check would
+also report for the symbol. The function and its declaration in snappy.h
+are removed; carquet_snappy_decompress_diag() and the reason codes stay.
+No other code changes.
+
+diff -u a/snappy.c b/snappy.c
+--- a/snappy.c	2026-12-02 19:38:47
++++ b/snappy.c	2026-12-02 19:38:47
+@@ -27,7 +27,6 @@
+ #include "snappy.h"
+ #include <stdint.h>
+ #include <stddef.h>
+-#include <stdio.h>
+ #include <string.h>
+ 
+ #if defined(__ARM_NEON) || defined(__ARM_NEON__)
+@@ -455,26 +454,6 @@
+         default:
+             return "unknown";
+     }
+-}
+-
+-const char* carquet_snappy_diag_format(const carquet_snappy_diag_t* diag,
+-                                       char* buf, size_t buf_size) {
+-    if (!buf || buf_size == 0) return buf;
+-    if (!diag) {
+-        snprintf(buf, buf_size, "no snappy diagnostic");
+-        return buf;
+-    }
+-    /* Kept compact on purpose: callers embed this in a carquet_error_t message,
+-     * which is capped at CARQUET_ERROR_MESSAGE_MAX (256) bytes including their
+-     * own prefix. %llu, not %zu — the MinGW/msvcrt printf has no z modifier. */
+-    snprintf(buf, buf_size,
+-             "snappy[%d]: %s [src=%llu dst=%llu declared=%llu tag=%d op=%llu]",
+-             (int)diag->reason, carquet_snappy_reason_string(diag->reason),
+-             (unsigned long long)diag->input_pos,
+-             (unsigned long long)diag->output_pos,
+-             (unsigned long long)diag->declared_length,
+-             diag->tag, (unsigned long long)diag->operand);
+-    return buf;
+ }
+ 
+ /* Record the failing check and bail out of the decode loop. */
+diff -u a/snappy.h b/snappy.h
+--- a/snappy.h	2026-12-02 19:38:47
++++ b/snappy.h	2026-12-02 19:38:47
+@@ -51,13 +51,6 @@
+ /** @brief Human-readable one-line description of a rejection reason. */
+ const char* carquet_snappy_reason_string(carquet_snappy_reason_t reason);
+ 
+-/**
+- * @brief Format a diagnostic into `buf` as a single line.
+- * @return `buf`, always NUL-terminated.
+- */
+-const char* carquet_snappy_diag_format(const carquet_snappy_diag_t* diag,
+-                                       char* buf, size_t buf_size);
+-
+ /** @brief Decompress a raw Snappy block, reporting the exact rejection cause. */
+ carquet_status_t carquet_snappy_decompress_diag(
+     const uint8_t* src, size_t src_size,

@@ -58,7 +58,12 @@ test_that("a trailing-data failure is sticky until reset, for every codec", {
   junk <- as.raw(c(0x00, 0x01, 0x02))
   # identity has no end of its own -- every byte is payload -- so its
   # stream ends where its input does and the junk is in the second shape.
-  for (codec in setdiff(lifecycle_codecs(), c("identity", "lz4-block"))) {
+  # So does snappy-frame, which has no end-of-stream marker: junk in the
+  # same buffer is a chunk header, and these three bytes a truncated one.
+  # snappy-raw is a block, as lz4-block is.
+  for (codec in setdiff(lifecycle_codecs(),
+                        c("identity", "lz4-block", "snappy-raw",
+                          "snappy-frame"))) {
     # The junk in the same call as the end of the stream.
     expect_decoder_fails_then_recovers(
       codec, c(komp_compress(lc_payload(), codec), junk), "ZU_ERR_TRAILING"

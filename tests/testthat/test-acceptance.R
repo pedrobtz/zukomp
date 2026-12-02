@@ -12,7 +12,8 @@ test_that("criterion 2: the built-in codecs round-trip at every valid level", {
   # they are sampled.
   skip_if_no_slow_tests()
   for (codec in c("identity", "deflate-raw", "zlib", "gzip",
-                  "zstd", "lz4-frame", "lz4-block")) {
+                  "zstd", "lz4-frame", "lz4-block",
+                  "snappy-frame", "snappy-raw")) {
     row <- komp_codecs()[komp_codecs()$id == codec, ]
     levels <- if (is.na(row$level_min)) {
       list(NULL)
@@ -54,7 +55,8 @@ test_that("criterion 3: external encoders' output is accepted here", {
 test_that("criterion 4: streaming is correct at one-byte boundaries both ways", {
   x <- new_payload("structured", 5003L)
   for (codec in c("identity", "deflate-raw", "zlib", "gzip",
-                  "zstd", "lz4-frame", "lz4-block")) {
+                  "zstd", "lz4-frame", "lz4-block",
+                  "snappy-frame", "snappy-raw")) {
     expect_chunked_roundtrip(x, codec, 1L, 1L)
   }
 })
@@ -71,6 +73,16 @@ test_that("criterion 6: every checksum corruption is a checksum error", {
       expect_codec_error(komp_decompress(bad, codec), "zukomp_checksum_error",
                          info = sprintf("%s trailer -%d", codec, off))
     }
+  }
+  # snappy-frame's checksum leads each chunk rather than trailing the
+  # stream; test-snappy.R corrupts every byte of it in both chunk types.
+  z <- komp_compress(x, "snappy-frame")
+  for (off in 15:18) {
+    bad <- z
+    bad[off] <- as.raw(bitwXor(as.integer(bad[off]), 0xff))
+    expect_codec_error(komp_decompress(bad, "snappy-frame"),
+                       "zukomp_checksum_error",
+                       info = sprintf("snappy-frame checksum byte %d", off))
   }
 })
 

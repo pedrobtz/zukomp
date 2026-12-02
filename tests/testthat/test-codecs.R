@@ -84,9 +84,23 @@ test_that("every declared codec appears, installed or not", {
 })
 
 test_that("declared-but-absent codecs report unavailable", {
+  # brotli is the one declared codec left without an implementation; snappy
+  # joined the core in #173.
   expect_false(komp_codec_available("brotli"))
-  expect_false(komp_codec_available("snappy-frame"))
-  expect_false(komp_codec_available("snappy-raw"))
+})
+
+test_that("both snappy codecs are built in", {
+  # #173, design 22 decision 35: in the core, with the ids and names design
+  # 3 reserved for them, and with no level axis.
+  d <- komp_codecs()
+  for (codec in c("snappy-frame", "snappy-raw")) {
+    row <- d[d$id == codec, ]
+    expect_true(row$available, info = codec)
+    expect_true(row$can_encode && row$can_decode, info = codec)
+    expect_identical(row$source, "zukomp", info = codec)
+  }
+  expect_true(d$can_flush[d$id == "snappy-frame"])
+  expect_false(d$can_flush[d$id == "snappy-raw"])
 })
 
 test_that("zstd and both lz4 codecs are built in", {

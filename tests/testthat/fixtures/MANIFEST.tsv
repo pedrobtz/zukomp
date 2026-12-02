@@ -52,6 +52,19 @@ lz4-frame	cli_l9_ascii.bin	lz4	lz4 v1.10.0	ascii	4096	1	72	97e824aca84d29218a1fd
 lz4-frame	cli_linked_structured.bin	lz4	lz4 v1.10.0	structured	4096	1	916	4557ae195bd9dd284f739d2b2e316821
 lz4-frame	cli_multiframe_ascii.bin	lz4	lz4 v1.10.0	ascii	4096	2	144	5971a7553401b0f44ea79a81162a7575
 lz4-frame	cli_nocrc_ascii.bin	lz4	lz4 v1.10.0	ascii	4096	1	68	5d5ba3b9c6c7c141e4e9004428c4b0d0
+snappy-frame	py_ascii.bin	python	python3.12.16/python-snappy-0.7.3/cramjam-2.14.0	ascii	4096	1	240	13eeec9c431b265a80ab145537364833
+snappy-frame	py_empty.bin	python	python3.12.16/python-snappy-0.7.3/cramjam-2.14.0	empty	0	1	0	d41d8cd98f00b204e9800998ecf8427e
+snappy-frame	py_lcg.bin	python	python3.12.16/python-snappy-0.7.3/cramjam-2.14.0	lcg	4096	1	4114	bcd55e71450cbbbd323822790d6ea3f6
+snappy-frame	py_multistream_ascii.bin	python	python3.12.16/python-snappy-0.7.3/cramjam-2.14.0	ascii	4096	2	480	05d9bd324c274d1ac79a82d7c96c7528
+snappy-frame	py_structured.bin	python	python3.12.16/python-snappy-0.7.3/cramjam-2.14.0	structured	4096	1	1129	6d58181ad829993a46add5f036772073
+snappy-frame	py_utf8.bin	python	python3.12.16/python-snappy-0.7.3/cramjam-2.14.0	utf8	4096	1	244	79c91a846b584ab2e48797378234feba
+snappy-frame	py_zeros.bin	python	python3.12.16/python-snappy-0.7.3/cramjam-2.14.0	zeros	8192	1	406	56edda45d0ef3edd173b22e9fe1e9e8d
+snappy-raw	py_ascii.bin	python	python3.12.16/python-snappy-0.7.3/cramjam-2.14.0	ascii	4096	1	222	a94fc536df6fe6b842dbaa7d76be6dd0
+snappy-raw	py_empty.bin	python	python3.12.16/python-snappy-0.7.3/cramjam-2.14.0	empty	0	1	1	93b885adfe0da089cdf634904fd59f71
+snappy-raw	py_lcg.bin	python	python3.12.16/python-snappy-0.7.3/cramjam-2.14.0	lcg	4096	1	4101	e7a7d17606970fe3c813e57ef4ef29f4
+snappy-raw	py_structured.bin	python	python3.12.16/python-snappy-0.7.3/cramjam-2.14.0	structured	4096	1	1111	cd631dd33a20854efacccc8aa54760fd
+snappy-raw	py_utf8.bin	python	python3.12.16/python-snappy-0.7.3/cramjam-2.14.0	utf8	4096	1	226	fec3ff377cc10b0594e0159c19acbd53
+snappy-raw	py_zeros.bin	python	python3.12.16/python-snappy-0.7.3/cramjam-2.14.0	zeros	8192	1	388	31f85fdb041f342e247b6f33088b024d
 zlib	py_l1_ascii.bin	python	python3.13.2/zlib1.2.12	ascii	4096	1	80	04ef3f656e76cfd74d109a6f8228026d
 zlib	py_l6_ascii.bin	python	python3.13.2/zlib1.2.12	ascii	4096	1	63	ca9028f454c5938a5f708dea626550bd
 zlib	py_l6_empty.bin	python	python3.13.2/zlib1.2.12	empty	0	1	8	fb0fc3ab8c050179a378dcb10368acf6

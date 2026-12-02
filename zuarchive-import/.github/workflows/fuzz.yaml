@@ -1,0 +1,66 @@
+on:
+  # No `push:`: see gctorture.yaml.
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  schedule:
+    # Weekly; the corpus cache makes the short pull request runs and this
+    # one a single campaign.
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+
+name: fuzz
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The ZIP reader (src/core/zuar_zip.c) under libFuzzer, ASan and UBSan,
+  # with the oracle tools/fuzz/zip.c states. miniz is compiled into the
+  # harness from zukomp's source at the tag zuarchive links (design D1), so
+  # its central directory parsing is fuzzed too; its defines are those of
+  # src/Makevars.in and zukomp's own build. `profile: auto` fuzzes 30
+  # seconds on a pull request and the full budget on a schedule, a dispatch
+  # and a `full-ci` pull request.
+  fuzz:
+    uses: pedrobtz/r-actions/.github/workflows/fuzz.yml@v1
+    with:
+      harness: tools/fuzz/zip.c
+      sources: src/core/zuar_zip.c
+      cflags: >-
+        -g -O1 -fno-omit-frame-pointer -Isrc/core
+        -I.github-packages/zukomp/src/vendor/miniz
+        -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES -DMINIZ_NO_ARCHIVE_WRITING_APIS
+        -DMINIZ_NO_PNG_APIS
+      github-packages: pedrobtz/zukomp@0.2.0
+      # The test fixtures: the Go corpus, the hostile archives and the rest.
+      seed-corpus: tests/testthat/fixtures
+      dictionary: tools/fuzz/zip.dict
+      profile: auto
+      max-total-time: ${{ github.event_name == 'schedule' && 1800 || 300 }}
+      # The seeds alone reach 74% of zuar_zip.c's lines (2026-12-02); the
+      # rest is mostly the path route, which an input in memory never takes.
+      reach-floor: 70
+      # The long run keeps going after a finding and reports every distinct
+      # one; a pull request stops at the first, for a fast red.
+      keep-going: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+
+  # A red scheduled run otherwise notifies only whoever last edited the cron
+  # line: one issue per distinct finding, labelled fuzz.
+  report:
+    needs: fuzz
+    # always(), so a failed run is reported; skipped means a docs-only change.
+    if: ${{ always() && github.event_name == 'schedule' && needs.fuzz.result != 'skipped' }}
+    permissions:
+      issues: write
+    uses: pedrobtz/r-actions/.github/workflows/report.yml@v1
+    with:
+      name: fuzz
+      result: ${{ needs.fuzz.result }}
+      finding: ${{ needs.fuzz.outputs.finding }}
+      key: ${{ needs.fuzz.outputs.finding-key }}
+      details: ${{ needs.fuzz.outputs.report }}
+      findings: ${{ needs.fuzz.outputs.findings }}

@@ -1,0 +1,37 @@
+on:
+  # Temporary, for Stage 2's pull request only: a workflow_dispatch needs the
+  # workflow on the default branch, and this one is new. The commit that
+  # records the pull request in the roadmap removes it (roadmap, Stage 2
+  # deviations).
+  pull_request:
+  schedule:
+    # The sweep restarts R once per allocation, so it runs weekly, not on
+    # pull requests.
+    - cron: "37 4 * * 0"
+  workflow_dispatch:
+
+name: alloc-failure
+
+permissions:
+  contents: read
+
+jobs:
+  # Fails each allocation of tools/alloc-exercise.R in turn, R's included,
+  # and requires every run to survive and end with an error that says why:
+  # R's "cannot allocate", or zuarchive's "out of memory" (ZUAR_E_NOMEM,
+  # R/conditions.R), which also counts the runs where the failure reached
+  # zuarchive's own C.
+  alloc-failure:
+    uses: pedrobtz/r-actions/.github/workflows/alloc-failure.yml@v1
+    with:
+      run: R_ENABLE_JIT=0 Rscript tools/alloc-exercise.R
+      baseline-run: R_ENABLE_JIT=0 Rscript tools/alloc-exercise.R --baseline
+      expect-pattern: "cannot allocate|memory exhausted|out of memory"
+      target-pattern: "zuarchive: out of memory"
+      min-target-hits: 1
+      max-allocations: 1500
+      # R's own crashes on a failed allocation (TRE regex, gzfile), by
+      # their top R frame; a crash under .Call() into zuarchive never
+      # matches.
+      ignore-crash-pattern: "^ 1: (grepl?|sub|gsub|regexpr|gregexpr|strsplit|gzfile)\\("
+      timeout-minutes: 90

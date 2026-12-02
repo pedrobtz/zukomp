@@ -191,6 +191,21 @@ vector whose format `archive_format()` names from the bytes.
   and `R-CMD-check.yaml` passes `NOT_CRAN=true` (and
   `tools/ci-run-tests.R` sets it) so it runs on the Linux and macOS legs.
   Windows is skipped: R exports from a `.def` file there.
+- The `sanitizers` job is back (#25). Re-timed on
+  [#26](https://github.com/pedrobtz/zuarchive/pull/26)'s full run at
+  `99e2c16`: ubsan (clang) 423 s, ubsan (gcc) 458 s, asan (clang-asan)
+  433 s, asan (gcc-asan) 471 s, most of it installing dependencies on
+  R-devel. Over five minutes, but the ubsan legs are the r-actions
+  defaults and the asan containers run only in the full profile; nothing
+  in the quick profile was tuned down.
+- Deviation (2026-12-02): the fork test in `test-handle.R` is skipped
+  under valgrind. Valgrind follows the forked child and reports, at its
+  `mcexit()`, the stack of cli's thread (testthat's reporter) inherited
+  from the parent as possibly lost; the memory is not zuarchive's. The
+  test runs on every other Unix leg.
+- The Get started chunks each carry `eval = FALSE`: R CMD check without
+  built vignettes (the asan containers) runs the tangled code, which
+  ignores the setup chunk's option.
 - `ctest/` (`make -C ctest`) builds `src/core/` into `zuar_ctest`;
   `test-ctest.R` runs it from the source tree (devtools and the coverage
   job), since `ctest/` is not in the built package.

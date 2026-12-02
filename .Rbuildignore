@@ -38,3 +38,4 @@
 ^\.ci-zuxlsx$
 ^\.header-probes$
 ^tools/ci$
+^tools/check-zip-writer\.py$

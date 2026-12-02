@@ -1,8 +1,9 @@
-/* Consumes zukomp exactly as zuxlsx does: miniz's own ZIP reader, off the
- * LinkingTo include path, linked statically out of zukomp's installed libzukomp.a.
+/* Consumes zukomp exactly as zuxlsx and zuarchive do: miniz's own ZIP reader
+ * and writer, off the LinkingTo include path, linked statically out of
+ * zukomp's installed libzukomp.a.
  * Nothing here includes zukomp.h, calls zu_*, or touches zukomp's namespace.
  *
- * The three entry points fail in different ways, on purpose:
+ * The reader's three entry points fail in different ways, on purpose:
  *
  *   C_miniz_version   a real call, not a macro, so the archive has to supply
  *                     a definition for it. On Linux and Windows a dropped
@@ -24,6 +25,11 @@
  *                     this archive rather than going through the codec
  *                     registry. A wrongly built archive shows up here, at
  *                     run time.
+ *   C_zip_write       the ZIP writer (#174), which zuarchive links: to a
+ *                     heap block or through a write callback, members whole
+ *                     or through a read callback, with given times or none.
+ *   C_zip_read_mem    reads such an archive back from memory, member by
+ *                     member, so the round trip needs no file.
  */
 
 #define R_NO_REMAP
@@ -34,6 +40,7 @@
 #include <miniz.h>
 
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Ceilings on anything the archive's central directory claims. Both numbers
@@ -244,6 +251,258 @@ SEXP C_zip_extract(SEXP path_, SEXP name_, SEXP chunk_)
     return ans;
 }
 
+/* ---------------------------------------------------------------------------
+ * The writer (#174): mz_zip_writer_*, which the archive carries for
+ * zuarchive. Members are added from memory (mz_zip_writer_add_mem_ex_v2) or
+ * pulled through a read callback (mz_zip_writer_add_read_buf_callback, which
+ * writes data descriptors), and the archive goes to a heap block
+ * (mz_zip_writer_init_heap) or out through a write callback
+ * (mz_zip_writer_init_v2 with m_pWrite). zuarchive needs the last two.
+ *
+ * mtime NA means "no time given", which with MINIZ_NO_CLOCK in the archive
+ * must not read the clock. Any other value is a time_t, converted in UTC.
+ *
+ * Same rule as the reader above: no R allocation while a writer is live. The
+ * writer works on malloc'd memory; the raw vector is allocated after
+ * mz_zip_writer_end(), and the inputs are only read (CHAR(), RAW()). */
+
+typedef struct {
+    unsigned char *buf;
+    size_t size, cap;
+    int failed;
+} zl_sink;
+
+/* m_pWrite: miniz may write at any offset it has written before (the read
+ * callback path seeks back to finish a local header), so the sink is a
+ * random-access buffer, not an append-only one. */
+static size_t zl_sink_write(void *opaque, mz_uint64 ofs, const void *src, size_t n)
+{
+    zl_sink *s = (zl_sink *) opaque;
+    size_t end;
+
+    if (ofs > (mz_uint64) ZL_MAX_OUTPUT || n > (size_t) ZL_MAX_OUTPUT) {
+        s->failed = 1;
+        return 0;
+    }
+    end = (size_t) ofs + n;
+    if (end > (size_t) ZL_MAX_OUTPUT) {
+        s->failed = 1;
+        return 0;
+    }
+    if (end > s->cap) {
+        size_t cap = s->cap ? s->cap : 256;
+        unsigned char *p;
+        while (cap < end) cap *= 2;
+        p = (unsigned char *) realloc(s->buf, cap);
+        if (p == NULL) {
+            s->failed = 1;
+            return 0;
+        }
+        s->buf = p;
+        s->cap = cap;
+    }
+    memcpy(s->buf + ofs, src, n);
+    if (end > s->size) s->size = end;
+    return n;
+}
+
+typedef struct {
+    const unsigned char *data;
+    size_t size;
+} zl_source;
+
+static size_t zl_source_read(void *opaque, mz_uint64 ofs, void *dst, size_t n)
+{
+    zl_source *s = (zl_source *) opaque;
+    size_t left;
+
+    if (ofs >= (mz_uint64) s->size) return 0;
+    left = s->size - (size_t) ofs;
+    if (n > left) n = left;
+    memcpy(dst, s->data + ofs, n);
+    return n;
+}
+
+SEXP C_zip_write(SEXP names_, SEXP data_, SEXP mtime_, SEXP level_,
+                 SEXP sink_, SEXP add_)
+{
+    R_xlen_t n = XLENGTH(names_), i;
+    int level = Rf_asInteger(level_);
+    int to_callback = Rf_asInteger(sink_);
+    int via_read_callback = Rf_asInteger(add_);
+    const char *err = NULL;
+    mz_zip_archive zip;
+    zl_sink sink = {NULL, 0, 0, 0};
+    void *heap = NULL;
+    size_t heap_size = 0;
+    const unsigned char *out;
+    size_t out_size;
+    SEXP ans;
+
+    if (XLENGTH(data_) != n || XLENGTH(mtime_) != n) {
+        Rf_error("zukomplink: names, data and mtime differ in length");
+    }
+
+    memset(&zip, 0, sizeof(zip));
+    if (to_callback) {
+        zip.m_pWrite = zl_sink_write;
+        zip.m_pIO_opaque = &sink;
+        if (!mz_zip_writer_init_v2(&zip, 0, 0)) err = zl_last_error(&zip);
+    } else {
+        if (!mz_zip_writer_init_heap(&zip, 0, 0)) err = zl_last_error(&zip);
+    }
+    if (err != NULL) {
+        free(sink.buf);
+        Rf_error("zukomplink: %s", err);
+    }
+
+    for (i = 0; i < n && err == NULL; i++) {
+        const char *name = CHAR(STRING_ELT(names_, i));
+        SEXP raw = VECTOR_ELT(data_, i);
+        double when = REAL(mtime_)[i];
+        MZ_TIME_T t = 0;
+        MZ_TIME_T *pt = NULL;
+        mz_bool ok;
+
+        if (!ISNAN(when)) {
+            t = (MZ_TIME_T) when;
+            pt = &t;
+        }
+        if (via_read_callback) {
+            zl_source src;
+            src.data = RAW(raw);
+            src.size = (size_t) XLENGTH(raw);
+            ok = mz_zip_writer_add_read_buf_callback(
+                &zip, name, zl_source_read, &src, (mz_uint64) src.size, pt,
+                NULL, 0, (mz_uint) level, NULL, 0, NULL, 0);
+        } else {
+            ok = mz_zip_writer_add_mem_ex_v2(
+                &zip, name, RAW(raw), (size_t) XLENGTH(raw), NULL, 0,
+                (mz_uint) level, 0, 0, pt, NULL, 0, NULL, 0);
+        }
+        if (!ok) err = zl_last_error(&zip);
+    }
+
+    if (err == NULL) {
+        mz_bool ok = to_callback
+            ? mz_zip_writer_finalize_archive(&zip)
+            : mz_zip_writer_finalize_heap_archive(&zip, &heap, &heap_size);
+        if (!ok) err = zl_last_error(&zip);
+    }
+    if (!mz_zip_writer_end(&zip) && err == NULL) {
+        err = zl_last_error(&zip);
+    }
+    if (err == NULL && sink.failed) {
+        err = "the write callback refused the archive";
+    }
+    if (err != NULL) {
+        free(sink.buf);
+        mz_free(heap);
+        Rf_error("zukomplink: %s", err);
+    }
+
+    out = to_callback ? sink.buf : (const unsigned char *) heap;
+    out_size = to_callback ? sink.size : heap_size;
+
+    /* The writer is closed; only now may R allocate. If this allocation
+     * fails it longjmps past the free() below and leaks the archive bytes,
+     * a few hundred of them: an external pointer to guard them is more
+     * than a test fixture needs. */
+    ans = PROTECT(Rf_allocVector(RAWSXP, (R_xlen_t) out_size));
+    if (out_size > 0) memcpy(RAW(ans), out, out_size);
+    free(sink.buf);
+    mz_free(heap);
+    UNPROTECT(1);
+    return ans;
+}
+
+/* Reads an archive from memory, every member whole, with what the central
+ * directory says about it: name, bytes, CRC-32, method and m_time. The
+ * reader is opened per member and closed before each R allocation, as in
+ * C_zip_members(). */
+SEXP C_zip_read_mem(SEXP zip_)
+{
+    const void *mem = RAW(zip_);
+    size_t mem_size = (size_t) XLENGTH(zip_);
+    const char *err = NULL;
+    mz_zip_archive zip;
+    mz_uint n, i;
+    SEXP name, data, crc, method, mtime, ans, nms;
+
+    memset(&zip, 0, sizeof(zip));
+    if (!mz_zip_reader_init_mem(&zip, mem, mem_size, 0)) {
+        err = zl_last_error(&zip);
+        mz_zip_reader_end(&zip);
+        Rf_error("zukomplink: %s", err);
+    }
+    n = mz_zip_reader_get_num_files(&zip);
+    mz_zip_reader_end(&zip);
+    if (n > ZL_MAX_MEMBERS) {
+        Rf_error("zukomplink: archive claims more members than this fixture will read");
+    }
+
+    name   = PROTECT(Rf_allocVector(STRSXP,  (R_xlen_t) n));
+    data   = PROTECT(Rf_allocVector(VECSXP,  (R_xlen_t) n));
+    crc    = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) n));
+    method = PROTECT(Rf_allocVector(INTSXP,  (R_xlen_t) n));
+    mtime  = PROTECT(Rf_allocVector(REALSXP, (R_xlen_t) n));
+
+    for (i = 0; i < n; i++) {
+        mz_zip_archive_file_stat st;
+        SEXP bytes;
+        int ok;
+
+        memset(&zip, 0, sizeof(zip));
+        ok = mz_zip_reader_init_mem(&zip, mem, mem_size, 0) &&
+             mz_zip_reader_file_stat(&zip, i, &st);
+        if (!ok) err = zl_last_error(&zip);
+        mz_zip_reader_end(&zip);
+        if (err == NULL && st.m_uncomp_size > (mz_uint64) ZL_MAX_OUTPUT) {
+            err = "member claims to decompress past this fixture's output cap";
+        }
+        if (err != NULL) {
+            UNPROTECT(5);
+            Rf_error("zukomplink: %s", err);
+        }
+
+        SET_STRING_ELT(name, (R_xlen_t) i, Rf_mkChar(st.m_filename));
+        REAL(crc)[i] = (double) st.m_crc32;
+        INTEGER(method)[i] = (int) st.m_method;
+        REAL(mtime)[i] = (double) st.m_time;
+        bytes = Rf_allocVector(RAWSXP, (R_xlen_t) st.m_uncomp_size);
+        SET_VECTOR_ELT(data, (R_xlen_t) i, bytes);
+
+        /* extract_to_mem checks the CRC-32 against the central directory
+         * and fails on a mismatch, so a success here is a CRC verdict. */
+        memset(&zip, 0, sizeof(zip));
+        ok = mz_zip_reader_init_mem(&zip, mem, mem_size, 0) &&
+             mz_zip_reader_extract_to_mem(&zip, i, RAW(bytes),
+                                          (size_t) XLENGTH(bytes), 0);
+        if (!ok) err = zl_last_error(&zip);
+        mz_zip_reader_end(&zip);
+        if (err != NULL) {
+            UNPROTECT(5);
+            Rf_error("zukomplink: %s", err);
+        }
+    }
+
+    ans = PROTECT(Rf_allocVector(VECSXP, 5));
+    SET_VECTOR_ELT(ans, 0, name);
+    SET_VECTOR_ELT(ans, 1, data);
+    SET_VECTOR_ELT(ans, 2, crc);
+    SET_VECTOR_ELT(ans, 3, method);
+    SET_VECTOR_ELT(ans, 4, mtime);
+    nms = PROTECT(Rf_allocVector(STRSXP, 5));
+    SET_STRING_ELT(nms, 0, Rf_mkChar("name"));
+    SET_STRING_ELT(nms, 1, Rf_mkChar("data"));
+    SET_STRING_ELT(nms, 2, Rf_mkChar("crc32"));
+    SET_STRING_ELT(nms, 3, Rf_mkChar("method"));
+    SET_STRING_ELT(nms, 4, Rf_mkChar("mtime"));
+    Rf_setAttrib(ans, R_NamesSymbol, nms);
+    UNPROTECT(7);
+    return ans;
+}
+
 SEXP C_miniz_version(void)
 {
     /* A call, not MZ_VERSION: the macro would be satisfied by the header
@@ -255,6 +514,8 @@ static const R_CallMethodDef call_methods[] = {
     {"C_zip_members",   (DL_FUNC) &C_zip_members,   1},
     {"C_zip_extract",   (DL_FUNC) &C_zip_extract,   3},
     {"C_miniz_version", (DL_FUNC) &C_miniz_version, 0},
+    {"C_zip_write",     (DL_FUNC) &C_zip_write,     6},
+    {"C_zip_read_mem",  (DL_FUNC) &C_zip_read_mem,  1},
     {NULL, NULL, 0}
 };
 

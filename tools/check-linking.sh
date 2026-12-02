@@ -131,6 +131,34 @@ if command -v nm >/dev/null 2>&1 && [ -n "$so" ]; then
       exit 1
     }
     echo "==> $d miniz symbols are statically linked into the consumer"
+
+    # The writer too (#174): the fixture calls it, so a dropped
+    # -UMINIZ_NO_ARCHIVE_WRITING_APIS would fail the link on Linux and
+    # Windows; on macOS this is where it shows before dlopen.
+    w=$(nm "$so" 2>/dev/null | grep -cE ' [Tt] _*mz_zip_writer_' || true)
+    [ "$w" != "0" ] || {
+      echo "FAIL: no mz_zip_writer_ symbol is linked into $so" >&2
+      exit 1
+    }
+
+    # Hidden visibility reaches the consumer: libzukomp.a is compiled with
+    # $(C_VISIBILITY), so the consumer's shared object exports no miniz,
+    # and its copy cannot bind to another package's in the same process.
+    # -D reads the dynamic table on ELF; Mach-O has none, and -gU is its
+    # "external and defined".
+    case "$(uname -s)" in
+      Darwin) exported=$(nm -gU "$so" 2>/dev/null | grep -c ' _*mz_' || true) ;;
+      *) exported=$(nm -D --defined-only "$so" 2>/dev/null | grep -c ' _*mz_' || true) ;;
+    esac
+    [ "$exported" = "0" ] || {
+      echo "FAIL: $so exports $exported miniz symbols:" >&2
+      case "$(uname -s)" in
+        Darwin) nm -gU "$so" | grep ' _*mz_' | head >&2 ;;
+        *) nm -D --defined-only "$so" | grep ' _*mz_' | head >&2 ;;
+      esac
+      exit 1
+    }
+    echo "==> the writer is linked in, and no mz_ symbol is exported"
   fi
 fi
 
@@ -150,6 +178,71 @@ if (nrow(results) == 0L || sum(results$passed) == 0L) {
 quit(status = as.integer(any(results$failed > 0 | results$error)))
 RUN_TESTS_R
 R_LIBS="$LIB" Rscript ./.check-linking/run-tests.R
+
+echo "==> a reader other than miniz reads what the writer wrote"
+# The fixture's own tests read the writer's output back through miniz's
+# reader, which shares the format code with the writer: a misreading both
+# halves agree on would pass there. Python's zipfile and unzip(1) share
+# nothing with miniz. The same members go through each writer path, with
+# given times and one member with none, and the expected bytes and times
+# are written beside them for tools/check-zip-writer.py.
+cat > ./.check-linking/write.R <<'WRITE_R'
+library(zukomplink)
+out <- "./.check-linking/written"
+dir.create(file.path(out, "expected"), recursive = TRUE)
+names <- c("hello.txt", "text.txt", "dir/nested.txt", "stored.bin",
+           "empty.txt", "untimed.txt")
+data <- list(charToRaw("zukomp writes ZIP containers\n"),
+             charToRaw(paste(rep("zukomp writes ZIP containers\n", 180L),
+                             collapse = "")),
+             charToRaw("a member in a directory\n"),
+             as.raw(0:255), raw(0), charToRaw("no time given\n"))
+t <- as.numeric(as.POSIXct("2026-09-21 12:34:57", tz = "UTC"))
+mtime <- c(t, t + 3601, t + 86400 * 400, 315532800, t, NA)
+for (sink in c("heap", "callback")) {
+  for (add in c("mem", "read_callback")) {
+    zip <- zip_write(names, data, mtime, sink = sink, add = add)
+    writeBin(zip, file.path(out, paste0(sink, "-", add, ".zip")))
+  }
+}
+writeBin(zip_write(names, data, mtime, level = 0L),
+         file.path(out, "stored.zip"))
+for (i in seq_along(names)) {
+  writeBin(data[[i]], file.path(out, "expected", paste0(i, ".bin")))
+}
+writeLines(c("name\tfile\tmtime",
+             paste(names, paste0(seq_along(names), ".bin"),
+                   ifelse(is.na(mtime), "NA", sprintf("%.0f", mtime)),
+                   sep = "\t")),
+           file.path(out, "expected.tsv"))
+WRITE_R
+R_LIBS="$LIB" Rscript --vanilla ./.check-linking/write.R
+
+# Python is on every GitHub runner; a CI leg without it fails rather than
+# skipping the only reader here that is not miniz. Locally it may skip.
+py=
+for cand in python3 python; do
+  if command -v "$cand" >/dev/null 2>&1 &&
+     "$cand" -c 'import sys; sys.exit(sys.version_info[0] != 3)' 2>/dev/null; then
+    py=$cand
+    break
+  fi
+done
+if [ -n "$py" ]; then
+  "$py" tools/check-zip-writer.py ./.check-linking/written
+elif [ -n "${CI:-}" ]; then
+  echo "FAIL: no Python 3 on this CI leg to read the writer's output" >&2
+  exit 1
+else
+  echo "==> skipping zipfile: no Python 3 here (CI requires it)"
+fi
+if command -v unzip >/dev/null 2>&1; then
+  for z in ./.check-linking/written/*.zip; do
+    unzip -tq "$z" || { echo "FAIL: unzip -t rejects $z" >&2; exit 1; }
+  done
+else
+  echo "==> skipping unzip -t: no unzip here"
+fi
 
 echo "==> the archive is built from the same miniz as the shared object"
 # Cross-checked at run time rather than pinned a third time. The version is
@@ -204,10 +297,16 @@ stopifnot(identical(zip_extract(zip, "hello.txt"),
 # that has to survive zukomp being gone.
 stopifnot(identical(zip_extract(zip, "text.txt", chunk = 1L),
                     zip_extract(zip, "text.txt")))
-cat("==> consumer reads archives with zukomp uninstalled\n")
+# And the writer, through its own reader: everything it needs is linked in.
+zip <- zip_write(c("a.txt", "b.txt"),
+                 list(charToRaw("written without zukomp\n"), raw(0)), 0)
+back <- zip_read_mem(zip)
+stopifnot(identical(back$name, c("a.txt", "b.txt")),
+          identical(back$data[[1]], charToRaw("written without zukomp\n")))
+cat("==> consumer reads and writes archives with zukomp uninstalled\n")
 WITHOUT_R
 R_LIBS="$LIB" R_LIBS_USER='-' R_LIBS_SITE='' \
   Rscript --vanilla ./.check-linking/without.R
 mv "$LIB/.zukomp-hidden" "$LIB/zukomp"
 
-echo "==> archive consumer builds, links and reads a real ZIP"
+echo "==> archive consumer builds, links, reads a real ZIP and writes one"

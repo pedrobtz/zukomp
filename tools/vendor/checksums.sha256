@@ -1,5 +1,5 @@
 0115478d567121238cf6cc1c0c361926cf07a49d9e4c9e66da97fac6a01646b3  src/vendor/miniz/LICENSE
-cb44bd092484c4ffaeee1ca11393806d42e29c58e32f25f9fd62935164ad62bc  src/vendor/miniz/miniz.c
+d837643a8fbe695e707f4fd8d7d051687831cc757e9ac9df65894986dabff47c  src/vendor/miniz/miniz.c
 de980b3c5bfeed6d015268f0a75ca6076fd394578d552ffc50d4fd41016b65bb  src/vendor/miniz/miniz.h
 7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8  src/vendor/zstd/LICENSE
 6a718e8edaca112abdc0bdfa7de67edefaa44c8d9e514b79672ab58ab3a9118a  src/vendor/zstd/common/allocations.h

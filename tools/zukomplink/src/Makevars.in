@@ -23,7 +23,10 @@
 # links against -- a silent mismatch, not a link error, and the reason
 # tests/testthat/test-archive.R asserts that mtime comes back as a real
 # date. MINIZ_NO_STDIO removes mz_zip_reader_init_file()'s declaration
-# outright. See "Using zukomp from C" in zukomp's README.md.
+# outright, and MINIZ_NO_ARCHIVE_WRITING_APIS every mz_zip_writer_* one. The
+# archive's own MINIZ_NO_CLOCK need not be repeated: it changes only
+# miniz.c, so no declaration here depends on it. See "Using zukomp from C"
+# in zukomp's README.md.
 PKG_CPPFLAGS = -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES
 
 # Single-quoted: the path comes from system.file(), so it sits under the R

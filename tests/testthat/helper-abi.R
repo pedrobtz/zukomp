@@ -191,3 +191,12 @@ archive_symbols <- function() {
 archive_defined <- function() {
   grep("\\sU\\s", archive_symbols(), value = TRUE, invert = TRUE)
 }
+
+# Of those, the ones this archive needs from elsewhere (libc), as bare names:
+# no Mach-O or Windows leading underscores and no glibc version suffix.
+# archive_symbols() has already insisted the table is not empty.
+archive_undefined <- function() {
+  syms <- grep("\\sU\\s", archive_symbols(), value = TRUE)
+  syms <- sub("@.*$", "", sub("^.*[[:space:]]", "", syms))
+  unique(sub("^_+", "", syms))
+}

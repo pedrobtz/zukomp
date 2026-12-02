@@ -79,6 +79,12 @@ case "$DEFINES" in
     *) echo "could not read the defines from src/Makevars" >&2; exit 1 ;;
 esac
 printf 'defines (src/Makevars): %s\n' "$DEFINES"
+# The archive's compilation: the trim above, then these (fuzz_zip_reader).
+ZIP_DEFINES=$(makevars_list MINIZ_ZIP_CPPFLAGS)
+case "$ZIP_DEFINES" in
+    *-UMINIZ_NO_ARCHIVE_APIS*) ;;
+    *) echo "could not read MINIZ_ZIP_CPPFLAGS from src/Makevars" >&2; exit 1 ;;
+esac
 # System zlib is the DEFLATE family's reference decoder in fuzz_oracle.h.
 # It is linked here and nowhere in the package (design 22 #11, #36).
 ZLIB_LIBS=${ZLIB_LIBS:--lz}
@@ -145,15 +151,16 @@ for target in fuzz/fuzz_*.c; do
 done
 
 # The ZIP reader libzukomp.a ships (#37), compiled the way src/Makevars
-# compiles the archive's miniz_zip.o: this trim minus ARCHIVE_APIS, STDIO and
-# TIME. Alone rather than with $CORE, which already carries miniz.c under the
+# compiles the archive's miniz_zip.o: this trim minus ARCHIVE_APIS,
+# ARCHIVE_WRITING_APIS, STDIO and TIME, plus MINIZ_NO_CLOCK (#174; the
+# target drives only the reader, but compiles what consumers link). Alone rather than with $CORE, which already carries miniz.c under the
 # full trim -- two copies in one link collide -- and so kept in fuzz/archive/,
 # out of the fuzz/fuzz_*.c loop above. gnu99, not c99: with STDIO on, miniz
 # calls fseeko/ftello, which strict C99 hides on glibc, and R compiles
 # packages in a GNU dialect anyway.
 printf '==> fuzz_zip_reader\n'
 $CC -std=gnu99 -g -O1 $SAN -Isrc/vendor/miniz $DEFINES \
-    -UMINIZ_NO_ARCHIVE_APIS -UMINIZ_NO_STDIO -UMINIZ_NO_TIME \
+    $ZIP_DEFINES \
     fuzz/archive/fuzz_zip_reader.c $DRIVER src/vendor/miniz/miniz.c \
     -o "$BUILD/fuzz_zip_reader"
 

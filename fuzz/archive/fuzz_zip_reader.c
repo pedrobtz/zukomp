@@ -3,7 +3,8 @@
  * zuxlsx links libzukomp.a and reads untrusted .xlsx files through miniz's
  * mz_zip_reader_*, which zukomp.so never compiles. This target builds
  * miniz.c the way src/Makevars builds the archive's miniz_zip.o -- the trim
- * minus ARCHIVE_APIS, STDIO and TIME -- and on its own, not with the core:
+ * minus ARCHIVE_APIS, ARCHIVE_WRITING_APIS, STDIO and TIME, plus
+ * MINIZ_NO_CLOCK -- and on its own, not with the core:
  * the core already carries miniz.c under the full trim, and two copies in
  * one link would collide. It lives in fuzz/archive/, outside build.sh's
  * fuzz/fuzz_*.c loop, for that reason; build.sh builds it last.

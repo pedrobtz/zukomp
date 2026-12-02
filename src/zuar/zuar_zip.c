@@ -858,15 +858,18 @@ zuar_status zuar_zip_stream(zuar_zip *z, size_t index, size_t chunk,
                                 &crc, &total);
         }
     }
+    /* A member that ends short of its declared size is refused before
+     * the last, short chunk is handed over: only a complete member ends
+     * in a short chunk. */
+    if (st == ZUAR_OK && total != e->size) {
+        st = ZUAR_E_MALFORMED;
+    }
     if (st == ZUAR_OK && out_flush(&q)) {
         st = ZUAR_E_SINK;
     }
     *delivered = q.delivered;
     if (st != ZUAR_OK) {
         return st;
-    }
-    if (total != e->size) {
-        return ZUAR_E_MALFORMED;
     }
     return crc == e->crc ? ZUAR_OK : ZUAR_E_CRC;
 }

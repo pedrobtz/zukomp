@@ -48,12 +48,12 @@ test_that("a built archive reads back through the zip package", {
   for (n in names(data)) {
     expect_identical(read_bytes(file.path(out, n)), data[[n]], info = n)
   }
-  # The DOS date the builder writes: 2026-12-02, a wall-clock time, which
-  # the zip package reads in the session's zone.
-  expect_identical(
-    format(l$timestamp[1], "%Y-%m-%d %H:%M", tz = ""),
-    "2026-12-02 00:00"
-  )
+  # The DOS date the builder writes: 2026-12-02 00:00, a wall-clock time.
+  # The zip package reads it in the session's zone on Unix and as UTC on
+  # Windows, so either instant is accepted.
+  stamp <- format(l$timestamp[1], "%Y-%m-%d %H:%M", tz = "")
+  utc <- format(l$timestamp[1], "%Y-%m-%d %H:%M", tz = "UTC")
+  expect_true("2026-12-02 00:00" %in% c(stamp, utc), info = paste(stamp, utc))
 })
 
 test_that("zip_payload_at() points at the member's first payload byte", {

@@ -249,3 +249,28 @@ test_that("a compressed size that runs into the next member or the central direc
     expect_identical(archive_read(z, "b"), charToRaw("bbbb"))
   }
 })
+
+test_that("a DEFLATE stream that ends short of its declared size hands over whole chunks only", {
+  # Found by tools/fuzz/zip.c: the stream ends cleanly one byte short of
+  # the declared size, and the last, short chunk was handed over before
+  # the refusal.
+  data <- as.raw(rep(0:255, 4))
+  m <- zip_member("short", data[-1024], "deflate", size = 1024)
+  z <- archive_open(zip_build(list(m)))
+  for (size in c(1, 7, 100)) {
+    got <- raw(0)
+    err <- expect_error(
+      archive_stream(
+        z,
+        "short",
+        function(chunk) got <<- c(got, chunk),
+        chunk_size = size
+      ),
+      class = "zuarchive_error_malformed"
+    )
+    expect_identical(err$delivered, as.double(length(got)))
+    expect_equal(length(got) %% size, 0)
+    expect_lt(1023 - length(got), size)
+    expect_identical(got, data[seq_along(got)])
+  }
+})

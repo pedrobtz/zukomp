@@ -382,6 +382,13 @@ same inputs.
 - Deviation (2026-12-02): `zip::zip_list()` cuts names at 511 bytes and
   Info-ZIP's `unzip` at 4096, so the 65535-byte name is checked by
   bsdtar and by the test's own reading of the central directory.
+- Fixed in this stage (2026-12-02), a Stage 2 defect found by
+  `fuzz.yaml` on `main`'s full run
+  ([46949075411](https://github.com/pedrobtz/zuarchive/actions/runs/46949075411)):
+  `archive_stream()` handed a DEFLATE member smaller than `chunk_size`
+  to the callback whole, before refusing its stream as `_malformed`. The
+  four inputs are in `tests/testthat/fixtures/fuzz/` (seeds and
+  regression tests), with a built case in `test-hostile.R`.
 - Deviation (2026-12-02): GitHub Actions was down for the whole stage,
   so the pull request was verified locally only (macOS, arm64), as the
   maintainer directed; its body lists what ran and what could not

@@ -2,6 +2,9 @@
  * specifications state them (written out here, not taken from the core),
  * and the documented ranges of the limits. Exit status 0 when every check
  * passes; each failure prints its line. */
+/* symlink() and lstat() are POSIX, not C99: glibc declares them under
+ * -std=c99 only with this, as src/core does (macOS declares them anyway). */
+#define _POSIX_C_SOURCE 200809L
 #include <float.h>
 #include <math.h>
 #include <stdio.h>

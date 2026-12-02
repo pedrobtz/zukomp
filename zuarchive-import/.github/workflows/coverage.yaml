@@ -3,7 +3,7 @@ on:
   # Weekly on main rather than on every push to it, and on demand; the
   # badge follows (README, "Pushes to main").
   schedule:
-    - cron: "29 2 * * 6"
+    - cron: "47 15 * * 6"
   workflow_dispatch:
 
 name: coverage
@@ -14,9 +14,15 @@ concurrency:
 
 jobs:
   coverage:
-    uses: pedrobtz/r-actions/.github/workflows/coverage.yml@v1
+    # Pinned to a commit, not a tag: this caller grants a write token.
+    uses: pedrobtz/r-actions/.github/workflows/coverage.yml@b3bc92e27978352c7eaee3ebe5f65c29d38139a1 # v1.48.1
     with:
       badge-branch: gh-pages
       badge-path: badges/coverage.svg
+      # Coverage of src/ too, with the functions no test enters and the
+      # conditions taken one way. The suite runs as tools/ci-run-tests.R
+      # runs it: shuffled, with its seed printed.
+      native: true
+      native-run: Rscript tools/ci-run-tests.R
     permissions:
       contents: write

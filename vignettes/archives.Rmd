@@ -1,0 +1,95 @@
+---
+title: "Get started with zuarchive"
+description: "Open, list, read, extract and write ZIP, tar and Compound File archives."
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Get started with zuarchive}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+# Not evaluated: written from .agents/design.md before the API exists.
+# Switch eval on, and check the output, once the functions are in.
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
+```
+
+```{r setup}
+library(zuarchive)
+```
+
+Documents, packages and data exports usually come in containers: a
+`.docx` is a ZIP, a source package is a `.tar.gz`, and a legacy `.xls` is a
+Compound File. zuarchive reads all three member by member, with one
+bounded reader that treats every input as hostile. This page uses one
+small ZIP with two members:
+
+```{r}
+src <- tempfile()
+dir.create(src)
+writeLines("Hello, archive.", file.path(src, "hello.txt"))
+writeLines(c("x,y", "1,2"), file.path(src, "data.csv"))
+
+zipfile <- file.path(tempdir(), "demo.zip")
+archive_write(zipfile, file.path(src, c("hello.txt", "data.csv")),
+  format = "zip", names = c("hello.txt", "data.csv"))
+```
+
+## Open, list and read
+
+`archive_open()` returns a handle. Members are read one at a time, as raw
+bytes or as text, without extracting anything to disk.
+
+```{r}
+z <- archive_open(zipfile)
+archive_list(z)
+archive_read(z, "hello.txt", as = "text")
+```
+
+## The format comes from the bytes
+
+The input is a path or a raw vector in memory, and the format is
+detected from its content, never from the file name.
+
+```{r}
+bytes <- readBin(zipfile, "raw", file.size(zipfile))
+archive_format(bytes)
+# Open: Should archive_open() accept a connection, or only paths and raw?
+z2 <- archive_open(bytes)
+```
+
+## Hostile input is bounded and classed
+
+Every reader enforces the limits of `archive_limits()`, and extraction
+refuses any member path that would land outside `exdir`. A refusal is a
+`zuarchive_error` with a subclass, so callers can tell a limit from a
+malformed or encrypted archive.
+
+```{r}
+small <- archive_open(zipfile, limits = archive_limits(max_member = 8))
+tryCatch(
+  archive_read(small, "data.csv"),
+  zuarchive_error_limit = function(e) conditionMessage(e)
+)
+archive_extract(zipfile, exdir = tempfile())
+```
+
+## The same inputs give the same bytes
+
+With fixed modification times, writing the same files twice produces
+identical archives on every platform.
+
+```{r}
+files <- file.path(src, c("hello.txt", "data.csv"))
+a <- tempfile(fileext = ".zip")
+b <- tempfile(fileext = ".zip")
+# Open: Should ZIP write offer zstd (method 93)? Few readers support it.
+archive_write(a, files, format = "zip", mtime = "fixed", compression = "deflate")
+archive_write(b, files, format = "zip", mtime = "fixed", compression = "deflate")
+identical(readBin(a, "raw", file.size(a)), readBin(b, "raw", file.size(b)))
+```
+
+## Where next
+
+Every function is listed in the
+[reference index](https://pedrobtz.github.io/zuarchive/reference/index.html).

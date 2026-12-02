@@ -44,7 +44,17 @@ has moved on CRAN.
 
 ## Commands
 
-Only the shared commands so far.
+The shared commands, plus:
+
+```sh
+R CMD INSTALL . && Rscript tools/ci-run-tests.R      # the suite as CI runs it
+ZUARCHIVE_TEST_SEED=<n> Rscript tools/ci-run-tests.R # replay a shuffled order
+```
+
+`tools/ci-run-tests.R` runs the installed package's tests in its namespace,
+shuffled, with the seed printed; `tests/testthat.R` shuffles the same way
+under `R CMD check`. Test helpers therefore live in `helper-*.R`, never at
+file scope between `test_that()` calls.
 
 ## Architecture
 
@@ -78,5 +88,25 @@ corpora, differential reads, and `zufuzz` harnesses.
 
 ## Continuous integration
 
-Calls the shared r-actions workflows `r-cmd-check.yml`, `coverage.yml` and
-`cran-release.yml`, plus the scaffold's own `pkgdown.yaml` for the site.
+Every caller is a call to a shared r-actions workflow (`@v1`; the
+write-token callers pinned to the commit of `v1.48.1`):
+
+- `R-CMD-check.yaml`: `r-cmd-check.yml`, quick on pull requests, full on
+  the weekly schedule, on dispatch and under `full-ci`; the full profile
+  adds a Windows R-devel runner to the shared four.
+- `native-checks.yaml`: `valgrind.yml`, `lto.yml`, `rchk.yml`,
+  `analyzers.yml`, `cran-special.yml`; `sanitizers.yml` (ASan and UBSan)
+  joins in Stage 1 with the first real C (#25).
+- `gctorture.yaml`: `gctorture.yml`, the wide step under a 10-minute budget
+  on pull requests, step 20 daily and on dispatch; a red scheduled run
+  keeps a `gctorture` issue open.
+- `coverage.yaml`: `coverage.yml` with `native: true`, running
+  `tools/ci-run-tests.R` over the instrumented install.
+- `assurance.yaml`: `assurance.yml` with `ungated-jobs: fail`, holding
+  `.agents/assurance.md` and the package's own workflows to the shared
+  rules.
+- `cran-release.yaml`: `cran-release.yml`.
+- `pkgdown.yaml`: the scaffold's own site build.
+
+The weekly slot is Saturday 15:00 UTC (R-CMD-check :07, native-checks :27,
+coverage :47, assurance :57).

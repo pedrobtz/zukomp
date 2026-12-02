@@ -1,14 +1,28 @@
 Package: zuarchive
-Title: What the Package Does (One Line, Title Case)
+Title: Read and Write ZIP and Tar Archives, and Read Compound Files
 Version: 0.0.0.9000
-Authors@R: 
-    person("First", "Last", , "first.last@example.com", role = c("aut", "cre"))
-Description: What the package does (one paragraph).
+Authors@R:
+    person("Pedro", "Baltazar", , "pedrobtz@gmail.com", role = c("aut", "cre", "cph"))
+Description: Reads and writes ZIP and tar archives, and reads Compound
+    File Binary ('OLE2') files, member by member, from a path or from
+    bytes held in memory. Every input is treated as hostile: entry counts,
+    member sizes, total output and compression ratios are bounded by
+    configurable limits, and member paths are sanitised so that extraction
+    never writes outside its target directory. Writing is reproducible:
+    the same inputs give the same bytes on every platform. A C interface
+    lets other packages link the readers and writers directly.
 License: MIT + file LICENSE
+URL: https://github.com/pedrobtz/zuarchive,
+    https://pedrobtz.github.io/zuarchive/
+BugReports: https://github.com/pedrobtz/zuarchive/issues
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
-RoxygenNote: 8.1.1
-Suggests: 
-    testthat (>= 3.0.0)
+Suggests:
+    knitr,
+    rmarkdown,
+    testthat (>= 3.2.0),
+    withr,
+    zip
 Config/testthat/edition: 3
-URL: https://pedrobtz.github.io/zuarchive/
+VignetteBuilder: knitr
+Config/roxygen2/version: 8.1.1

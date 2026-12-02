@@ -1,0 +1,24 @@
+# Holds .agents/assurance.md to the portfolio's assurance standard (the
+# shared assurance.md rules): the file is well formed, every `done` is backed
+# by a workflow, and every gap carries an issue. A tracked gap passes. It
+# runs on every change, because the file it checks is Markdown the docs gate
+# would skip. It also holds the package's own workflows to ci.md's gating
+# rule, failing on an ungated job.
+on:
+  pull_request:
+  # No `push:`: a pull request already checks its merge with main,
+  # and the schedule checks main (r-actions README, "Pushes to main").
+  schedule:
+    - cron: "57 15 * * 6"
+  workflow_dispatch:
+
+name: assurance
+
+permissions:
+  contents: read
+
+jobs:
+  assurance:
+    uses: pedrobtz/r-actions/.github/workflows/assurance.yml@v1
+    with:
+      ungated-jobs: fail

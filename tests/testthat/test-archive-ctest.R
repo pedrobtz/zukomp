@@ -3,19 +3,35 @@
 # under devtools::test() and tools/ci-run-tests.R (the coverage job), not
 # under R CMD check.
 
-test_that("the core's C tests build without R and pass", {
+test_that("the core's C tests build without R and pass, the ZIP reader's included", {
   skip_on_cran()
   skip_on_os("windows")
   make <- Sys.which("make")
   skip_if(!nzchar(make), "make is not available")
   root <- source_root()
-  skip_if(!nzchar(root) || !dir.exists(file.path(root, "ctest")), "no ctest/ in a source tree")
+  skip_if(
+    !nzchar(root) || !dir.exists(file.path(root, "ctest")),
+    "no ctest/ in a source tree"
+  )
+  zukomp <- system.file(package = "zukomp")
+  skip_if(!nzchar(zukomp), "zukomp is not installed")
   bin <- withr::local_tempfile()
-  out <- suppressWarnings(system2(make,
-    c("-s", "-C", shQuote(file.path(root, "ctest")), paste0("BIN=", shQuote(bin))),
-    stdout = TRUE, stderr = TRUE,
+  out <- suppressWarnings(system2(
+    make,
+    c(
+      "-s",
+      "-C",
+      shQuote(file.path(root, "ctest")),
+      paste0("BIN=", shQuote(bin)),
+      paste0("ZUKOMP=", shQuote(zukomp))
+    ),
+    stdout = TRUE,
+    stderr = TRUE,
     env = paste0("TMPDIR=", shQuote(tempdir()))
   ))
   expect_null(attr(out, "status"), info = paste(out, collapse = "\n"))
-  expect_true(any(grepl("checks, 0 failed", out)), info = paste(out, collapse = "\n"))
+  expect_true(
+    any(grepl("checks, 0 failed", out)),
+    info = paste(out, collapse = "\n")
+  )
 })

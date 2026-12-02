@@ -25,5 +25,10 @@ Authors:
   \item Pedro Baltazar \email{pedrobtz@gmail.com} [copyright holder]
 }
 
+Other contributors:
+\itemize{
+  \item The Go Authors (ZIP test files in tests/testthat/fixtures/go) [copyright holder]
+}
+
 }
 \keyword{internal}

@@ -13,7 +13,10 @@ test_that("a raw handle keeps its bytes alive after every R reference is gone", 
   gc(full = TRUE)
   gc(full = TRUE)
   expect_identical(archive_format(z), "zip")
-  expect_identical(handle_info(z)$size, as.double(file.size(fixture("zip-one.zip"))))
+  expect_identical(
+    handle_info(z)$size,
+    as.double(file.size(fixture("zip-one.zip")))
+  )
 })
 
 test_that("changing the caller's vector after open does not change the handle", {
@@ -81,7 +84,10 @@ test_that("many handles are finalised by gc() without error", {
     archive_open(fixture("cfb-header.cfb"))
   }
   gc(full = TRUE)
-  expect_identical(archive_format(archive_open(fixture("zip-empty.zip"))), "zip")
+  expect_identical(
+    archive_format(archive_open(fixture("zip-empty.zip"))),
+    "zip"
+  )
 })
 
 test_that("a path handle sees its file replaced by the same format", {
@@ -149,14 +155,24 @@ test_that("a forked child uses the handle and the parent still can", {
   # lost: the child exits through mcexit() without the thread it inherited
   # the memory of. Not zuarchive's memory, and this test runs on every
   # other Unix leg.
-  skip_if(under_valgrind(), "valgrind reports the forked child's copy of cli's thread")
+  skip_if(
+    under_valgrind(),
+    "valgrind reports the forked child's copy of cli's thread"
+  )
   path <- file.path(withr::local_tempdir(), "a.zip")
   file.copy(fixture("zip-one.zip"), path)
   for (z in list(archive_open(path), archive_open(read_bytes(path)))) {
-    job <- parallel::mcparallel(archive_format(z))
+    job <- parallel::mcparallel(list(
+      archive_format(z),
+      archive_read(z, "hello.txt")
+    ))
     child <- parallel::mccollect(job, wait = TRUE)[[1]]
-    expect_identical(child, "zip")
+    expect_identical(child, list("zip", charToRaw("zuarchive fixture\n")))
     expect_identical(archive_format(z), "zip")
+    expect_identical(
+      archive_read(z, "hello.txt"),
+      charToRaw("zuarchive fixture\n")
+    )
   }
 })
 
@@ -165,7 +181,152 @@ test_that("a refused open leaves nothing behind and the next open works", {
   # its finalizer exist before the C handle, and no R allocation happens
   # while a FILE* is open); valgrind's leak check in native-checks.yaml is
   # what sees a leak. This is the sequence seen from R.
-  expect_error(archive_open(fixture("random.bin")), class = "zuarchive_error_format")
+  expect_error(
+    archive_open(fixture("random.bin")),
+    class = "zuarchive_error_format"
+  )
   gc(full = TRUE)
   expect_identical(archive_format(archive_open(fixture("zip-one.zip"))), "zip")
+})
+
+# ---- archive_stream() as a sequence (roadmap Stage 2) ---------------------
+#
+# A stream is not an object the caller holds, but it is a sequence over a
+# handle the caller can interleave with: the callback runs R code between
+# chunks, so it can fail, release the handle, read it again, or force a
+# collection. Every reader opens and closes the archive within its call
+# (src/zuarchive.c, R_UnwindProtect), so after any of these the handle reads
+# as before.
+
+test_that("a callback that errors on chunk 2, then a fresh read gives the whole member", {
+  fx <- stream_member()
+  path <- withr::local_tempfile(fileext = ".zip")
+  writeBin(fx$bytes, path)
+  for (z in list(archive_open(fx$bytes), archive_open(path))) {
+    received <- list()
+    err <- expect_error(
+      archive_stream(
+        z,
+        "m.bin",
+        function(chunk) {
+          received[[length(received) + 1L]] <<- chunk
+          if (length(received) == 2L) {
+            stop(structure(
+              class = c("stop_here", "error", "condition"),
+              list(message = "chunk 2", call = NULL)
+            ))
+          }
+        },
+        chunk_size = 1000
+      ),
+      class = "stop_here"
+    )
+    # The callback's own condition, passed on as it is.
+    expect_false(inherits(err, "zuarchive_error"))
+    # It saw chunks 1 and 2, the member's first 2000 bytes, and nothing more.
+    expect_identical(do.call(c, received), fx$data[1:2000])
+    # A fresh read and a fresh stream give the whole member.
+    expect_identical(archive_read(z, "m.bin"), fx$data)
+    again <- raw(0)
+    expect_identical(
+      archive_stream(z, "m.bin", function(chunk) again <<- c(again, chunk)),
+      as.double(length(fx$data))
+    )
+    expect_identical(again, fx$data)
+  }
+  gc(full = TRUE)
+})
+
+test_that("a callback that releases the handle finishes the stream; the next use is refused", {
+  fx <- stream_member()
+  z <- archive_open(fx$bytes)
+  got <- raw(0)
+  n <- archive_stream(
+    z,
+    "m.bin",
+    function(chunk) {
+      got <<- c(got, chunk)
+      if (length(got) == 1000L) {
+        handle_release(z)
+        # Nothing but this call's own protection now keeps the vector alive.
+        gc(full = TRUE)
+      }
+    },
+    chunk_size = 1000
+  )
+  expect_identical(got, fx$data)
+  expect_identical(n, as.double(length(fx$data)))
+  expect_error(archive_read(z, "m.bin"), class = "zuarchive_error")
+  expect_error(
+    archive_stream(z, "m.bin", function(x) NULL),
+    class = "zuarchive_error"
+  )
+})
+
+test_that("a path handle's file deleted mid-stream: the stream finishes, the next use is not found", {
+  # Deleting an open file is refused on Windows.
+  skip_on_os("windows")
+  fx <- stream_member()
+  path <- withr::local_tempfile(fileext = ".zip")
+  writeBin(fx$bytes, path)
+  z <- archive_open(path)
+  got <- raw(0)
+  archive_stream(
+    z,
+    "m.bin",
+    function(chunk) {
+      got <<- c(got, chunk)
+      if (file.exists(path)) unlink(path)
+    },
+    chunk_size = 500
+  )
+  expect_identical(got, fx$data)
+  expect_error(archive_list(z), class = "zuarchive_error_not_found")
+})
+
+test_that("a callback may read the same handle, and collect garbage, mid-stream", {
+  fx <- stream_member()
+  for (z in list(archive_open(fx$bytes))) {
+    inner <- list()
+    got <- raw(0)
+    archive_stream(
+      z,
+      "m.bin",
+      function(chunk) {
+        got <<- c(got, chunk)
+        inner[[length(inner) + 1L]] <<- archive_read(z, "s.txt")
+        archive_stream(z, "s.txt", function(x) NULL)
+        gc()
+      },
+      chunk_size = 4096
+    )
+    expect_identical(got, fx$data)
+    expect_true(all(vapply(inner, identical, TRUE, charToRaw("small"))))
+  }
+})
+
+test_that("a stream on a restored or released handle is refused before the callback runs", {
+  fx <- stream_member()
+  restored <- unserialize(serialize(archive_open(fx$bytes), NULL))
+  called <- FALSE
+  expect_error(
+    archive_stream(restored, "m.bin", function(x) called <<- TRUE),
+    class = "zuarchive_error"
+  )
+  expect_error(archive_list(restored), class = "zuarchive_error")
+  expect_error(archive_read(restored, "m.bin"), class = "zuarchive_error")
+  expect_false(called)
+})
+
+test_that("many failed and interrupted streams leave the handle reading", {
+  fx <- stream_member()
+  z <- archive_open(fx$bytes)
+  for (i in 1:50) {
+    try(
+      archive_stream(z, "m.bin", function(chunk) stop("no"), chunk_size = 1),
+      silent = TRUE
+    )
+  }
+  gc(full = TRUE)
+  expect_identical(archive_read(z, "m.bin"), fx$data)
 })

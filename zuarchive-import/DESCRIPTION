@@ -2,7 +2,9 @@ Package: zuarchive
 Title: Read and Write ZIP and Tar Archives, and Read Compound Files
 Version: 0.0.0.9000
 Authors@R:
-    person("Pedro", "Baltazar", , "pedrobtz@gmail.com", role = c("aut", "cre", "cph"))
+    c(person("Pedro", "Baltazar", , "pedrobtz@gmail.com", role = c("aut", "cre", "cph")),
+      person("The Go Authors", role = "cph",
+             comment = "ZIP test files in tests/testthat/fixtures/go"))
 Description: Reads and writes ZIP and tar archives, and reads Compound
     File Binary ('OLE2') files, member by member, from a path or from
     bytes held in memory. Every input is treated as hostile: entry counts,
@@ -12,6 +14,7 @@ Description: Reads and writes ZIP and tar archives, and reads Compound
     the same inputs give the same bytes on every platform. A C interface
     lets other packages link the readers and writers directly.
 License: MIT + file LICENSE
+Copyright: See inst/COPYRIGHTS.
 URL: https://github.com/pedrobtz/zuarchive,
     https://pedrobtz.github.io/zuarchive/
 BugReports: https://github.com/pedrobtz/zuarchive/issues

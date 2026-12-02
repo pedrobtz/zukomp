@@ -7,20 +7,32 @@
 
 # The subclasses of design section 6, matching the vocabulary anydoc exposes.
 zuarchive_error_kinds <- c(
-  "format", "malformed", "encrypted", "limit", "path", "crc", "not_found"
+  "format",
+  "malformed",
+  "encrypted",
+  "limit",
+  "path",
+  "crc",
+  "not_found"
 )
 
 # kind = NULL raises the parent class alone: a handle that is not live
 # (released, or restored by unserialize()) is no failure of the archive.
 zuarchive_abort <- function(kind, message, ..., call = sys.call(-1L)) {
-  if (!is.null(kind) && !(is.character(kind) && length(kind) == 1L &&
-    kind %in% zuarchive_error_kinds)) {
+  if (
+    !is.null(kind) &&
+      !(is.character(kind) &&
+        length(kind) == 1L &&
+        kind %in% zuarchive_error_kinds)
+  ) {
     stop("internal error: unknown zuarchive_error kind", call. = FALSE)
   }
   cond <- structure(
     class = c(
       if (!is.null(kind)) paste0("zuarchive_error_", kind),
-      "zuarchive_error", "error", "condition"
+      "zuarchive_error",
+      "error",
+      "condition"
     ),
     list(message = message, call = call, ...)
   )
@@ -47,7 +59,11 @@ zuarchive_code <- function(name) {
 format_name <- function(code) {
   codes <- zuarchive_codes()
   names <- c("zip", "tar", "cfb")
-  values <- unname(codes[c("ZUAR_FORMAT_ZIP", "ZUAR_FORMAT_TAR", "ZUAR_FORMAT_CFB")])
+  values <- unname(codes[c(
+    "ZUAR_FORMAT_ZIP",
+    "ZUAR_FORMAT_TAR",
+    "ZUAR_FORMAT_CFB"
+  )])
   out <- names[match(code, values)]
   if (is.na(out) && code != codes[["ZUAR_FORMAT_NONE"]]) {
     stop("internal error: unknown format code ", code, call. = FALSE)
@@ -63,7 +79,17 @@ format_code <- function(name) {
 # a handle. ZUAR_E_ARG and ZUAR_E_NOMEM mean the R layer passed something it
 # should not have, or the system is out of memory: neither is the archive's
 # fault, so neither has a subclass of design section 6.
-abort_status <- function(status, path = NA_character_, call = sys.call(-1L)) {
+#
+# `member` (the member name asked for) and `delivered` (the bytes a reader
+# handed over before it failed) are added to the condition when given, and
+# a limit's refusal names the limit in `limit`, as archive_limits() does.
+abort_status <- function(
+  status,
+  path = NA_character_,
+  call = sys.call(-1L),
+  member = NULL,
+  delivered = NULL
+) {
   errors <- zuarchive_codes()
   errors <- errors[startsWith(names(errors), "ZUAR_E_")]
   name <- names(errors)[match(status, errors)]
@@ -71,25 +97,53 @@ abort_status <- function(status, path = NA_character_, call = sys.call(-1L)) {
     stop("internal error: unexpected status ", status, call. = FALSE)
   }
   shown <- if (is.na(path)) "the archive" else encodeString(path, quote = "\"")
+  what <- if (is.null(member)) {
+    shown
+  } else {
+    paste0("member ", encodeString(member, quote = "\""), " of ", shown)
+  }
+  abort <- function(kind, message, ...) {
+    zuarchive_abort(
+      kind,
+      message,
+      path = path,
+      member = member,
+      delivered = delivered,
+      ...,
+      call = call
+    )
+  }
+  if (startsWith(name, "ZUAR_E_LIMIT_")) {
+    limit <- paste0("max_", tolower(sub("^ZUAR_E_LIMIT_", "", name)))
+    return(abort(
+      "limit",
+      paste0(
+        "Refusing ",
+        what,
+        ": it exceeds `",
+        limit,
+        "` (",
+        limit_units[[limit]],
+        "). See archive_limits()."
+      ),
+      limit = limit
+    ))
+  }
   switch(
     name,
-    ZUAR_E_OPEN = zuarchive_abort(
+    ZUAR_E_OPEN = abort(
       "not_found",
-      paste0("Cannot open ", shown, ": it does not exist or is not readable."),
-      path = path, call = call
+      paste0("Cannot open ", shown, ": it does not exist or is not readable.")
     ),
-    ZUAR_E_READ = zuarchive_abort(
-      "not_found",
-      paste0("Cannot read ", shown, "."),
-      path = path, call = call
-    ),
-    ZUAR_E_CHANGED = zuarchive_abort(
+    ZUAR_E_READ = abort("not_found", paste0("Cannot read ", shown, ".")),
+    ZUAR_E_CHANGED = abort(
       "format",
       paste0(
-        "The bytes of ", shown, " no longer have the format they had when ",
+        "The bytes of ",
+        shown,
+        " no longer have the format they had when ",
         "the handle was opened."
-      ),
-      path = path, call = call
+      )
     ),
     ZUAR_E_CLOSED = zuarchive_abort(
       NULL,
@@ -99,7 +153,73 @@ abort_status <- function(status, path = NA_character_, call = sys.call(-1L)) {
       ),
       call = call
     ),
+    ZUAR_E_MALFORMED = abort(
+      "malformed",
+      paste0(
+        "Cannot read ",
+        what,
+        ": it is malformed (a truncated or ",
+        "inconsistent central directory, overlapping or out-of-bounds ",
+        "members, or compressed data that does not decode to the size ",
+        "declared)."
+      )
+    ),
+    ZUAR_E_ENCRYPTED = abort(
+      "encrypted",
+      paste0(
+        "Cannot read ",
+        what,
+        ": it is encrypted, which zuarchive does not read."
+      )
+    ),
+    ZUAR_E_UNSUPPORTED = abort(
+      "format",
+      paste0(
+        "Cannot read ",
+        what,
+        ": it uses a compression method or feature ",
+        "zuarchive does not read (it reads stored and DEFLATE members)."
+      )
+    ),
+    ZUAR_E_CRC = abort(
+      "crc",
+      paste0("The bytes of ", what, " do not match their CRC-32.")
+    ),
+    ZUAR_E_NO_MEMBER = abort(
+      "not_found",
+      paste0(
+        "No member of ",
+        shown,
+        " is named ",
+        encodeString(member, quote = "\""),
+        "."
+      )
+    ),
+    ZUAR_E_DUPLICATE = abort(
+      "malformed",
+      paste0(
+        "More than one member of ",
+        shown,
+        " is named ",
+        encodeString(member, quote = "\""),
+        "; readers disagree on which ",
+        "one that name means, so zuarchive reads neither."
+      )
+    ),
+    ZUAR_E_NAME = abort(
+      "path",
+      paste0("A member name in ", shown, " contains a NUL byte.")
+    ),
     ZUAR_E_NOMEM = stop("zuarchive: out of memory", call. = FALSE),
     stop("internal error: unexpected status ", status, call. = FALSE)
   )
 }
+
+# The unit of each limit, for the refusal's message.
+limit_units <- c(
+  max_entries = "members in the archive",
+  max_member = "uncompressed bytes of one member",
+  max_total = "uncompressed bytes of all members",
+  max_ratio = "uncompressed over compressed bytes of one member",
+  max_name = "bytes in one member name"
+)

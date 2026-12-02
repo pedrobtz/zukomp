@@ -33,5 +33,5 @@ PKG_LIBS = '@ZUKOMP_LIB@/libzukomp.a'
 # core/, and a $(wildcard ...) would need SystemRequirements: GNU make.
 OBJECTS = \
   zuarchive.o \
-  zuar_miniz.o \
-  core/zuar_core.o
+  core/zuar_core.o \
+  core/zuar_zip.o

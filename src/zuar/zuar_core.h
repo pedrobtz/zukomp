@@ -27,7 +27,21 @@ typedef enum {
     ZUAR_E_READ = 3,    /* the path opened but could not be read */
     ZUAR_E_NOMEM = 4,   /* an allocation failed */
     ZUAR_E_CHANGED = 5, /* the source no longer holds the format it had */
-    ZUAR_E_CLOSED = 6   /* the handle was released, or never was one */
+    ZUAR_E_CLOSED = 6,  /* the handle was released, or never was one */
+    /* The readers' statuses (zuar_zip.h, roadmap Stage 2). */
+    ZUAR_E_MALFORMED = 7,     /* the bytes break the format's own rules */
+    ZUAR_E_ENCRYPTED = 8,     /* an encrypted member, or a masked directory */
+    ZUAR_E_UNSUPPORTED = 9,   /* a compression method or feature not read */
+    ZUAR_E_CRC = 10,          /* a member's bytes do not match its CRC-32 */
+    ZUAR_E_NO_MEMBER = 11,    /* no member has the name asked for */
+    ZUAR_E_DUPLICATE = 12,    /* more than one member has that name */
+    ZUAR_E_NAME = 13,         /* a member name holds a NUL byte */
+    ZUAR_E_LIMIT_ENTRIES = 14, /* zuar_limits.max_entries exceeded */
+    ZUAR_E_LIMIT_MEMBER = 15,  /* zuar_limits.max_member exceeded */
+    ZUAR_E_LIMIT_TOTAL = 16,   /* zuar_limits.max_total exceeded */
+    ZUAR_E_LIMIT_RATIO = 17,   /* zuar_limits.max_ratio exceeded */
+    ZUAR_E_LIMIT_NAME = 18,    /* zuar_limits.max_name exceeded */
+    ZUAR_E_SINK = 19           /* the caller's sink asked to stop */
 } zuar_status;
 
 /* Bytes read from the start of an input to detect its format: one tar

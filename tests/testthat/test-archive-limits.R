@@ -6,8 +6,11 @@ test_that("the defaults are those design section 6 records", {
   expect_identical(
     unclass(archive_limits()),
     list(
-      max_entries = 1e6, max_member = 2^30, max_total = 2^32,
-      max_ratio = 1000, max_name = 4096
+      max_entries = 1e6,
+      max_member = 2^30,
+      max_total = 2^32,
+      max_ratio = 1000,
+      max_name = 4096
     )
   )
   expect_s3_class(archive_limits(), "zuarchive_limits")
@@ -15,14 +18,31 @@ test_that("the defaults are those design section 6 records", {
 
 test_that("every limit refuses NA, NaN, zero-length, wrong type and length", {
   bad <- list(
-    NA, NA_real_, NA_integer_, NaN, numeric(), integer(), NULL, "1", TRUE,
-    list(1), c(1, 2), as.complex(1), factor(1), matrix(1)
+    NA,
+    NA_real_,
+    NA_integer_,
+    NaN,
+    numeric(),
+    integer(),
+    NULL,
+    "1",
+    TRUE,
+    list(1),
+    c(1, 2),
+    as.complex(1),
+    factor(1),
+    matrix(1)
   )
   for (arg in names(limit_args())) {
     for (value in bad) {
       args <- setNames(list(value), arg)
-      if (is.null(value)) args <- setNames(list(NULL), arg)
-      err <- expect_error(do.call(archive_limits, args), class = "zuarchive_error_limit")
+      if (is.null(value)) {
+        args <- setNames(list(NULL), arg)
+      }
+      err <- expect_error(
+        do.call(archive_limits, args),
+        class = "zuarchive_error_limit"
+      )
       expect_identical(err$limit, arg)
       expect_s3_class(err, "zuarchive_error")
     }
@@ -32,7 +52,8 @@ test_that("every limit refuses NA, NaN, zero-length, wrong type and length", {
 test_that("every limit refuses Inf, -Inf, negatives and zero", {
   for (arg in names(limit_args())) {
     for (value in list(Inf, -Inf, -1, -1L, 0, 0L)) {
-      expect_error(do.call(archive_limits, setNames(list(value), arg)),
+      expect_error(
+        do.call(archive_limits, setNames(list(value), arg)),
         class = "zuarchive_error_limit"
       )
     }
@@ -44,11 +65,15 @@ test_that("every limit straddles its lower bound: 1 - eps, 1, 1 + step", {
     spec <- limit_args()[[arg]]
     below <- if (spec$whole) 0 else 1 - 2^-30
     above <- if (spec$whole) 2 else 1 + 2^-30
-    expect_error(do.call(archive_limits, setNames(list(below), arg)),
+    expect_error(
+      do.call(archive_limits, setNames(list(below), arg)),
       class = "zuarchive_error_limit"
     )
     expect_identical(do.call(archive_limits, setNames(list(1), arg))[[arg]], 1)
-    expect_identical(do.call(archive_limits, setNames(list(above), arg))[[arg]], above)
+    expect_identical(
+      do.call(archive_limits, setNames(list(above), arg))[[arg]],
+      above
+    )
   }
 })
 
@@ -62,7 +87,8 @@ test_that("every limit straddles its upper bound: limit - 1, limit, limit + 1", 
     at <- do.call(archive_limits, setNames(list(upper), arg))
     expect_identical(under[[arg]], upper - 1)
     expect_identical(at[[arg]], upper)
-    expect_error(do.call(archive_limits, setNames(list(upper + step), arg)),
+    expect_error(
+      do.call(archive_limits, setNames(list(upper + step), arg)),
       class = "zuarchive_error_limit"
     )
     # And C holds exactly what was given.
@@ -89,12 +115,16 @@ test_that("count limits refuse .Machine$integer.max + 1", {
 
 test_that("whole-number limits refuse fractions; max_ratio accepts them", {
   for (arg in setdiff(names(limit_args()), "max_ratio")) {
-    expect_error(do.call(archive_limits, setNames(list(1.5), arg)),
+    expect_error(
+      do.call(archive_limits, setNames(list(1.5), arg)),
       class = "zuarchive_error_limit"
     )
   }
   expect_identical(archive_limits(max_ratio = 1.5)$max_ratio, 1.5)
-  expect_identical(limits_in_c(archive_limits(max_ratio = 1.5))[["max_ratio"]], 1.5)
+  expect_identical(
+    limits_in_c(archive_limits(max_ratio = 1.5))[["max_ratio"]],
+    1.5
+  )
 })
 
 test_that("integer input is accepted and held as a double", {
@@ -104,7 +134,10 @@ test_that("integer input is accepted and held as a double", {
 })
 
 test_that("every default arrives in C as given", {
-  expect_identical(as.list(limits_in_c(archive_limits())), unclass(archive_limits()))
+  expect_identical(
+    as.list(limits_in_c(archive_limits())),
+    unclass(archive_limits())
+  )
 })
 
 test_that("the limits arrive the same in a hostile session", {
@@ -114,13 +147,261 @@ test_that("the limits arrive the same in a hostile session", {
   expect_identical(limits_in_c(l)[["max_member"]], 123456789)
   expect_identical(limits_in_c(l)[["max_ratio"]], 12.345678)
   # The refusal still names the bound in plain digits.
-  err <- expect_error(archive_limits(max_member = 2^54), class = "zuarchive_error_limit")
+  err <- expect_error(
+    archive_limits(max_member = 2^54),
+    class = "zuarchive_error_limit"
+  )
   expect_match(conditionMessage(err), "9007199254740992", fixed = TRUE)
 })
 
 test_that("limits print one per line, every digit shown in a hostile session", {
   expect_output(print(archive_limits()), "max_total +4294967296")
   withr::local_options(OutDec = ",", scipen = -5, digits = 3)
-  expect_output(print(archive_limits(max_member = 123456789)), "max_member +123456789\n")
-  expect_output(print(archive_limits(max_ratio = 12.345678)), "max_ratio +12,345678\n")
+  expect_output(
+    print(archive_limits(max_member = 123456789)),
+    "max_member +123456789\n"
+  )
+  expect_output(
+    print(archive_limits(max_ratio = 12.345678)),
+    "max_ratio +12,345678\n"
+  )
+})
+
+# ---- The limits on the ZIP path (roadmap Stage 2) ------------------------
+#
+# Each limit at limit - 1, limit and limit + 1, with stored and with DEFLATE
+# members, through a raw handle and a path handle, and through every reader
+# the limit applies to: the archive-wide limits (max_entries, max_name,
+# max_total) refuse archive_list(), archive_read() and archive_stream()
+# alike; the member limits (max_member, max_ratio) refuse reading the
+# member, not listing it. One unit and one class throughout.
+
+test_that("max_entries straddles the member count on the ZIP path", {
+  data <- charToRaw("entry")
+  for (codec in codecs) {
+    bytes <- zip_build(lapply(1:3, function(i) {
+      zip_member(paste0("m", i), data, codec)
+    }))
+    expect_limit(
+      bytes,
+      archive_limits(max_entries = 2),
+      "m1",
+      data,
+      refused = all_readers,
+      limit = "max_entries",
+      info = codec
+    )
+    expect_limit(
+      bytes,
+      archive_limits(max_entries = 3),
+      "m1",
+      data,
+      info = codec
+    )
+    expect_limit(
+      bytes,
+      archive_limits(max_entries = 4),
+      "m1",
+      data,
+      info = codec
+    )
+  }
+  # The bound itself: one entry under max_entries = 1, none refused.
+  one <- zip_build(list(zip_member("m", data)))
+  expect_limit(one, archive_limits(max_entries = 1), "m", data)
+})
+
+test_that("max_name straddles the stored name's bytes on the ZIP path", {
+  data <- charToRaw("name")
+  for (codec in codecs) {
+    # Ten bytes, ASCII.
+    bytes <- zip_build(list(zip_member("abcdef.txt", data, codec)))
+    expect_limit(
+      bytes,
+      archive_limits(max_name = 9),
+      "abcdef.txt",
+      data,
+      refused = all_readers,
+      limit = "max_name",
+      info = codec
+    )
+    expect_limit(
+      bytes,
+      archive_limits(max_name = 10),
+      "abcdef.txt",
+      data,
+      info = codec
+    )
+    expect_limit(
+      bytes,
+      archive_limits(max_name = 11),
+      "abcdef.txt",
+      data,
+      info = codec
+    )
+  }
+  # The unit is bytes as stored, not characters: "caf\u00e9" is four
+  # characters in five bytes of UTF-8, and a code page 437 name counts its
+  # stored bytes (4 here), not the UTF-8 it decodes to (5).
+  utf8 <- zip_build(list(zip_member("caf\u00e9", data, flags = 0x0800)))
+  expect_limit(
+    utf8,
+    archive_limits(max_name = 4),
+    "caf\u00e9",
+    data,
+    refused = all_readers,
+    limit = "max_name"
+  )
+  expect_limit(utf8, archive_limits(max_name = 5), "caf\u00e9", data)
+  cp437 <- zip_build(list(zip_member(as.raw(c(0x63, 0x61, 0x66, 0x82)), data)))
+  expect_identical(archive_list(archive_open(cp437))$name, "caf\u00e9")
+  expect_limit(
+    cp437,
+    archive_limits(max_name = 3),
+    "caf\u00e9",
+    data,
+    refused = all_readers,
+    limit = "max_name"
+  )
+  expect_limit(cp437, archive_limits(max_name = 4), "caf\u00e9", data)
+})
+
+test_that("max_total straddles the declared uncompressed bytes on the ZIP path", {
+  data <- as.raw(rep(1:50, 1))
+  for (codec in codecs) {
+    bytes <- zip_build(list(
+      zip_member("a", data, codec),
+      zip_member("b", data, codec)
+    ))
+    expect_limit(
+      bytes,
+      archive_limits(max_total = 99),
+      "a",
+      data,
+      refused = all_readers,
+      limit = "max_total",
+      info = codec
+    )
+    expect_limit(
+      bytes,
+      archive_limits(max_total = 100),
+      "a",
+      data,
+      info = codec
+    )
+    expect_limit(
+      bytes,
+      archive_limits(max_total = 101),
+      "a",
+      data,
+      info = codec
+    )
+  }
+})
+
+test_that("max_member straddles a member's uncompressed bytes on the ZIP path", {
+  data <- as.raw(rep(0:9, 10))
+  for (codec in codecs) {
+    bytes <- zip_build(list(zip_member("m", data, codec)))
+    expect_limit(
+      bytes,
+      archive_limits(max_member = 99),
+      "m",
+      data,
+      refused = member_readers,
+      limit = "max_member",
+      info = codec
+    )
+    expect_limit(
+      bytes,
+      archive_limits(max_member = 100),
+      "m",
+      data,
+      info = codec
+    )
+    expect_limit(
+      bytes,
+      archive_limits(max_member = 101),
+      "m",
+      data,
+      info = codec
+    )
+  }
+})
+
+test_that("max_ratio straddles a member's uncompressed over compressed bytes on the ZIP path", {
+  data <- raw(1000)
+  bytes <- zip_build(list(zip_member("z", data, "deflate")))
+  l <- archive_list(archive_open(bytes))
+  u <- l$size
+  c <- l$compressed
+  expect_gt(u / c, 1)
+  # One uncompressed byte under, at, and over the ratio the member has.
+  expect_limit(
+    bytes,
+    archive_limits(max_ratio = (u - 1) / c),
+    "z",
+    data,
+    refused = member_readers,
+    limit = "max_ratio",
+    info = "deflate"
+  )
+  expect_limit(
+    bytes,
+    archive_limits(max_ratio = u / c),
+    "z",
+    data,
+    info = "deflate"
+  )
+  expect_limit(
+    bytes,
+    archive_limits(max_ratio = (u + 1) / c),
+    "z",
+    data,
+    info = "deflate"
+  )
+  # A stored member's ratio is 1, the lowest max_ratio allows: read at
+  # max_ratio = 1, and no value under it exists (archive_limits() refuses
+  # one).
+  stored <- zip_build(list(zip_member("s", data)))
+  expect_limit(
+    stored,
+    archive_limits(max_ratio = 1),
+    "s",
+    data,
+    info = "stored"
+  )
+  expect_error(
+    archive_limits(max_ratio = 1 - 2^-30),
+    class = "zuarchive_error_limit"
+  )
+})
+
+test_that("limits meet: a member at max_member inside an archive at max_total reads", {
+  data <- as.raw(rep(7, 64))
+  bytes <- zip_build(list(
+    zip_member("a", data, "deflate"),
+    zip_member("b", data)
+  ))
+  at <- archive_limits(
+    max_entries = 2,
+    max_member = 64,
+    max_total = 128,
+    max_name = 1,
+    max_ratio = 64 / archive_list(archive_open(bytes))$compressed[1]
+  )
+  expect_limit(bytes, at, "a", data)
+  expect_limit(bytes, at, "b", data)
+})
+
+test_that("a member's limit refusal leaves the other members readable", {
+  big <- as.raw(rep(1, 200))
+  small <- charToRaw("ok")
+  z <- archive_open(
+    zip_build(list(zip_member("big", big), zip_member("small", small))),
+    limits = archive_limits(max_member = 100)
+  )
+  expect_identical(archive_list(z)$size, c(200, 2))
+  expect_error(archive_read(z, "big"), class = "zuarchive_error_limit")
+  expect_identical(archive_read(z, "small"), small)
 })

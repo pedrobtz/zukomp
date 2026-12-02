@@ -19,3 +19,5 @@
 ^ctest$
 ^src/Makevars$
 ^src/Makevars\.win$
+^tools/fuzz$
+^tools/alloc-exercise\.R$

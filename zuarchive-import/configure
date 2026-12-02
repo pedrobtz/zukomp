@@ -1,0 +1,48 @@
+#!/bin/sh
+# Resolves zukomp's static archive, libzukomp.a, which LinkingTo cannot
+# point at (design D1). The same wiring as zuxlsx's configure.
+#
+# LinkingTo puts zukomp's headers, miniz.h among them, on the include path by
+# itself. There is no equivalent for a library, and the alternatives are
+# worse: $(shell ...) in Makevars would force SystemRequirements: GNU make,
+# and Imports: zukomp would add the run-time dependency design D5 rules out.
+# The archive is linked in statically, so zukomp need not be loadable when
+# zuarchive runs.
+set -eu
+
+: "${R_HOME:?configure must be run by R CMD INSTALL, which sets R_HOME}"
+RSCRIPT="${R_HOME}/bin/Rscript"
+
+# zukomp installs the archive under R_ARCH: lib/x64 on Windows, plain lib
+# elsewhere (zukomp's src/install.libs.R). Asking for the arch-specific path
+# first and falling back to the plain one is right for either layout.
+ZUKOMP_LIB=$("${RSCRIPT}" --vanilla -e "arch <- .Platform\$r_arch; d <- if (nzchar(arch)) system.file('lib', arch, package = 'zukomp') else ''; if (!nzchar(d)) d <- system.file('lib', package = 'zukomp'); cat(d)")
+
+if [ -z "${ZUKOMP_LIB}" ] || [ ! -f "${ZUKOMP_LIB}/libzukomp.a" ]; then
+  echo "configure: zukomp's lib/libzukomp.a was not found." >&2
+  echo "" >&2
+  echo "  zuarchive links it statically. zukomp 0.2.0 and later install it;" >&2
+  echo "  an older zukomp predates it. Reinstall zukomp with:" >&2
+  echo "" >&2
+  echo "    install.packages(\"zukomp\")" >&2
+  exit 1
+fi
+
+# The path is substituted into a single-quoted string in Makevars, so a
+# single quote cannot be represented there at all; and &, | and \ mean
+# something to sed's replacement, so they are escaped.
+case "${ZUKOMP_LIB}" in
+  *"'"*)
+    echo "configure: cannot link from a library path containing a single" >&2
+    echo "  quote: ${ZUKOMP_LIB}" >&2
+    exit 1
+    ;;
+esac
+sed_escape() {
+  printf '%s\n' "$1" | sed -e 's/[&|\\]/\\&/g'
+}
+
+sed -e "s|@ZUKOMP_LIB@|$(sed_escape "${ZUKOMP_LIB}")|g" \
+  src/Makevars.in > "src/${ZUARCHIVE_MAKEVARS:-Makevars}"
+
+echo "configure: linking ${ZUKOMP_LIB}/libzukomp.a"

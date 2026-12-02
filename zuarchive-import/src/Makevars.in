@@ -1,0 +1,37 @@
+# Generated into src/Makevars by ./configure (src/Makevars.win by
+# ./configure.win). Do not edit the generated file: it is .gitignore'd and
+# rewritten on every install.
+#
+# miniz.h is not on an include path set here: LinkingTo: zukomp puts
+# zukomp/include on it. Its declarations must describe libzukomp.a, so the
+# defines are the ones the archive was built with (zukomp's src/Makevars):
+#
+#   MINIZ_NO_ZLIB_COMPATIBLE_NAMES
+#                  required: miniz.h would otherwise #define compress,
+#                  crc32, adler32 and the rest over every translation unit
+#                  here, colliding with the zlib R itself links
+#   MINIZ_NO_ARCHIVE_WRITING_APIS
+#                  the archive carries miniz's ZIP reader only; declaring the
+#                  writer would turn a call to it into a link error on one
+#                  platform and a load error on another (pedrobtz/zukomp#174
+#                  adds the writer, needed from roadmap Stage 3)
+PKG_CPPFLAGS = -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES \
+  -DMINIZ_NO_ARCHIVE_WRITING_APIS
+
+# R's own substitution for -fvisibility=hidden, empty where the toolchain has
+# none (and on Windows, which exports from a .def file). zuarchive.so then
+# exports R_init_zuarchive alone, and miniz, linked from the archive, stays
+# hidden: an exported mz_ symbol could bind to another package's miniz
+# (design section 4). tools/check-symbols.sh, run by test-abi.R, checks it.
+PKG_CFLAGS = $(C_VISIBILITY)
+
+# Single-quoted: the path comes from system.file(), under the R library,
+# which on Windows usually lives under a profile directory with a space.
+PKG_LIBS = '@ZUKOMP_LIB@/libzukomp.a'
+
+# Listed explicitly: R compiles only src/*.c by itself, the core lives in
+# core/, and a $(wildcard ...) would need SystemRequirements: GNU make.
+OBJECTS = \
+  zuarchive.o \
+  zuar_miniz.o \
+  core/zuar_core.o

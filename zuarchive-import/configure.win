@@ -1,0 +1,4 @@
+#!/bin/sh
+# Windows counterpart of ./configure, which does the work: the same
+# resolution of libzukomp.a, written to src/Makevars.win.
+ZUARCHIVE_MAKEVARS=Makevars.win sh ./configure

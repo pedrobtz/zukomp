@@ -267,6 +267,39 @@ every hostile one refused with its class.
 [§5](design.md#5-public-api-proposed), [§6](design.md#6-hostile-input),
 [§7](design.md#7-testing-and-validation).
 
+**Notes and deviations.**
+
+- `src/zuar_miniz.c` is gone: the version probe moved into
+  `src/core/zuar_zip.c`, the only file that includes `miniz.h`. ctest
+  now links `libzukomp.a` too (`make -C ctest ZUKOMP=<zukomp's
+  installed directory>`; by default it asks Rscript), so `make -C ctest`
+  needs zukomp installed.
+- The differential has listed exceptions, recorded in design §7:
+  `comment-truncated.zip` (read, as `zip` does; Go refuses),
+  `test-badbase.zip` and `test-baddirsz.zip` (refused, as `zip` does; Go
+  repairs), `utf8-osx.zip` (UTF-8 name, as Go; `zip` reads code page
+  437), and `dupdir.zip` and `zip-empty.zip` (names only: `zip::unzip()`
+  cannot extract them). The Info-ZIP corpus design §7 mentions is not
+  used (licence not established).
+- The hostile corpus goes past the five the Work line lists: also an
+  honest and a lying zip bomb, ZipCrypto, WinZip AES, zstd (method 93,
+  `_format` until Stage 6), duplicate names, a NUL in a name, a cut
+  DEFLATE stream, a broken local header and a header offset past the
+  data.
+- Deviation (2026-12-02): `alloc-failure.yaml` carried a `pull_request:`
+  trigger on this stage's pull request only, so the new workflow ran
+  once before merge (a `workflow_dispatch` needs the workflow on the
+  default branch); the commit recording the pull request below removes
+  it, leaving the weekly schedule and dispatch.
+- Deviation (2026-12-02): `reach-floor: 70` was set from the seed
+  corpus replayed locally through a coverage build (74% of
+  `zuar_zip.c`'s lines; Apple's clang has no libFuzzer). Raise it to a
+  little under what the scheduled runs report.
+- `DESCRIPTION` names The Go Authors as copyright holder of the Go
+  corpus, with `inst/COPYRIGHTS`.
+- The Get started vignette stays `eval = FALSE`: its input is written by
+  `archive_write()` (Stage 3).
+
 ## Stage 3 — ZIP extract and write
 
 **Issue.** [#5](https://github.com/pedrobtz/zuarchive/issues/5), sub-issue of

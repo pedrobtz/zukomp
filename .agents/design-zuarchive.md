@@ -167,10 +167,53 @@ R:
   (no subclass) when used.
 - `archive_list(z)`: a data frame with `name`, `size`, `compressed`,
   `method`, `mtime`, `type` and `encrypted`.
+  *Decided 2026-12-02 (Stage 2), ZIP:* one row per central directory
+  entry, in its order, duplicates included. `name` is UTF-8: the stored
+  bytes when they are well-formed UTF-8 (whether or not flag bit 11 says
+  so), otherwise decoded as IBM code page 437, as APPNOTE.TXT appendix D
+  and Go read it; the Info-ZIP Unicode path extra (0x7075) is not used.
+  `size` and `compressed` are the declared byte counts (doubles).
+  `method` is `"stored"`, `"deflate"`, `"zstd"`, `"aes"`, a few other
+  APPNOTE names, or `"method <n>"`. `mtime` is a `POSIXct` in UTC: from
+  the NTFS (0x000a), PKWARE Unix (0x000d), Info-ZIP Unix (0x5855) or
+  extended timestamp (0x5455) extra field, the last present winning, as
+  Go's `archive/zip` does; otherwise the MS-DOS date and time read as
+  UTC wall-clock time (they carry no zone), out-of-range fields
+  normalised as Go's `time.Date` does. `type` is `"file"`, `"directory"`
+  or `"symlink"`, as Go's `Mode()`: Unix mode bits when the host is Unix
+  (3) or macOS (19), the MS-DOS directory attribute for hosts 0, 11 and
+  14, and a name ending in `/` is a directory. `encrypted` is flag bit 0
+  or 6, or method 99.
 - `archive_read(z, name, as = "raw")`: a raw vector, or a string when
   `as = "text"`.
+  *Decided 2026-12-02 (Stage 2):* `name` is compared byte for byte with
+  the UTF-8 names `archive_list()` shows, after `enc2utf8()`; no case
+  folding or Unicode normalisation. A name that more than one entry
+  carries is `_malformed`: readers disagree on which one wins, so
+  zuarchive picks none; listing still
+  shows both. `as = "text"` returns the bytes as one string marked
+  UTF-8, byte order mark included, and refuses with `_format` bytes that
+  are not well-formed UTF-8 or contain NUL; no re-encoding is attempted,
+  as no ZIP field names a member's encoding.
 - `archive_stream(z, name, callback, chunk_size)`: the byte count,
   invisibly.
+  *Decided 2026-12-02 (Stage 2):* every chunk but the last of a whole
+  member is exactly `chunk_size` bytes. The CRC-32 is known only after
+  the last byte, so on `_crc` the callback has seen the whole member;
+  every condition carries `delivered`, the bytes the callback received
+  (a member corrupt part-way stops at its last whole chunk). An error in
+  the callback propagates unchanged. Each reader opens the archive and
+  closes it within the call, under `R_UnwindProtect()`, so a callback
+  error, an interrupt or an allocation failure frees everything and the
+  handle reads again at once; a callback that releases its handle does
+  not stop the stream, whose bytes the call itself keeps protected.
+- *Decided 2026-12-02 (Stage 2):* the readers' argument refusals: `z`
+  not a handle, or `callback` not a function, is `zuarchive_error` (no
+  subclass); a handle of a format this version does not read yet (tar
+  until Stage 4, CFB until Stage 5) is `_format`; `name` not a single
+  non-`NA`, non-empty string is `_path`; `as` other than `"raw"` or
+  `"text"` is `_format`; `chunk_size` not a whole number from 1 to
+  `.Machine$integer.max` is `_limit` with `limit = "chunk_size"`.
 - `archive_extract(x, exdir, members = NULL)`: the paths written.
 - `archive_write(path, files, format, names, mtime, compression)`: the
   path.
@@ -219,6 +262,38 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   is `_limit`. Conditions are raised by one internal helper,
   `zuarchive_abort()`, in base R (D5: no cli or rlang); C returns
   status codes.
+- *Decided 2026-12-02 (Stage 2), the ZIP reader:* miniz (from
+  `libzukomp.a`) finds and walks the central directory, ZIP64 included;
+  zuarchive's `src/core/zuar_zip.c` does the rest. A path and a raw
+  vector go through the same reader (miniz's user-read callback), so
+  the two routes cannot differ. Bytes before the archive (a
+  self-extracting stub, Go's `test-prefix.zip`) are allowed: offsets are
+  shifted by the prefix miniz measures. Where each check sits:
+  - at open, for every reader (`archive_list()` too): `max_entries`;
+    `max_name` against the stored name bytes; `max_total` against the
+    sum of the declared uncompressed sizes; a NUL in a name (`_path`);
+    every local header plus its declared compressed size lying before
+    the next local header and before the central directory, so
+    overlapping members (the "better zip bomb") and a central directory
+    that declares more than the file holds are `_malformed` before
+    anything is inflated; no end of central directory record, or a
+    central directory miniz cannot walk, is `_malformed`, an encrypted
+    central directory (flag bit 13) `_encrypted`;
+  - per member, before any byte is inflated: encryption (`_encrypted`),
+    then a method other than stored or DEFLATE, or flag bit 5 (patch
+    data), as `_format` (method 93, zstd, waits for Stage 6), then
+    `max_member` against the declared size, a stored member whose two
+    sizes differ (`_malformed`), then `max_ratio`, declared
+    uncompressed over declared compressed bytes;
+  - while reading: the local header's signature and its name and extra
+    fields within the member's bounds; inflating never hands over more
+    than the declared size (a member that inflates past it, or ends
+    short of it, is `_malformed`); the CRC-32, computed as bytes are
+    handed over, is compared at the end (`_crc`).
+  Data descriptors are not read: the central directory's sizes and CRC
+  are the ones used. A failed allocation in the
+  reader is an error with the message "zuarchive: out of memory"
+  (no subclass, like R's own).
 
 ## 7. Testing and validation
 
@@ -251,6 +326,34 @@ Oracles, chosen per boundary on 2026-12-02 when the roadmap was written:
 <!-- markdownlint-enable MD013 -->
 
 The Info-ZIP corpus is used only if its licence allows redistribution.
+
+*Decided 2026-12-02 (Stage 2), the ZIP read oracle's listed
+differences.* Go's `archive/zip` testdata (go1.25.0) is checked against
+the answers its own `reader_test.go` gives, and every corpus file is
+read with `zip::zip_list()` and `zip::unzip()` too. Where zuarchive
+differs, and why:
+
+- `comment-truncated.zip`: Go refuses it (a second end record before the
+  last); zuarchive, like miniz and the `zip` package, uses the last
+  record and reads its one member.
+- `test-badbase.zip`, `test-baddirsz.zip`: Go repairs a wrong central
+  directory offset or size; zuarchive refuses both with `_malformed`, as
+  the `zip` package does. Repairing means guessing at bytes the archive
+  does not describe.
+- `readme.notzip`: refused by both, `_malformed` here (no end record).
+- `utf8-osx.zip`: the name is UTF-8 without flag bit 11; zuarchive
+  decodes it as UTF-8, as Go does, where the `zip` package reads code
+  page 437.
+- `dupdir.zip`, `zip-empty.zip`: compared with `zip::zip_list()` only;
+  `zip::unzip()` cannot extract them.
+- The Info-ZIP corpus is not used: its licence terms for redistribution
+  were not established; the Go corpus and the hostile fixtures cover its
+  cases (ZIP64, data descriptors, extra-field times, prefixes).
+- The fuzz harness, `tools/fuzz/zip.c`, runs under libFuzzer through
+  r-actions' `fuzz.yml` (the portfolio's required `fuzz` check) rather
+  than `zufuzz`; its oracle is as above plus: what is delivered matches the declared size and CRC
+  computed independently, never exceeds the declared size, and two
+  chunkings agree.
 
 ## 8. Relationship to `zumime`
 

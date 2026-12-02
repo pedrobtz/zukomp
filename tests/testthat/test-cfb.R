@@ -342,6 +342,31 @@ test_that("a malformed chain hands the callback nothing", {
   }
 })
 
+test_that("a stream cut short past its first 64 KiB hands the callback nothing", {
+  # The reader reads runs of adjacent sectors up to 64 KiB at a time; a
+  # stream of 70000 bytes takes two. Cutting the file inside the stream's
+  # last sector must be found when the chain is checked, before the first
+  # run goes over, not when the second run is read.
+  withr::local_seed(70000)
+  big <- as.raw(sample.int(256, 70000, replace = TRUE) - 1L)
+  bytes <- cfb_build(list(big = big))
+  expect_identical(archive_read(archive_open(bytes), "Root Entry/big"), big)
+  cut <- bytes[seq_len(length(bytes) - 512 + 100)]
+  path <- withr::local_tempfile(fileext = ".cfb")
+  writeBin(cut, path)
+  for (x in list(cut, path)) {
+    z <- archive_open(x)
+    calls <- 0
+    err <- expect_error(
+      archive_stream(z, "Root Entry/big",
+                     function(chunk) calls <<- calls + 1, chunk_size = 1),
+      class = "zuarchive_error_malformed"
+    )
+    expect_identical(err$delivered, 0)
+    expect_identical(calls, 0)
+  }
+})
+
 test_that("a callback error stops the stream; the handle reads again at once", {
   z <- archive_open(cfb_fixture("v3-tree.cfb"))
   whole <- archive_read(z, "Root Entry/WordDocument")

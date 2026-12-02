@@ -559,6 +559,36 @@ asked for.
 - Deviation (2026-12-02): Go's `pax-bad-hdr-large.tar.bz2` is not
   fetched: it is compressed, and its point (a pax record past 1 MiB) is
   tested with built archives at 1 MiB - 1, 1 MiB and 1 MiB + 1.
+- Fix (2026-12-02): `fuzz-tar` found a pax `GNU.sparse.name` holding a
+  NUL that replaced a member's name unchecked (`path` and `linkpath` had
+  the check): now `_path`, with a test. It also found the reader lists an
+  empty name, as Go does; the harness's oracle was wrong there, the
+  extractor refuses such a member with `_path`, now tested.
+- Fix (2026-12-03), the full-profile run on 1b6e7a4:
+  - Windows, links: the symbolic links were made; the test's
+    `read_bytes()` read them as empty because `file.size()` on Windows is
+    the link's own size, 0. The helper now reads to the end of the file.
+    The test takes its branch from R's own `file.symlink()`: working
+    links with the privilege, `_path` naming the member without it. A
+    directory link is removed with `cmd /c rmdir`, which R's `unlink()`
+    cannot do on Windows.
+  - Windows, `unzip -p`: Rtools' `unzip.exe` exits 11 naming a non-ASCII
+    member. That oracle alone is skipped there for those names, with the
+    reason; `zip::unzip()` and bsdtar read them on Windows, and Linux
+    keeps `unzip -p`.
+  - Windows, the 65535-byte name: `system2(stdout = TRUE)` split bsdtar's
+    one long line into several. Listings are now read from a file
+    (`tool_lines()`), so bsdtar stays the oracle on Windows, for the ZIP
+    test too.
+  - Windows, `utils::untar()` copies a symbolic link instead of making
+    one: the link check on its extraction runs off Windows only.
+  - valgrind: the one report (a block possibly lost) was libdeflate's,
+    allocated by `memCompress()` in the tests' `deflate_raw()`. The tests
+    now take raw DEFLATE from zuarchive's own writer; `memCompress()` is
+    not called by any test.
+  - gctorture wide step: step 500 ran past the 10-minute budget in
+    `zip-write` (527 s at Stage 4; about 700 s now). The caller's
+    `quick-step` is 800 (cost about 1/step); step 20 is unchanged.
 
 ## Stage 6 — Codecs from zukomp
 

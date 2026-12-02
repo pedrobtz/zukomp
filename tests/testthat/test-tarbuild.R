@@ -32,7 +32,10 @@ test_that("the builder's archives read in utils::untar(), GNU tar and bsdtar as 
   for (name in names(want)) {
     expect_identical(rawToChar(read_bytes(file.path(ex, name))), want[[name]], info = name)
   }
-  expect_symlink(file.path(ex, "link"), "ustar.txt")
+  if (.Platform$OS.type != "windows") {
+    # utils::untar() on Windows copies a link instead.
+    expect_symlink(file.path(ex, "link"), "ustar.txt")
+  }
   for (tool in c("gnutar", "bsdtar")) {
     exe <- system_tool(tool)
     expect_identical(system2(exe, c("-tf", shQuote(path)), stdout = TRUE), listed, info = tool)

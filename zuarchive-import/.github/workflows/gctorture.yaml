@@ -32,6 +32,12 @@ jobs:
       # Inverted, because `cond && 0 || 10` is always 10: an expression
       # treats 0 as false.
       test-timeout-minutes: ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && 10 || 0 }}
+      # The per-PR wide step. 500 (the default) took 527 s at Stage 4 and
+      # ran past the 10-minute budget once Stage 5's tar tests came
+      # (2026-12-02, about 700 s estimated from the per-file times); the
+      # cost scales about as 1/step, so 800 brings it near 440 s. Step 20
+      # (schedule, dispatch) is unchanged.
+      quick-step: 800
       timeout-minutes: 240
 
   # A scheduled failure otherwise notifies only whoever last edited the cron

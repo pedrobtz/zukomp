@@ -209,7 +209,11 @@ test_that("archives written by utils::tar(), GNU tar and bsdtar read as utils::u
     # GNU tar and bsdtar met first.
     members <- tar_members(z)
     expect_identical(members$link[members$name == "tree/link"], "hello.txt")
-    expect_symlink(file.path(ex, "tree/link"), "hello.txt")
+    if (.Platform$OS.type != "windows") {
+      # utils::untar() on Windows copies a link, or skips it when its
+      # target comes later in the archive: the oracle has no link to show.
+      expect_symlink(file.path(ex, "tree/link"), "hello.txt")
+    }
     if (file != "utils.tar") {
       expect_identical(got$type[got$name == "tree/hello.txt"], "hardlink")
       expect_identical(members$link[members$name == "tree/hello.txt"], "tree/hard.txt")
@@ -222,7 +226,7 @@ test_that("the reference writers' listings agree with GNU tar's and bsdtar's own
     exe <- system_tool(tool)
     for (file in c("utils.tar", "gnu.tar", "gnu-pax.tar", "bsdtar.tar")) {
       path <- fixture(file.path("tar", file))
-      listed <- system2(exe, c("-tf", shQuote(path)), stdout = TRUE, env = tool_env())
+      listed <- tool_lines(exe, c("-tf", shQuote(path)), env = tool_env())
       Encoding(listed) <- "UTF-8"
       if (Sys.info()[["sysname"]] == "Darwin") {
         # macOS's libarchive prints pax (UTF-8) names decomposed (NFD).

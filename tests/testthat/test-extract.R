@@ -339,7 +339,6 @@ test_that("links = FALSE refuses every link member, ZIP and tar, before writing 
 })
 
 test_that("links = TRUE writes a symbolic link whose target stays inside exdir, ZIP and tar alike", {
-  skip_if_not(can_symlink(), "this Windows process may not create symbolic links")
   zip <- zip_build(list(
     zip_member("d/f.txt", charToRaw("file")),
     zip_member("top.txt", charToRaw("top")),
@@ -354,17 +353,34 @@ test_that("links = TRUE writes a symbolic link whose target stays inside exdir, 
     tar_entry("d/up", type = "2", link = "../top.txt"),
     tar_entry("dl", type = "2", link = "d")
   )
+  # Which branch this machine takes is found by R's own file.symlink(),
+  # not by zuarchive: with the privilege, working links; without it
+  # (Windows only), _path naming the first link member.
+  privileged <- can_symlink()
   for (x in list(zip = zip, tar = tar)) {
-    ex <- file.path(withr::local_tempdir(), "out")
+    parent <- withr::local_tempdir()
+    ex <- file.path(parent, "out")
+    if (!privileged) {
+      err <- expect_error(archive_extract(x, ex, links = TRUE), class = "zuarchive_error_path")
+      expect_identical(err$member, "d/l")
+      expect_match(conditionMessage(err), "SeCreateSymbolicLinkPrivilege", fixed = TRUE)
+      next
+    }
+    remove_links_on_exit(file.path(ex, c("dl", "d/l", "d/up")))
     written <- archive_extract(x, ex, links = TRUE)
     expect_setequal(written, file.path(ex, c("d/f.txt", "top.txt", "d/l", "d/up", "dl")))
     expect_symlink(file.path(ex, "d/l"), "f.txt")
     expect_symlink(file.path(ex, "d/up"), "../top.txt")
     expect_symlink(file.path(ex, "dl"), "d")
     # The links lead where they say, inside exdir.
-    expect_identical(read_bytes(file.path(ex, "d/l")), charToRaw("file"))
-    expect_identical(read_bytes(file.path(ex, "d/up")), charToRaw("top"))
-    expect_identical(read_bytes(file.path(ex, "dl/f.txt")), charToRaw("file"))
+    for (case in list(c("d/l", "file"), c("d/up", "top"), c("dl/f.txt", "file"))) {
+      p <- file.path(ex, case[[1]])
+      expect_identical(
+        read_bytes(p),
+        charToRaw(case[[2]]),
+        info = sprintf("%s: file.size() %s", case[[1]], format(file.size(p)))
+      )
+    }
   }
 })
 
@@ -431,16 +447,28 @@ test_that("a symbolic link the process may not create is _path, naming the membe
   )
   expect_identical(err$member, "l")
   expect_match(conditionMessage(err), "SeCreateSymbolicLinkPrivilege", fixed = TRUE)
-  # The branch this machine takes: a link written, or that refusal. The
-  # Windows CI leg's log shows which by this test's skip.
+  # The branch this machine takes, found by R's own file.symlink(): a
+  # working link with the privilege, the refusal without it.
+  privileged <- can_symlink()
   ex <- file.path(withr::local_tempdir(), "out")
-  res <- tryCatch(archive_extract(x, ex, links = TRUE), zuarchive_error_path = function(e) e)
-  if (inherits(res, "zuarchive_error_path")) {
-    expect_identical(res$member, "l")
-    expect_match(conditionMessage(res), "SeCreateSymbolicLinkPrivilege", fixed = TRUE)
-    skip("this process may not create symbolic links: the refusal was checked")
+  if (privileged) {
+    remove_links_on_exit(file.path(ex, "l"))
+    archive_extract(x, ex, links = TRUE)
+    expect_symlink(file.path(ex, "l"), "a.txt")
+    expect_identical(read_bytes(file.path(ex, "l")), charToRaw("a"))
+  } else {
+    err <- expect_error(archive_extract(x, ex, links = TRUE), class = "zuarchive_error_path")
+    expect_identical(err$member, "l")
+    expect_match(conditionMessage(err), "SeCreateSymbolicLinkPrivilege", fixed = TRUE)
   }
-  expect_symlink(file.path(ex, "l"), "a.txt")
+  # On Windows, say in the log which branch ran (both were asserted).
+  if (.Platform$OS.type == "windows") {
+    skip(paste(
+      "record only: this Windows process",
+      if (privileged) "holds" else "lacks",
+      "the symbolic link privilege; that branch was checked"
+    ))
+  }
 })
 
 test_that("resolve_links() resolves targets from the member's directory, row by row", {

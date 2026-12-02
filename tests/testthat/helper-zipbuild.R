@@ -51,12 +51,34 @@ crc32_bytes <- function(x) {
   bitwXor(h, 0xFFFFL) * 65536 + bitwXor(l, 0xFFFFL)
 }
 
-# Raw DEFLATE (RFC 1951): R's memCompress(type = "gzip") writes the zlib
-# format (RFC 1950), a 2-byte header, the DEFLATE stream and a 4-byte
-# Adler-32, so the stream is what lies between.
+# Raw DEFLATE (RFC 1951) of x. Not R's memCompress(): its libdeflate
+# compressor is a block valgrind reports as possibly lost (the valgrind
+# job, 2026-12-02), memory the tests would then own. The stream is taken
+# from a ZIP zuarchive's own writer makes (miniz, level 6): the payload
+# after the local header (APPNOTE.TXT 4.3.7). The writer stores a member
+# of three bytes or fewer; such data, and any the writer stored, becomes
+# one final stored block (RFC 1951 3.2.4), a valid DEFLATE stream too.
 deflate_raw <- function(x) {
-  z <- memCompress(x, type = "gzip")
-  z[3:(length(z) - 4L)]
+  dir <- tempfile("zuarchive-deflate-")
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE))
+  src <- file.path(dir, "x")
+  writeBin(x, src)
+  out <- file.path(dir, "x.zip")
+  archive_write(out, src, names = "x", compression = "deflate")
+  z <- readBin(out, "raw", file.size(out))
+  u16 <- function(at) as.integer(z[at + 1L]) + 256L * as.integer(z[at + 2L])
+  method <- u16(8)
+  csize <- sum(as.double(z[18 + 1:4]) * 256^(0:3))
+  start <- 30 + u16(26) + u16(28)
+  payload <- z[start + seq_len(csize)]
+  if (method == 8L) {
+    return(payload)
+  }
+  n <- length(x)
+  stopifnot(n <= 65535)
+  c(as.raw(1), as.raw(n %% 256), as.raw(n %/% 256),
+    as.raw(255 - n %% 256), as.raw(255 - n %/% 256), x)
 }
 
 # The MS-DOS date and time fields (APPNOTE.TXT 4.4.6) of 2026-12-02 00:00.

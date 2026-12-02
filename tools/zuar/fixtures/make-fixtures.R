@@ -21,7 +21,11 @@ write_fixture <- function(bytes, name, dir = out) {
 
 # The tests' ZIP writer (le16(), le32(), crc32_bytes(), deflate_raw(),
 # zip_member(), zip_build()), checked against the zip package in
-# test-zipbuild.R.
+# test-zipbuild.R. deflate_raw() takes its streams from zuarchive's own
+# writer since 2026-12-03 (it used memCompress() before), so the installed
+# package is needed, and a DEFLATE fixture regenerated now differs byte for
+# byte from the committed one while holding the same data.
+library(zuarchive)
 source(file.path("tests", "testthat", "helper-zipbuild.R"))
 
 # zip-empty.zip: a ZIP archive with no members, which is its end of central

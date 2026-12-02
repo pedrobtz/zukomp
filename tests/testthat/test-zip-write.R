@@ -58,6 +58,13 @@ test_that("Info-ZIP's unzip tests and prints every member as written", {
   # reads names as code page 437, so it cannot name the non-ASCII members;
   # Linux's builds have it (unzip -v lists it).
   ascii_only <- !any(grepl("UNICODE_SUPPORT", system2(unzip, "-v", stdout = TRUE)))
+  # Rtools' unzip.exe exits 11 ("no matching files") when -p names a
+  # non-ASCII member (the Windows legs, 2026-12-02): the name does not
+  # reach it as the UTF-8 the archive holds. That is the tool, not the
+  # archive: zip::unzip() and bsdtar read those members on Windows too
+  # (the tests above and below), and `unzip -t` still tests them here.
+  windows <- .Platform$OS.type == "windows"
+  not_printed <- character(0)
   dir <- withr::local_tempdir()
   files <- member_files(dir, corpus)
   for (compression in c("deflate", "stored")) {
@@ -73,6 +80,10 @@ test_that("Info-ZIP's unzip tests and prints every member as written", {
       if (ascii_only && !all(charToRaw(name) < as.raw(0x80))) {
         next
       }
+      if (windows && !all(charToRaw(name) < as.raw(0x80))) {
+        not_printed <- union(not_printed, name)
+        next
+      }
       # -p prints the member's bytes; the name is a wildcard pattern to
       # unzip, so [ and * would need escaping (none here).
       expect_identical(
@@ -81,6 +92,12 @@ test_that("Info-ZIP's unzip tests and prints every member as written", {
         info = paste(compression, name)
       )
     }
+  }
+  if (length(not_printed) > 0L) {
+    skip(sprintf(
+      "Rtools' unzip.exe cannot name non-ASCII members with -p (%d not printed); zip::unzip() and bsdtar read them",
+      length(not_printed)
+    ))
   }
 })
 
@@ -296,7 +313,7 @@ test_that("a name of 65535 bytes is written and read back; 65536 is refused", {
     # bsdtar reads the whole name; the zip package and Info-ZIP's unzip
     # stop at 511 and 4096 bytes, so they cannot be the oracle here.
     bsdtar <- system_tool("bsdtar")
-    expect_identical(system2(bsdtar, c("-tf", shQuote(out)), stdout = TRUE), name, info = info)
+    expect_identical(tool_lines(bsdtar, c("-tf", shQuote(out))), name, info = info)
   }
   name <- paste0(strrep("d/", 32767), "xx")
   expect_identical(nchar(name, "bytes"), 65536L)

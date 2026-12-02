@@ -27,6 +27,11 @@ tests/testthat/helper-zipbuild.R (md5 ee394dff24a35fc8836113692a700627).
 hostile/
 --------
 
+DEFLATE payloads in the committed builder-made files were made by
+memCompress() (2026-12-02); tools/fixtures/make-fixtures.R now takes them
+from zuarchive's own writer, so a regeneration changes those bytes, not
+the data they decode to.
+
 The hostile corpus (roadmap Stage 2): each file breaks one rule of
 APPNOTE.TXT or one limit of design section 6, and test-hostile.R names the
 subclass each raises. All but bomb-ratio.zip are built by

@@ -49,12 +49,15 @@ gnutar_path <- function() {
 }
 
 # utils::untar()'s own reader (tar = "internal"), which warns that it is
-# reading pax headers; the warning is the reader's, not a failure.
+# reading pax headers, and on Windows that it copies symbolic links; those
+# warnings are the reader's, not a failure.
 untar_internal <- function(tarfile, ...) {
   withCallingHandlers(
     utils::untar(tarfile, tar = "internal", ...),
     warning = function(w) {
-      if (grepl("pax extended headers|GNU extension", conditionMessage(w))) {
+      # On Windows it restores a symbolic link as a copy, or not at all
+      # when the copy's source comes later; also the reader's own say.
+      if (grepl("pax extended headers|GNU extension|restor(e|ing) symbolic link", conditionMessage(w))) {
         invokeRestart("muffleWarning")
       }
     }
@@ -242,4 +245,42 @@ expect_symlink <- function(path, target) {
 # system2() takes none.
 tool_env <- function() {
   if (.Platform$OS.type == "windows") character() else "LC_ALL=C.UTF-8"
+}
+
+# Removes symbolic links when the calling test ends, before its temporary
+# directory goes: R's unlink() cannot remove a directory symbolic link on
+# Windows ("mismatch between the tag ... in the reparse point"), which
+# cmd's rmdir can. Elsewhere unlink() removes links, so nothing is needed.
+remove_links_on_exit <- function(paths, env = parent.frame()) {
+  if (.Platform$OS.type != "windows") {
+    return(invisible())
+  }
+  withr::defer(
+    for (p in paths) {
+      w <- gsub("/", "\\\\", p)
+      if (dir.exists(p)) {
+        system2("cmd", c("/c", "rmdir", shQuote(w, type = "cmd")), stdout = FALSE, stderr = FALSE)
+      } else {
+        unlink(p)
+      }
+    },
+    envir = env
+  )
+}
+
+# A tool's listing, one name a line, read from a file rather than through
+# system2(stdout = TRUE): on Windows that splits a long line into pieces
+# (a 65535-byte name came back as several), and it re-encodes. Lines end
+# in "\n" or "\r\n"; names are UTF-8.
+tool_lines <- function(tool, args, env = character()) {
+  out <- withr::local_tempfile()
+  status <- system2(tool, args, stdout = out, stderr = FALSE, env = env)
+  if (!identical(status, 0L)) {
+    stop(sprintf("%s %s exited with %s", tool, paste(args, collapse = " "), status))
+  }
+  bytes <- read_bytes(out)
+  lines <- strsplit(rawToChar(bytes), "\n", fixed = TRUE)[[1L]]
+  lines <- sub("\r$", "", lines)
+  Encoding(lines) <- "UTF-8"
+  lines
 }

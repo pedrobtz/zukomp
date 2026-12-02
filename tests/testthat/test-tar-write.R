@@ -42,7 +42,7 @@ test_that("GNU tar and bsdtar list and extract every member as written", {
   archive_write(out, files, names = names(corpus), format = "tar")
   for (tool in c("gnutar", "bsdtar")) {
     exe <- system_tool(tool)
-    listed <- system2(exe, c("-tf", shQuote(out)), stdout = TRUE, env = tool_env())
+    listed <- tool_lines(exe, c("-tf", shQuote(out)), env = tool_env())
     Encoding(listed) <- "UTF-8"
     if (tool == "bsdtar" && identical(Sys.info()[["sysname"]], "Darwin")) {
       # macOS's libarchive prints pax (UTF-8) names decomposed (NFD).
@@ -226,7 +226,7 @@ test_that("a tar name of 65535 bytes is written and read back; 65536 is refused"
       info = info
     )
     bsdtar <- system_tool("bsdtar")
-    expect_identical(system2(bsdtar, c("-tf", shQuote(out)), stdout = TRUE), name, info = info)
+    expect_identical(tool_lines(bsdtar, c("-tf", shQuote(out))), name, info = info)
   }
   name <- paste0(strrep("d/", 32767), "xx")
   err <- expect_error(

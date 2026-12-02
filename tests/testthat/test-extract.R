@@ -474,3 +474,29 @@ test_that("resolve_links() resolves targets from the member's directory, row by 
   expect_true(zuarchive:::resolve_links("l", "aux", windows = FALSE)$ok)
   expect_false(zuarchive:::resolve_links("l", "aux", windows = TRUE)$ok)
 })
+
+test_that("a device or FIFO member is _format, and a broken ZIP link target refuses before writing", {
+  # The first half of Go's hdr-only.tar: a FIFO and two devices among
+  # ordinary members.
+  half <- read_bytes(gotar_dir("hdr-only.tar"))[1:4608]
+  parent <- withr::local_tempdir()
+  err <- expect_error(
+    archive_extract(half, file.path(parent, "out"), links = TRUE),
+    class = "zuarchive_error_format"
+  )
+  expect_identical(err$member, "fifo")
+  expect_identical(err$written, character(0))
+  expect_identical(list.files(parent, all.files = TRUE, recursive = TRUE), character(0))
+  # A ZIP symbolic link whose stored bytes fail their CRC-32: the target
+  # is read as any member is, and its refusal stops the extraction.
+  bad <- zip_symlink("l", "a.txt")
+  bad$crc <- (bad$crc + 1) %% 2^32
+  x <- zip_build(list(zip_member("a.txt", charToRaw("a")), bad))
+  err <- expect_error(
+    archive_extract(x, file.path(parent, "out"), links = TRUE),
+    class = "zuarchive_error_crc"
+  )
+  expect_identical(err$member, "l")
+  expect_identical(err$written, character(0))
+  expect_identical(list.files(parent, all.files = TRUE, recursive = TRUE), character(0))
+})

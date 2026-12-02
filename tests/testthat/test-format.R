@@ -152,6 +152,12 @@ test_that("a non-ASCII path is read like any other", {
   path <- file.path(dir, "été-文件.zip")
   file.copy(fixture("zip-one.zip"), path)
   expect_identical(archive_format(path), "zip")
+  expect_identical(archive_format(archive_open(path)), "zip")
+  # Refused, the condition carries the name as given.
+  missing <- file.path(dir, "manquant-文件.zip")
+  err <- expect_error(archive_open(missing), class = "zuarchive_error_not_found")
+  expect_identical(basename(enc2utf8(err$path)), "manquant-文件.zip")
+  expect_match(conditionMessage(err), "manquant-文件.zip", fixed = TRUE)
 })
 
 test_that("archive_format() refuses what is not a path, raw vector or handle", {

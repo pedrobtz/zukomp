@@ -94,7 +94,11 @@ limits_vector <- function(limits, call = sys.call(-1L)) {
 #' @export
 print.zuarchive_limits <- function(x, ...) {
   cat("<zuarchive_limits>\n")
-  values <- vapply(x, function(v) format(v, scientific = FALSE), "")
+  # Whole limits in plain digits, whatever `digits` and `scipen` say; the
+  # ratio, which may be fractional, to 15 significant digits.
+  values <- vapply(x, function(v) {
+    if (v == trunc(v)) sprintf("%.0f", v) else format(v, digits = 15, scientific = FALSE)
+  }, "")
   cat(paste0("  ", format(names(values)), " ", values), sep = "\n")
   invisible(x)
 }

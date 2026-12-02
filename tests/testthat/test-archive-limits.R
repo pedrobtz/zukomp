@@ -118,6 +118,9 @@ test_that("the limits arrive the same in a hostile session", {
   expect_match(conditionMessage(err), "9007199254740992", fixed = TRUE)
 })
 
-test_that("limits print one per line", {
+test_that("limits print one per line, every digit shown in a hostile session", {
   expect_output(print(archive_limits()), "max_total +4294967296")
+  withr::local_options(OutDec = ",", scipen = -5, digits = 3)
+  expect_output(print(archive_limits(max_member = 123456789)), "max_member +123456789\n")
+  expect_output(print(archive_limits(max_ratio = 12.345678)), "max_ratio +12,345678\n")
 })

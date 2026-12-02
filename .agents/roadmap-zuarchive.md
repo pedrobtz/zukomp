@@ -434,6 +434,45 @@ the same handle, limits and conditions as ZIP.
 
 **Design.** [§2](design.md#2-scope) CFB read, [D3](design.md#10-decisions).
 
+**Done.** 2026-12-02.
+
+- Decisions written into the design: the listing, names and matching of
+  a Compound File (§5 `archive_list()`, `archive_read()`), the reader
+  and where it checks (§6), the limits' units on CFB (§6), the olefile
+  oracle's listed differences and the fuzz oracle (§7).
+- Deviation (2026-12-02): `archive_extract()` on a Compound File is
+  refused with `_format`, recorded in §5. Office files carry stream
+  names with control characters (`\001CompObj`) that Windows cannot
+  create and §6's path rules do not cover; how to map them is left for
+  a later version. `archive_read()` and `archive_stream()` read every
+  stream.
+- Deviation (2026-12-02): the reader is `src/core/zuar_cfb.c`, not
+  `src/core/cfb.c`, after the `zuar_` prefix of the other core files.
+  It is adapted from `zuxlsx`'s `cfb.c` (ffcb83de) rather than moved
+  unchanged: it reads a path through a `FILE *` as well as memory,
+  builds whole paths, applies `archive_limits()`, and refuses a
+  directory entry reached twice (zuxlsx skipped sibling cycles).
+  `zuxlsx`'s harness was not moved: `tools/fuzz/cfb.c` is new, with the
+  oracle of §7, as zuxlsx's checked only that nothing crashed.
+- Deviation (2026-12-02): r-actions' `fuzz.yml` takes one harness per
+  call, so the CFB harness is a second job of `fuzz.yaml`
+  (`fuzz-cfb`, with its own report). Its `reach-floor` is 75%, set from
+  a local replay (the seeds alone reach 80% of `zuar_cfb.c`'s lines),
+  to be raised once CI has measured it.
+- Deviation (2026-12-02): the hostile corpus has 21 Compound Files, not
+  the three the work list named: every rule the reader enforces has
+  one. `olefile` refuses 15 of them; the six it reads around are listed
+  in §7. The fixtures are named `cfb-*.cfb` in `hostile/`, beside the
+  ZIP ones, with names valid on Windows.
+- Deviation (2026-12-02): the truncation test cuts the two trees at
+  every length up to 1024, either side of every sector boundary, and at
+  500 lengths drawn with a fixed seed, rather than at every length, to
+  stay inside the gctorture job's time.
+- Deviation (2026-12-02): `olefile` runs where Python has it; the
+  coverage job installs `python3-olefile` from apt and requires it
+  (`ZUARCHIVE_SYSTEM_TOOLS=required`), as Stage 3 does for `unzip` and
+  `bsdtar`. Elsewhere the comparison is skipped with the reason.
+
 ## Stage 5 — tar read and write
 
 **Issue.** [#7](https://github.com/pedrobtz/zuarchive/issues/7), sub-issue of

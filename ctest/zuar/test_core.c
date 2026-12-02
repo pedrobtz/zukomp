@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "zuar_cfb.h"
 #include "zuar_core.h"
 #include "zuar_path.h"
 #include "zuar_zip.h"
@@ -483,6 +484,303 @@ static void test_zip_read(void)
     CHECK(strcmp(zuar_zip_miniz_version(), zuar_zip_miniz_header_version()) == 0);
 }
 
+/* ---- Stage 4: the Compound File reader --------------------------------- */
+
+/* A version 3 Compound File, laid out by hand from [MS-CFB] 2.2-2.6: the
+ * header, then sector 0 the FAT, 1 the directory, 2 the mini-FAT, 3 the
+ * mini stream. The root's children are "s" (5 bytes, "hello", mini sector
+ * 0) and its right sibling "t" (70 bytes, mini sectors 1 and 2). */
+static void put_name(unsigned char *e, const char *name)
+{
+    size_t i, n = strlen(name);
+    for (i = 0; i < n; i++) {
+        e[2 * i] = (unsigned char)name[i];
+    }
+    put16(e + 0x40, (unsigned)(2 * n + 2));
+}
+
+static void put_entry(unsigned char *e, const char *name, int type,
+                      unsigned long left, unsigned long right,
+                      unsigned long child, unsigned long start,
+                      unsigned long size)
+{
+    memset(e, 0, 128);
+    put_name(e, name);
+    e[0x42] = (unsigned char)type;
+    e[0x43] = 1;
+    put32(e + 0x44, left);
+    put32(e + 0x48, right);
+    put32(e + 0x4C, child);
+    put32(e + 0x74, start);
+    put32(e + 0x78, size);
+}
+
+#define CFB_LEN (512 * 5)
+
+static void build_cfb(unsigned char *buf)
+{
+    static const unsigned char sig[8] = {0xd0, 0xcf, 0x11, 0xe0,
+                                         0xa1, 0xb1, 0x1a, 0xe1};
+    unsigned char *fat = buf + 512, *dir = buf + 1024, *minifat = buf + 1536,
+                  *mini = buf + 2048;
+    size_t i;
+
+    memset(buf, 0, CFB_LEN);
+    memcpy(buf, sig, 8);
+    put16(buf + 0x18, 0x3E);
+    put16(buf + 0x1A, 3);
+    put16(buf + 0x1C, 0xFFFE);
+    put16(buf + 0x1E, 9);
+    put16(buf + 0x20, 6);
+    put32(buf + 0x2C, 1);          /* FAT sectors */
+    put32(buf + 0x30, 1);          /* first directory sector */
+    put32(buf + 0x38, 4096);       /* mini stream cutoff */
+    put32(buf + 0x3C, 2);          /* first mini-FAT sector */
+    put32(buf + 0x40, 1);
+    put32(buf + 0x44, 0xFFFFFFFEUL); /* no DIFAT sector */
+    for (i = 0; i < 109; i++) {
+        put32(buf + 0x4C + 4 * i, i == 0 ? 0 : 0xFFFFFFFFUL);
+    }
+    for (i = 0; i < 128; i++) {
+        put32(fat + 4 * i, 0xFFFFFFFFUL);
+        put32(minifat + 4 * i, 0xFFFFFFFFUL);
+    }
+    put32(fat, 0xFFFFFFFDUL); /* FATSECT */
+    put32(fat + 4, 0xFFFFFFFEUL);
+    put32(fat + 8, 0xFFFFFFFEUL);
+    put32(fat + 12, 0xFFFFFFFEUL);
+    put32(minifat, 0xFFFFFFFEUL);
+    put32(minifat + 4, 2);
+    put32(minifat + 8, 0xFFFFFFFEUL);
+    put_entry(dir, "Root Entry", 5, 0xFFFFFFFFUL, 0xFFFFFFFFUL, 1, 3, 192);
+    put_entry(dir + 128, "s", 2, 0xFFFFFFFFUL, 2, 0xFFFFFFFFUL, 0, 5);
+    put_entry(dir + 256, "t", 2, 0xFFFFFFFFUL, 0xFFFFFFFFUL, 0xFFFFFFFFUL, 1,
+              70);
+    put_entry(dir + 384, "", 0, 0xFFFFFFFFUL, 0xFFFFFFFFUL, 0xFFFFFFFFUL, 0,
+              0);
+    put16(dir + 384 + 0x40, 0);
+    memcpy(mini, "hello", 5);
+    for (i = 0; i < 70; i++) {
+        mini[64 + i] = (unsigned char)i;
+    }
+}
+
+static void test_cfb_read(const char *tmp)
+{
+    unsigned char buf[CFB_LEN], t[70];
+    double v[ZUAR_N_LIMITS];
+    zuar_limits lim;
+    zuar_cfb *c = NULL, *p = NULL;
+    size_t idx = 99, k;
+    uint64_t delivered = 7;
+    collect got;
+    char path[1024];
+    FILE *f;
+
+    for (k = 0; k < 70; k++) {
+        t[k] = (unsigned char)k;
+    }
+    defaults(v);
+    zuar_limits_set(&lim, v, ZUAR_N_LIMITS);
+    build_cfb(buf);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_OK);
+    if (c == NULL) {
+        return;
+    }
+    CHECK(zuar_cfb_version(c) == 3);
+    CHECK(zuar_cfb_count(c) == 2);
+    CHECK(zuar_cfb_entry_at(c, 2) == NULL);
+    CHECK(strcmp(zuar_cfb_entry_at(c, 0)->name, "Root Entry/s") == 0);
+    CHECK(zuar_cfb_entry_at(c, 0)->name_len == 12);
+    CHECK(zuar_cfb_entry_at(c, 1)->size == 70);
+    CHECK(zuar_cfb_entry_at(c, 1)->type == ZUAR_TYPE_FILE);
+    CHECK(!zuar_cfb_entry_at(c, 1)->has_mtime);
+    CHECK(zuar_cfb_find(c, "Root Entry/t", 12, &idx) == ZUAR_OK && idx == 1);
+    CHECK(zuar_cfb_find(c, "Root Entry/T", 12, &idx) == ZUAR_E_NO_MEMBER);
+    CHECK(zuar_cfb_find(c, "t", 1, &idx) == ZUAR_E_NO_MEMBER);
+    for (k = 0; k <= 6; k++) {
+        memset(&got, 0, sizeof got);
+        CHECK(zuar_cfb_check(c, 0) == ZUAR_OK);
+        CHECK(zuar_cfb_stream(c, 0, k, collect_sink, &got, &delivered) == ZUAR_OK);
+        CHECK(delivered == 5 && got.n == 5 && memcmp(got.got, "hello", 5) == 0);
+        if (k > 0) {
+            CHECK(got.calls == (5 + k - 1) / k);
+        }
+    }
+    for (k = 0; k <= 71; k += 7) {
+        memset(&got, 0, sizeof got);
+        CHECK(zuar_cfb_stream(c, 1, k, collect_sink, &got, &delivered) == ZUAR_OK);
+        CHECK(delivered == 70 && got.n == 70 && memcmp(got.got, t, 70) == 0);
+    }
+    /* A sink that refuses its second piece: one piece delivered. */
+    memset(&got, 0, sizeof got);
+    got.stop_at = 2;
+    CHECK(zuar_cfb_stream(c, 1, 10, collect_sink, &got, &delivered) == ZUAR_E_SINK);
+    CHECK(delivered == 10 && got.n == 10);
+    /* Arguments. */
+    CHECK(zuar_cfb_stream(c, 2, 0, collect_sink, &got, &delivered) == ZUAR_E_ARG);
+    CHECK(zuar_cfb_stream(c, 0, 0, NULL, &got, &delivered) == ZUAR_E_ARG);
+    CHECK(zuar_cfb_stream(NULL, 0, 0, collect_sink, &got, &delivered) == ZUAR_E_ARG);
+    CHECK(zuar_cfb_stream(c, 0, 0, collect_sink, &got, NULL) == ZUAR_E_ARG);
+    CHECK(zuar_cfb_check(c, 2) == ZUAR_E_ARG && zuar_cfb_check(NULL, 0) == ZUAR_E_ARG);
+    CHECK(zuar_cfb_find(NULL, "x", 1, &idx) == ZUAR_E_ARG);
+    CHECK(zuar_cfb_find(c, NULL, 1, &idx) == ZUAR_E_ARG);
+    CHECK(zuar_cfb_find(c, "x", 1, NULL) == ZUAR_E_ARG);
+    CHECK(zuar_cfb_count(NULL) == 0 && zuar_cfb_entry_at(NULL, 0) == NULL);
+    CHECK(zuar_cfb_version(NULL) == 0);
+
+    /* The path route reads the same. */
+    snprintf(path, sizeof path, "%s/zuar_ctest_%ld.cfb", tmp, (long)getpid());
+    f = fopen(path, "wb");
+    CHECK(f != NULL);
+    if (f != NULL) {
+        CHECK(fwrite(buf, 1, CFB_LEN, f) == CFB_LEN);
+        fclose(f);
+        CHECK(zuar_cfb_open(&p, NULL, 0, path, &lim) == ZUAR_OK);
+        if (p != NULL) {
+            CHECK(zuar_cfb_count(p) == 2);
+            memset(&got, 0, sizeof got);
+            CHECK(zuar_cfb_stream(p, 1, 0, collect_sink, &got, &delivered) == ZUAR_OK);
+            CHECK(got.n == 70 && memcmp(got.got, t, 70) == 0);
+            zuar_cfb_close(p);
+        }
+        remove(path);
+        p = NULL;
+        CHECK(zuar_cfb_open(&p, NULL, 0, path, &lim) == ZUAR_E_OPEN && p == NULL);
+    }
+    zuar_cfb_close(c);
+    zuar_cfb_close(NULL);
+
+    CHECK(zuar_cfb_open(NULL, buf, CFB_LEN, NULL, &lim) == ZUAR_E_ARG);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, NULL) == ZUAR_E_ARG && c == NULL);
+    CHECK(zuar_cfb_open(&c, NULL, 5, NULL, &lim) == ZUAR_E_ARG);
+    CHECK(zuar_cfb_open(&c, NULL, 0, NULL, &lim) == ZUAR_E_MALFORMED);
+
+    /* Every cut of the file is refused at open: the mini stream's sector
+     * is the last. */
+    for (k = 0; k < CFB_LEN; k++) {
+        c = NULL;
+        CHECK(zuar_cfb_open(&c, buf, k, NULL, &lim) == ZUAR_E_MALFORMED && c == NULL);
+    }
+
+    /* Limits at open: max_entries 1 and 2, max_name 11 and 12 (bytes of
+     * "Root Entry/s"), max_total 74 and 75; max_member 69 and 70. */
+    v[0] = 1;
+    zuar_limits_set(&lim, v, ZUAR_N_LIMITS);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_E_LIMIT_ENTRIES);
+    v[0] = 2;
+    zuar_limits_set(&lim, v, ZUAR_N_LIMITS);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_OK);
+    zuar_cfb_close(c);
+    defaults(v);
+    v[4] = 11;
+    zuar_limits_set(&lim, v, ZUAR_N_LIMITS);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_E_LIMIT_NAME);
+    v[4] = 12;
+    zuar_limits_set(&lim, v, ZUAR_N_LIMITS);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_OK);
+    zuar_cfb_close(c);
+    defaults(v);
+    v[2] = 74;
+    zuar_limits_set(&lim, v, ZUAR_N_LIMITS);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_E_LIMIT_TOTAL);
+    v[2] = 75;
+    zuar_limits_set(&lim, v, ZUAR_N_LIMITS);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_OK);
+    zuar_cfb_close(c);
+    defaults(v);
+    v[1] = 69;
+    zuar_limits_set(&lim, v, ZUAR_N_LIMITS);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_OK);
+    if (c != NULL) {
+        CHECK(zuar_cfb_check(c, 0) == ZUAR_OK);
+        CHECK(zuar_cfb_check(c, 1) == ZUAR_E_LIMIT_MEMBER);
+        CHECK(zuar_cfb_stream(c, 1, 0, collect_sink, &got, &delivered) == ZUAR_E_LIMIT_MEMBER);
+        CHECK(delivered == 0);
+        zuar_cfb_close(c);
+    }
+    defaults(v);
+    zuar_limits_set(&lim, v, ZUAR_N_LIMITS);
+
+    /* Names: "S" beside "s" is one name, case-insensitively. */
+    build_cfb(buf);
+    put_name(buf + 1024 + 256, "S");
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_OK);
+    if (c != NULL) {
+        CHECK(zuar_cfb_find(c, "Root Entry/s", 12, &idx) == ZUAR_E_DUPLICATE);
+        CHECK(zuar_cfb_find(c, "Root Entry/S", 12, &idx) == ZUAR_E_DUPLICATE);
+        zuar_cfb_close(c);
+    }
+    /* An empty name, a name length past 64 or odd, a NUL or "/" in it. */
+    build_cfb(buf);
+    put16(buf + 1024 + 128 + 0x40, 2);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_E_NAME);
+    put16(buf + 1024 + 128 + 0x40, 66);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_E_MALFORMED);
+    put16(buf + 1024 + 128 + 0x40, 5);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_E_MALFORMED);
+    build_cfb(buf);
+    put_name(buf + 1024 + 128, "a/b");
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_E_NAME);
+    put_name(buf + 1024, "Root/");
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_E_NAME);
+    /* The root entry's chain shorter than its size says. */
+    build_cfb(buf);
+    put32(buf + 1024 + 0x78, 600);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_E_MALFORMED);
+    /* "t" chained past the mini-FAT's entries, and to a mini sector that
+     * is past the mini stream: refused when read, s still reads. */
+    build_cfb(buf);
+    put32(buf + 1536 + 4, 1000);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_OK);
+    if (c != NULL) {
+        CHECK(zuar_cfb_stream(c, 1, 0, collect_sink, &got, &delivered) == ZUAR_E_MALFORMED);
+        CHECK(delivered == 0);
+        memset(&got, 0, sizeof got);
+        CHECK(zuar_cfb_stream(c, 0, 0, collect_sink, &got, &delivered) == ZUAR_OK);
+        zuar_cfb_close(c);
+    }
+    build_cfb(buf);
+    put32(buf + 1024 + 256 + 0x74, 200);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_OK);
+    if (c != NULL) {
+        CHECK(zuar_cfb_stream(c, 1, 0, collect_sink, &got, &delivered) == ZUAR_E_MALFORMED);
+        zuar_cfb_close(c);
+    }
+    /* A stream entry's child id is not followed; an unused entry in the
+     * tree is malformed. */
+    build_cfb(buf);
+    put32(buf + 1024 + 128 + 0x4C, 3);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_OK);
+    zuar_cfb_close(c);
+    put32(buf + 1024 + 256 + 0x48, 3);
+    CHECK(zuar_cfb_open(&c, buf, CFB_LEN, NULL, &lim) == ZUAR_E_MALFORMED);
+}
+
+static void test_cfb_helpers(void)
+{
+    /* UTF-16LE to UTF-8: one, two, three and four bytes; an unpaired high
+     * surrogate (followed by an ASCII unit, and last), and an unpaired low
+     * one, each U+FFFD as Python's "replace" gives. */
+    static const unsigned char in[] = {
+        'A', 0x00, 0xE9, 0x00, 0x13, 0x27, 0x3D, 0xD8, 0x11, 0xDD,
+        0x3D, 0xD8, 'B', 0x00, 0x11, 0xDD, 0x3D, 0xD8};
+    static const char want[] = "A\xC3\xA9\xE2\x9C\x93\xF0\x9F\x94\x91"
+                               "\xEF\xBF\xBD" "B" "\xEF\xBF\xBD"
+                               "\xEF\xBF\xBD";
+    char out[64];
+    size_t n = zuar_utf16le_to_utf8(in, sizeof in / 2, out);
+
+    CHECK(n == sizeof want - 1 && memcmp(out, want, n) == 0);
+    CHECK(zuar_utf16le_to_utf8(in, 0, out) == 0);
+    /* FILETIME: the epoch, a tick past it, 1601, and a whole second. */
+    CHECK(zuar_filetime(116444736000000000ULL) == 0.0);
+    CHECK(fabs(zuar_filetime(116444736000000001ULL) - 1e-7) < 1e-12);
+    CHECK(zuar_filetime(0) == -11644473600.0);
+    CHECK(zuar_filetime(116444736000000000ULL + 17649552960000000ULL) ==
+          1764955296.0);
+}
+
 /* ---- Stage 3: member paths, the file system, the writer ---------------- */
 
 typedef struct {
@@ -817,6 +1115,8 @@ int main(void)
     test_zipw_rules();
     test_zip_write(dir);
     test_fs(dir);
+    test_cfb_read(dir);
+    test_cfb_helpers();
     printf("zuar_ctest: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

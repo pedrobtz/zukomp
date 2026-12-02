@@ -49,6 +49,17 @@ typedef enum {
     ZUAR_E_UNWRITABLE = 23  /* a member the ZIP writer cannot represent */
 } zuar_status;
 
+/* What a member is, for every reader (zuar_zip.h, zuar_cfb.h). */
+typedef enum {
+    ZUAR_TYPE_FILE = 1,
+    ZUAR_TYPE_DIR = 2,
+    ZUAR_TYPE_SYMLINK = 3
+} zuar_entry_type;
+
+/* Receives n > 0 bytes of a member from a reader's stream. Returns 0 to go
+ * on; anything else stops the stream with ZUAR_E_SINK. */
+typedef int (*zuar_sink)(void *ctx, const unsigned char *buf, size_t n);
+
 /* Bytes read from the start of an input to detect its format: one tar
  * header block, which holds the furthest magic number (ustar, offset 257). */
 #define ZUAR_SNIFF_LEN 512

@@ -4,7 +4,8 @@
 #   make -C ctest            # build and run
 #   make -C ctest CC=clang CFLAGS='-fsanitize=address,undefined -g'
 #
-# tools/fuzz/zip.c builds the same core under libFuzzer.
+# tools/fuzz/zip.c and tools/fuzz/cfb.c build the same core under
+# libFuzzer.
 
 CC ?= cc
 CFLAGS ?= -O1 -g
@@ -15,15 +16,15 @@ CORE = ../src/core
 # found through Rscript.
 ZUKOMP = $(shell Rscript --vanilla -e 'cat(system.file(package = "zukomp"))')
 MINIZ_DEFS = -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES
-SRCS = test_core.c $(CORE)/zuar_core.c $(CORE)/zuar_path.c \
-  $(CORE)/zuar_zip.c $(CORE)/zuar_zipw.c
+SRCS = test_core.c $(CORE)/zuar_cfb.c $(CORE)/zuar_core.c \
+  $(CORE)/zuar_path.c $(CORE)/zuar_zip.c $(CORE)/zuar_zipw.c
 # Where the binary goes; test-ctest.R points it at a temporary file.
 BIN = ./zuar_ctest
 
 all: run
 
-$(BIN): $(SRCS) $(CORE)/zuar_core.h $(CORE)/zuar_path.h $(CORE)/zuar_zip.h \
-  $(CORE)/zuar_zipw.h
+$(BIN): $(SRCS) $(CORE)/zuar_cfb.h $(CORE)/zuar_core.h $(CORE)/zuar_path.h \
+  $(CORE)/zuar_zip.h $(CORE)/zuar_zipw.h
 	$(CC) $(WARN) $(CFLAGS) $(MINIZ_DEFS) -I$(CORE) -I'$(ZUKOMP)/include' -o $(BIN) $(SRCS) '$(ZUKOMP)/lib/libzukomp.a' -lm
 
 run: $(BIN)

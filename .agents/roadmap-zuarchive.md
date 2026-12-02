@@ -13,7 +13,7 @@ one sub-issue per stage;
 <!-- markdownlint-disable MD013 -->
 | Stage | Title | CI | Issue | Pull request | Done |
 | --- | --- | --- | --- | --- | --- |
-| 0 | [Package identity](#stage-0--package-identity) | quick | [#2](https://github.com/pedrobtz/zuarchive/issues/2) | | |
+| 0 | [Package identity](#stage-0--package-identity) | quick | [#2](https://github.com/pedrobtz/zuarchive/issues/2) | | 2026-12-02 |
 | 1 | [miniz and the archive handle](#stage-1--miniz-and-the-archive-handle) | full | [#3](https://github.com/pedrobtz/zuarchive/issues/3) | | |
 | 2 | [ZIP read](#stage-2--zip-read) | full | [#4](https://github.com/pedrobtz/zuarchive/issues/4) | | |
 | 3 | [ZIP extract and write](#stage-3--zip-extract-and-write) | quick | [#5](https://github.com/pedrobtz/zuarchive/issues/5) | | |
@@ -74,6 +74,24 @@ measured suite and a CI run under five minutes.
 - `DESCRIPTION` has no scaffold placeholder.
 
 **Design.** [§9](design.md#9-roadmap) step 1.
+
+**Done.** 2026-12-02.
+
+- Quick-profile pull request run: being measured on the pull request.
+- Deviation (2026-12-02): r-actions' `r-cmd-check.yml` has no input for a
+  custom test command, so `R CMD check` runs `tests/testthat.R`, which
+  shuffles and prints its seed exactly as `tools/ci-run-tests.R` does
+  (`ZUARCHIVE_TEST_SEED` replays either). `tools/ci-run-tests.R` itself is
+  what `coverage.yaml` runs over the instrumented install (`native-run`),
+  so it is the CI runner with coverage on.
+- Shuffle seen to work: a throwaway order-dependent pair (not merged)
+  passed under seeds 1–3 and 6 and failed under seeds 4, 5, 7 and 8, through
+  both `tools/ci-run-tests.R` and `tests/testthat.R`.
+- Gaps filed: required checks `alloc-failure` #17, `mutation` #18, `fuzz`
+  #19, `fuzz-reach` #20; Boundaries #21, Objects #22, Limits #23.
+- `src/zuarchive.c` gained `R_init_zuarchive()` registering an empty
+  routine table with symbol search off, and `NAMESPACE` its
+  `useDynLib()`: the scaffold's stub drew an `R CMD check` NOTE.
 
 ## Stage 1 — miniz and the archive handle
 

@@ -517,7 +517,8 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   every header: the checksum (unsigned or signed sum, as Go), every
   numeric field (octal, or GNU base-256 within 63 bits; a negative size
   is `_malformed`), each pax record's length and `key=value` form (no
-  NUL in a key; a NUL in a path or link path is `_path`), the member's
+  NUL in a key; a NUL in a path, link path or `GNU.sparse.name` is
+  `_path`, found by `fuzz-tar` for the last), the member's
   data wholly inside the input (a member cut short is `_malformed`; the
   padding after the last one may be cut, as Go allows), the end: EOF at
   a block boundary or a zero block ends the archive, but a zero block

@@ -460,3 +460,21 @@ test_that("a member with an empty name is listed, as Go lists it, and refused on
   expect_error(archive_extract(z, file.path(parent, "out")), class = "zuarchive_error_path")
   expect_identical(list.files(parent, all.files = TRUE, recursive = TRUE), character(0))
 })
+
+test_that("a NUL in a pax GNU.sparse.name is _path, as one in a pax path is", {
+  # Found by fuzz-tar: the sparse name replaced the member's name with
+  # its NUL inside.
+  nul <- as.raw(c(0x61, 0x00, 0x62))
+  for (records in list(
+    list(path = nul),
+    list(GNU.sparse.name = nul),
+    list(GNU.sparse.major = "0", GNU.sparse.minor = "1", GNU.sparse.name = nul, GNU.sparse.size = "1")
+  )) {
+    b <- tar_build(tar_pax(records), tar_entry("a.txt", "x"))
+    expect_error(
+      archive_list(archive_open(b, format = "tar")),
+      class = "zuarchive_error_path",
+      info = names(records)
+    )
+  }
+})

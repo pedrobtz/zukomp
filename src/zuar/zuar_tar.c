@@ -506,11 +506,13 @@ static zuar_status parse_pax(const unsigned char *buf, size_t n, pending *m,
         kn = (size_t)(eq - k);
         v = eq + 1;
         vn = (size_t)(rec + len - 1 - v);
-        /* validPAXRecord: a key, with no NUL; no NUL in a path or name. */
+        /* validPAXRecord: a key, with no NUL; no NUL in a path or name,
+         * GNU.sparse.name included, which replaces the member's name. */
         if (kn == 0) {
             return ZUAR_E_MALFORMED;
         }
-        if (key_is(k, kn, "path") || key_is(k, kn, "linkpath")) {
+        if (key_is(k, kn, "path") || key_is(k, kn, "linkpath") ||
+            key_is(k, kn, "GNU.sparse.name")) {
             if (has_nul(v, vn)) {
                 return ZUAR_E_NAME;
             }

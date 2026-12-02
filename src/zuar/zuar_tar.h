@@ -69,8 +69,8 @@ typedef struct zuar_tar zuar_tar;
  * length, a negative size, a member whose data runs past the end, a
  * partial header block, a zero block followed by a non-zero one, a pax or
  * GNU record larger than ZUAR_TAR_SPECIAL_MAX or with no entry after it;
- * ZUAR_E_NAME for a NUL in a pax path or link path; then, as each member
- * is reached, max_entries, max_name (bytes of the UTF-8 name) and
+ * ZUAR_E_NAME for a NUL in a pax path, link path or GNU.sparse.name;
+ * then, as each member is reached, max_entries, max_name (bytes of the UTF-8 name) and
  * max_total (the sum of the members' sizes). *out is NULL unless the
  * status is ZUAR_OK. mem must outlive the reader. */
 zuar_status zuar_tar_open(zuar_tar **out, const unsigned char *mem,

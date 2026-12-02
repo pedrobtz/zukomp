@@ -1,6 +1,27 @@
 # Changelog
 
+## zukomp (development version)
+
+### The ZIP writer in `libzukomp.a`
+
+- For packages linking the static library: `libzukomp.a` now carries
+  miniz’s ZIP writer, `mz_zip_writer_*`, beside the reader, so
+  `zuarchive` can write ZIP files from the same miniz instead of
+  vendoring a second one
+  ([\#174](https://github.com/pedrobtz/zukomp/issues/174)). It writes to
+  memory, through a write callback or to a file. `zukomp.so` is
+  unchanged and still contains no ZIP code. A local patch
+  (`MINIZ_NO_CLOCK`) keeps the writer from reading the clock or the time
+  zone: a member added without a time gets zero date and time fields,
+  and a given time is stored as its UTC date and time, clamped to
+  1980-2107, so the same members and times give the same bytes on every
+  machine. A consumer still defines only
+  `MINIZ_NO_ZLIB_COMPATIBLE_NAMES`. The archive grows by about 87 KB
+  (215 KB to 302 KB on macOS arm64).
+
 ## zukomp 0.2.0
+
+CRAN release: 2026-11-23
 
 This release adds the zstd and LZ4 codecs, a feature rather than a fix.
 

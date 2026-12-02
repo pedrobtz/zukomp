@@ -208,6 +208,35 @@ archive_undefined <- function() {
   unique(sub("^_+", "", syms))
 }
 
+# Of the archive's defined names, those that carry none of the prefixes the
+# archive allows (#173): zukompv_ for the renamed vendored zstd, lz4 and
+# snappy, zu_ and zukomp_static_api for zukomp's own, and miniz's own
+# prefixes, since its header is the installed interface.
+#
+# Toolchains define names of their own beside the code's, and two kinds
+# spell another symbol's name inside theirs. Those are read through to the
+# name they carry, which must itself be allowed, so that an unprefixed
+# vendored symbol fails the audit under any toolchain:
+#
+# - mingw-w64 GCC emits `.refptr.<name>`, a COMDAT pointer slot, for each
+#   external symbol whose address a translation unit takes (seen on the
+#   Windows legs: `.refptr.zukompv_HUF_compress1X_repeat`).
+# - ASan on ELF emits `__odr_asan_gen_<name>`, an ODR indicator, per
+#   instrumented global.
+#
+# And three names are the sanitizer's alone, matched exactly: ASan's ELF
+# section bounds `__start_asan_globals` and `__stop_asan_globals`, and its
+# Mach-O `___asan_globals_registered`. Names here have had one leading
+# underscore removed (archive_defined_names()).
+archive_unprefixed <- function(names) {
+  carried <- sub("^\\.refptr\\.", "", names)
+  carried <- sub("^_*odr_asan_gen_", "", carried)
+  own <- c("_start_asan_globals", "_stop_asan_globals",
+           "__asan_globals_registered")
+  allowed <- "^(zukompv_|zu_|zukomp_static_api$|mz_|tdefl_|tinfl_|miniz_)"
+  names[!(names %in% own) & !grepl(allowed, carried)]
+}
+
 # The names the archive defines, bare: no Mach-O or Windows leading
 # underscore. Global ones only (nm -g), hidden or not -- hidden visibility
 # keeps them out of a consumer's export table, not out of its link.

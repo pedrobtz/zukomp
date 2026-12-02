@@ -146,6 +146,23 @@ test_that("the archive defines the static table and nothing that needs R", {
                    character())
 })
 
+test_that("the archive's prefix audit sees through toolchain names", {
+  # The audit below must not pass on a toolchain's spelling of an unprefixed
+  # vendored name, nor fail on a toolchain's own names: so it is checked
+  # here on names, not only on whatever this machine's compiler emitted.
+  ok <- c("zukompv_ZSTD_compress", "zu_int_codec_identity", "mz_version",
+          "zukomp_static_api",
+          ".refptr.zu_int_codec_identity", ".refptr.zukompv_HUF_compress1X_repeat",
+          "_odr_asan_gen_zu_int_codec_zstd", "__odr_asan_gen_zukompv_LZ4_compress",
+          "_start_asan_globals", "_stop_asan_globals",
+          "__asan_globals_registered")
+  expect_identical(archive_unprefixed(ok), character())
+  bad <- c("ZSTD_compress", ".refptr.ZSTD_compress",
+           "_odr_asan_gen_LZ4_compress_default", "carquet_snappy_decompress",
+           "start_asan_globals_x", "XXH64")
+  expect_identical(archive_unprefixed(bad), bad)
+})
+
 test_that("every vendored symbol in the archive carries zukomp's prefix", {
   # The archive is linked into shared objects that may hold another zstd,
   # lz4 or snappy (qio vendors all three). Hidden visibility keeps the
@@ -155,11 +172,9 @@ test_that("every vendored symbol in the archive carries zukomp's prefix", {
   # zukomp_static_api are zukomp's own. miniz keeps mz_, tdefl_, tinfl_ and
   # miniz_: its header is installed, and consumers (zuxlsx, zuarchive) call
   # it by name and assert on those names.
-  allowed <- "^(zukompv_|zu_|zukomp_static_api$|mz_|tdefl_|tinfl_|miniz_)"
-  stray <- grep(allowed, archive_defined_names(), value = TRUE, invert = TRUE)
-  # Names a sanitizer or coverage build's compiler emits are not vendored.
-  stray <- grep("^_*(asan|ubsan|tsan|msan|sancov|llvm|gcov)", stray,
-                value = TRUE, invert = TRUE)
+  # archive_unprefixed() reads through the names toolchains generate for
+  # other symbols (helper-abi.R).
+  stray <- archive_unprefixed(archive_defined_names())
   expect_identical(
     stray, character(),
     info = paste("defined without a prefix; rerun tools/make-archive-names.sh",

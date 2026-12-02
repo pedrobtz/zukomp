@@ -14,6 +14,7 @@
 
 #include "zuar_zip.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -542,10 +543,14 @@ zuar_status zuar_zip_open(zuar_zip **out, const unsigned char *mem,
     z->limits = *limits;
     if (path != NULL) {
         zuar_off end;
+        errno = 0;
         z->file = fopen(path, "rb");
         if (z->file == NULL) {
+            /* fopen() allocates; a failed allocation is not a missing
+             * file. */
+            int nomem = errno == ENOMEM;
             free(z);
-            return ZUAR_E_OPEN;
+            return nomem ? ZUAR_E_NOMEM : ZUAR_E_OPEN;
         }
         if (zuar_fseek(z->file, 0, SEEK_END) != 0 ||
             (end = zuar_ftell(z->file)) < 0) {

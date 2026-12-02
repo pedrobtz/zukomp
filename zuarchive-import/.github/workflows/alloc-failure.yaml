@@ -26,7 +26,9 @@ jobs:
     with:
       run: R_ENABLE_JIT=0 Rscript tools/alloc-exercise.R
       baseline-run: R_ENABLE_JIT=0 Rscript tools/alloc-exercise.R --baseline
-      expect-pattern: "cannot allocate|memory exhausted|out of memory"
+      # R words its allocation failures several ways (allocVector, R_Calloc,
+      # R_AllocStringBuffer), and the shell running `run` its own.
+      expect-pattern: "cannot allocate|could not allocate|Could not allocate|memory exhausted|out of memory|out of virtual memory"
       target-pattern: "zuarchive: out of memory"
       min-target-hits: 1
       max-allocations: 1500

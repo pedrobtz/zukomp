@@ -1,0 +1,20 @@
+Fixtures for the zuarchive test suite. Every file here is written by
+tools/fixtures/make-fixtures.R, run from the package root:
+
+  Rscript tools/fixtures/make-fixtures.R
+
+The generator's comments carry the detail: which specification each
+hand-built layout follows, field by field. MD5 sums are of the committed
+files, from tools::md5sum().
+
+file            made by                                         md5
+--------------  ----------------------------------------------  --------------------------------
+cfb-header.cfb  by hand, [MS-CFB] 2.2 version 3 header          13f69ca51847dd980e87a2221cdf98a5
+random.bin      set.seed(20261202); sample.int(256, 1024)       21dd04f500ccd104f23746994fe59fd8
+tar-gnu.tar     by hand, GNU tar manual OLDGNU header           5472101e45d4ce75d8c14df98e1c9ded
+tar-ustar.tar   utils::tar(tar = "internal"), R 4.6.2           3689f9137602284714fdb22d6414ab04
+zip-empty.zip   by hand, APPNOTE.TXT 4.3.16 EOCD record         76cdb2bad9582d23c1f6f4d868218d6c
+zip-one.zip     zip::zip(mode = "mirror"), zip 3.0.2            0f901499dbd8986daf4e8dca2d3dd0ac
+
+zip-one.zip, tar-ustar.tar and tar-gnu.tar hold one member, hello.txt,
+containing "zuarchive fixture\n", modified 2026-12-02 00:00:00 UTC.

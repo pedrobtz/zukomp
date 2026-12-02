@@ -28,10 +28,15 @@ jobs:
       # (libarchive-tools) are installed first, and
       # ZUARCHIVE_SYSTEM_TOOLS=required turns a missing tool into a failure
       # instead of a skip. Elsewhere the tests use the tools a runner has.
+      #
+      # The same holds for the Compound File reader's oracle, Python's
+      # olefile (test-cfb.R, design section 7): Ubuntu's python3-olefile is
+      # installed beside the system Python, and ZUARCHIVE_PYTHON names that
+      # Python, so the comparison runs here or the job fails.
       native: true
       native-run: >-
         sudo apt-get update -qq
-        && sudo apt-get install -y -qq --no-install-recommends unzip libarchive-tools
-        && ZUARCHIVE_SYSTEM_TOOLS=required Rscript tools/ci-run-tests.R
+        && sudo apt-get install -y -qq --no-install-recommends unzip libarchive-tools python3-olefile
+        && ZUARCHIVE_SYSTEM_TOOLS=required ZUARCHIVE_PYTHON=/usr/bin/python3 Rscript tools/ci-run-tests.R
     permissions:
       contents: write

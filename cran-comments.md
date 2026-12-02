@@ -48,14 +48,15 @@ functions are exported from the shared object, which still exports
 * Authors and copyright holders are listed in `Authors@R` and
   `inst/COPYRIGHTS`. The
   upstream licence is in `src/vendor/miniz/LICENSE`.
-* Six small local patches are applied, each recorded in `inst/COPYRIGHTS`.
+* Seven small local patches are applied, each recorded in `inst/COPYRIGHTS`.
   They add a compile-out guard for the PNG writer, make the decoder reject
   out-of-range match distances (with a history count that saturates, so it
   cannot wrap on 32-bit platforms), blocks with no end-of-block code, and the
   literal/length and distance codes RFC 1951 reserves, make miniz's
   `assert()` macro overridable so it cannot abort R, and make the ZIP reader
   in the static library refuse four hostile archives it accepted or hung on
-  (#92).
+  (#92). The seventh keeps the ZIP writer, which only the static library
+  contains (#174), from reading the clock or the time zone.
 
 ## Installed files beyond the shared object
 
@@ -63,7 +64,7 @@ For packages that link to zukomp through `LinkingTo`, `src/install.libs.R`
 also installs:
 
 * `lib/libzukomp.a` (under `R_ARCH`): a second, position-independent build of
-  the bundled miniz with its ZIP reader enabled. R never loads it.
+  the bundled miniz with its ZIP reader and writer enabled. R never loads it.
 * `include/miniz.h`, the matching header.
 * `licenses/miniz-LICENSE`, miniz's MIT notice, since `miniz.h` carries none.
 

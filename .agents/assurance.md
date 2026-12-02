@@ -27,7 +27,8 @@ kinds:
   decision 28. No R-visible object outlives a .Call today (phase 2 adds
   them).
 - emits: every encoder writes bytes that gzip, zlib, zstd and lz4
-  readers consume.
+  readers consume, and libzukomp.a ships miniz's ZIP writer, whose
+  archives any ZIP reader consumes (#174).
 
 ## Required checks
 
@@ -96,6 +97,8 @@ knows the answer:
 | ZIP reader in `libzukomp.a`, decode   | round trip: members of a zukomp-built `probe.zip` extract to the bytes compressed                        | consumer.yaml (tools/check-linking.sh, tools/zukomplink)     |
 | ZIP reader in `libzukomp.a`, decode   | Python `zipfile`'s archives list and extract to what `zipfile` reads; one-field hostile edits are read or refused as APPNOTE.TXT declares, refusals classed | tools/check-zip-reader.py over fuzz/corpus/zip/ (fuzz.yaml replay) |
 | ZIP reader in `libzukomp.a`, decode   | under fuzzing: a success delivers the declared size with the declared CRC-32, the iterator, `extract_to_mem` and `extract_to_callback` agree, a refusal carries an `mz_zip_error` | fuzz/archive/fuzz_zip_reader.c (fuzz.yaml)                   |
+| ZIP writer in `libzukomp.a`, encode   | the bytes the other side received: Python `zipfile` (testzip, names in order, each member's bytes, the CRC-32 against `zlib.crc32`, `date_time` as the given time's UTC fields or zero) and `unzip -t` read what each writer path wrote (heap and write callback, members whole and through a read callback, stored) | consumer.yaml, platforms.yaml (tools/check-linking.sh, tools/check-zip-writer.py) |
+| ZIP writer in `libzukomp.a`, encode   | round trip through miniz's reader on every writer path, CRC-32 against an R implementation; the date and time fields read from both headers by offset against R's UTC calendar, at both ends of the DOS range; the same bytes twice across a clock tick, in four time zones, and equal to a committed `written.zip` on every leg | tools/zukomplink/tests/testthat/test-writer.R (consumer.yaml, platforms.yaml) |
 <!-- markdownlint-enable MD013 -->
 
 ## Objects
@@ -135,6 +138,7 @@ One row per limit the package enforces. "Straddled by" is the test of
 | lz4-block `expected_size` ceiling         | decoded bytes, `INT_MAX`                 | tests/testthat/test-lz4.R (`INT_MAX + 1` refused before allocating, and a tighter `max_output` wins; `INT_MAX` itself is a 2 GiB allocation and is not run, #143) |
 | DEFLATE match distance against the window (patch 0002) | bytes back, 32768 or bytes emitted so far | tests/testthat/test-malformed.R (distances one past the bytes emitted refused; valid streams swept across the 32 KiB window edge at one-byte chunks) |
 | drive-loop calls that move nothing        | consecutive calls, 2                     | tools/zukomptest/tests/testthat/test-stuck-codec.R (consumer.yaml: a third-party codec that stalls is stopped, one that progresses is not) |
+| ZIP writer's DOS date range (patch 0007)  | seconds since the epoch, UTC: 1980-01-01 00:00:00 to 2107-12-31 23:59:58 | tools/zukomplink/tests/testthat/test-writer.R (each end, one second either side, the epoch, a day before it and 400 days past the end; clamped. consumer.yaml, platforms.yaml) |
 <!-- markdownlint-enable MD013 -->
 
 The DEFLATE `max_output` and `expected_size` rows were not only untested:

@@ -57,6 +57,9 @@ packages that depend on zukomp, from their `DESCRIPTION` on GitHub, checked
 
 - `zuxlsx`: `LinkingTo:` only, the archive mode (`libzukomp.a`, miniz's ZIP
   reader).
+- `zuarchive` (in development, not on CRAN): `LinkingTo:` only, the archive
+  mode, for miniz's ZIP reader and writer (#174; its design D1); the codecs
+  in the archive are #173.
 - `zuarrow`: `Imports:` and `LinkingTo:` on `zukomp (> 0.1.0)`, the table
   mode (`zukomp_api()` in its `src/zar_codecs.c`, for zstd and lz4-frame).
 - `zunpy`: `Imports:` only, through `komp_compress()` and `komp_decompress()`.
@@ -207,7 +210,7 @@ zukomp has **two** downstream consumption modes, and a fixture package for each.
 | | table (`zukomp_get_api`) | archive (`libzukomp.a`) |
 |---|---|---|
 | fixture | [tools/zukomptest](tools/zukomptest) | [tools/zukomplink](tools/zukomplink) |
-| models | `zuarrow`, and an HTTP client (`zuhttp` links system zlib instead, its D-7; #32) | `zuxlsx` (already one) |
+| models | `zuarrow`, and an HTTP client (`zuhttp` links system zlib instead, its D-7; #32) | `zuxlsx` (the reader), `zuarchive` (reader and writer) |
 | `DESCRIPTION` | `Imports:` **and** `LinkingTo:` | `LinkingTo:` only |
 | `NAMESPACE` | an `importFrom()` directive | nothing |
 | header | `zukomp.h`, no miniz type in sight | `miniz.h`, off the same `LinkingTo` include path |
@@ -235,6 +238,8 @@ Four things about that script:
 `mz_version()` is the fixture's canary on purpose: a real call, not the `MZ_VERSION` macro, which the header alone would satisfy. `check-linking.sh` compares what the *archive* reports against `komp_info()$vendored` from the *shared object* — `src/Makevars` compiles `miniz.c` twice, and nothing else would notice the two drifting apart. It is a run-time cross-check rather than a third pinned literal, because `tools/vendor/verify` keeps the manifest and `test-abi.R` in step and cannot see a copy buried in a shell script.
 
 And the assertion no symbol table can make: **`mtime` must be a real timestamp.** This is the consumer-side face of the `MINIZ_NO_TIME` rule under Vendored native code — the archive is compiled `-UMINIZ_NO_TIME` so `mz_zip_archive_file_stat` ends in `m_time`, and a consumer that defined it would read a two-word struct where the archive wrote a `time_t`. Silent, not a link error, which is why a test reads a date back rather than trusting the flags.
+
+**The writer must not read the clock or the time zone** (#174, design §22 decision 34). With `MINIZ_NO_TIME` off, upstream's writer stamps a member given no time with `time()` and converts a given time through `localtime()`; `tools/patches/miniz/0007-zip-writer-no-clock.patch` adds `MINIZ_NO_CLOCK`, which only the archive's compilation defines, so no time gives zero DOS fields and a given time is stored as its UTC fields, clamped to 1980-2107. `test-linking.R` audits the archive's undefined symbols for `time`/`localtime` beside CRAN's banned set (file I/O is allowed there: the reader's and writer's file entry points need it). The fixture's `test-writer.R` reads the fields out of the bytes rather than through miniz's reader, which converts back with `mktime()` in local time and so would agree with a wrong writer in UTC. `inst/extdata/written.zip` is the committed output every leg must reproduce; regenerate it only on purpose (the test says how), since zuarchive promises identical bytes. `check-linking.sh` also hands the writer's output to Python's `zipfile` (`tools/check-zip-writer.py`, required on a CI leg) and `unzip -t`, and fails if the fixture's shared object exports any `mz_` symbol.
 
 ### Fuzzing
 
@@ -294,7 +299,7 @@ checksum), each with its upstream `LICENSE` under `src/vendor/<lib>/`:
 
 | library | version | licence | local patches (`tools/patches/<lib>/`) |
 |---|---|---|---|
-| miniz | 3.1.2 | MIT | `0001-guard-png-writer.patch`, `0002-validate-match-distance.patch`, `0003-guard-mz-assert.patch`, `0004-reject-missing-end-of-block.patch`, `0005-zip-reader-hostile-input.patch`, `0006-reject-reserved-codes.patch` |
+| miniz | 3.1.2 | MIT | `0001-guard-png-writer.patch`, `0002-validate-match-distance.patch`, `0003-guard-mz-assert.patch`, `0004-reject-missing-end-of-block.patch`, `0005-zip-reader-hostile-input.patch`, `0006-reject-reserved-codes.patch`, `0007-zip-writer-no-clock.patch` |
 | zstd | 1.5.7 | BSD-3-Clause | `0001-drop-clang-diagnostic-pragma.patch`, `0002-check-content-size-after-empty-last-block.patch`, `0003-check-rle-block-size-not-body.patch`, `0004-refuse-empty-compressed-block.patch` |
 | lz4 | 1.10.0 | BSD-2-Clause | `0001-drop-unused-function-pragmas.patch` |
 
@@ -323,4 +328,4 @@ Object files must never reach the tarball — `.Rbuildignore` excludes `src/`'s 
 - `include/miniz.h`, copied from the vendored tree rather than duplicated under `inst/`, so the header a consumer compiles cannot drift from the sources the archive was compiled from.
 - `licenses/miniz-LICENSE`. This is a licensing obligation, not tidiness: `miniz.h` carries **no** copyright line and **no** permission notice of its own — both live in `miniz.c` and in `src/vendor/miniz/LICENSE` — and nothing outside `inst/` is installed, so before this the notice reached the source tarball and stopped there while the installed package shipped the header and a compiled copy of miniz. `inst/COPYRIGHTS` describes both compilations and points at it.
 
-**A consumer of the archive must define `MINIZ_NO_ZLIB_COMPATIBLE_NAMES` and nothing else**, and the second half is the one that bites. `MINIZ_NO_TIME` swaps `MZ_TIME_T` between `time_t` and a two-word struct, which changes the layout of `mz_zip_archive_file_stat` between the consumer's translation unit and the archive — a silent mismatch, not a link error. `MINIZ_NO_STDIO` removes `mz_zip_reader_init_file()`'s declaration outright. `src/Makevars` sets both, because `zukomp.so` has no ZIP layer to describe, which makes it exactly the wrong file for a consumer to copy from; `README.md` and `tools/check-linking.sh` both say so.
+**A consumer of the archive must define `MINIZ_NO_ZLIB_COMPATIBLE_NAMES` and nothing else**, and the second half is the one that bites. `MINIZ_NO_TIME` swaps `MZ_TIME_T` between `time_t` and a two-word struct, which changes the layout of `mz_zip_archive_file_stat` between the consumer's translation unit and the archive — a silent mismatch, not a link error. `MINIZ_NO_STDIO` removes `mz_zip_reader_init_file()`'s declaration outright, and `MINIZ_NO_ARCHIVE_WRITING_APIS` every `mz_zip_writer_*` one. The archive's own `MINIZ_NO_CLOCK` need not be repeated: it is in `miniz.c` only. `src/Makevars` sets the first three for `zukomp.so`, because `zukomp.so` has no ZIP layer to describe, which makes it exactly the wrong file for a consumer to copy from; `README.md` and `tools/check-linking.sh` both say so.

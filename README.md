@@ -104,8 +104,8 @@ zu_status st = api->decompress_one(&o, src, src_len, dst, n, &written);
 ```
 
 **The static archive** is for a consumer that needs the ZIP *container* layer
-rather than a codec: reading the members of a `.zip`, an `.xlsx` or any other
-ZIP-shaped format. That layer is trimmed out of `zukomp.so` on purpose and is
+rather than a codec: reading or writing the members of a `.zip`, an `.xlsx` or
+any other ZIP-shaped format. That layer is trimmed out of `zukomp.so` on purpose and is
 not reachable through the table. An installed zukomp carries
 
 ```
@@ -115,7 +115,7 @@ zukomp/licenses/miniz-LICENSE
 ```
 
 where the archive is a second compilation of the same vendored `miniz.c`, with
-the ZIP reader, `stdio` and timestamps left in. `LinkingTo: zukomp` puts the
+the ZIP reader and writer, `stdio` and timestamps left in. `LinkingTo: zukomp` puts the
 header on the include path; the archive's location comes from
 `system.file("lib", .Platform$r_arch, package = "zukomp")`, which a `configure`
 script can resolve into `src/Makevars` without adding an `Imports:` dependency:
@@ -151,11 +151,20 @@ Four things to know before taking this route:
   to a two-word struct, which changes the layout of
   `mz_zip_archive_file_stat` between your translation unit and the archive --
   a silent mismatch, not a link error. `MINIZ_NO_STDIO` removes the
-  declaration of `mz_zip_reader_init_file()` entirely. zukomp's own
-  `src/Makevars` sets both, because `zukomp.so` has no ZIP layer to describe;
-  do not copy them from there.
-- **The reader is all there is.** `MINIZ_NO_ARCHIVE_WRITING_APIS` stays set,
-  so `mz_zip_writer_*` compiles from the header but does not link.
+  declaration of `mz_zip_reader_init_file()` entirely, and
+  `MINIZ_NO_ARCHIVE_WRITING_APIS` every `mz_zip_writer_*` one. zukomp's own
+  `src/Makevars` sets all three, because `zukomp.so` has no ZIP layer to
+  describe; do not copy them from there.
+- **The writer is there too, and reads no clock.** `mz_zip_writer_*` links
+  as well (to memory, through a write callback, or to a file). The archive
+  is built with zukomp's `MINIZ_NO_CLOCK` patch: a member added without a
+  time gets zero date and time fields instead of the current time, and a
+  given `time_t` is stored as its UTC date and time, clamped to the range
+  the fields hold (1980 to 2107), instead of going through `localtime()`.
+  The same members and times therefore give the same bytes on every
+  machine. Reading is unchanged: `m_time` still comes from `mktime()`, in
+  local time. You do not define `MINIZ_NO_CLOCK` yourself; it changes no
+  declaration.
 - **You get your own copy of miniz**, linked into your shared object, sharing
   no state with the one inside `zukomp.so`. A zukomp update does not reach it
   until you rebuild. It carries zukomp's local patches, the RFC 1951

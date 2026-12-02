@@ -210,13 +210,57 @@ R:
 - *Decided 2026-12-02 (Stage 2):* the readers' argument refusals: `z`
   not a handle, or `callback` not a function, is `zuarchive_error` (no
   subclass); a handle of a format this version does not read yet (tar
-  until Stage 4, CFB until Stage 5) is `_format`; `name` not a single
+  until Stage 5, CFB until Stage 4) is `_format`; `name` not a single
   non-`NA`, non-empty string is `_path`; `as` other than `"raw"` or
   `"text"` is `_format`; `chunk_size` not a whole number from 1 to
   `.Machine$integer.max` is `_limit` with `limit = "chunk_size"`.
 - `archive_extract(x, exdir, members = NULL)`: the paths written.
+  *Decided 2026-12-02 (Stage 3):* ZIP only, until Stages 4 and 5 add CFB and
+  tar; another format's handle is `_format`. `x` is a
+  handle or what `archive_open()` takes; `members` is `NULL` (all) or
+  names matched byte for byte as `archive_read()` matches them (an
+  unknown name is `_not_found`, a repeated or `NA` one `_path`). `exdir`
+  is created if missing; a file there is `_path`. Every member to
+  extract is checked before anything is written: its path (§6), then
+  the per-member checks of `archive_read()` (limits, encryption,
+  method). Files are created exclusively (`O_CREAT | O_EXCL`, `"wbx"` on
+  Windows): nothing is overwritten, and anything already at a member's
+  path, or a symbolic link among the directories above it, is `_path`
+  (`ZUAR_E_EXISTS`). A member corrupt part-way (CRC, DEFLATE) stops the
+  extraction: its partial file is removed, the members before it stay,
+  and every condition carries `written`, the paths written before the
+  failure. A failure to create a directory or write a file is
+  `zuarchive_error` with no subclass. Returns, invisibly, `exdir` joined
+  with each cleaned name, in archive order, directory members included.
+  Times and permissions are not restored.
 - `archive_write(path, files, format, names, mtime, compression)`: the
   path.
+  *Decided 2026-12-02 (Stage 3):* `archive_write(path, files, format =
+  "zip", names = basename(files), mtime = "fixed", compression =
+  "deflate")`, returning `path` invisibly. `format = "tar"` is `_format`
+  until Stage 5. `files` are regular files (a directory is `_path`), read
+  once each, in order; a file that changes size while read is
+  `zuarchive_error`. `names` must already be in the clean form §6
+  defines, checked with the portable rules (no Windows device rule, so
+  the same call works on every OS); a duplicate, an unsafe name, or one
+  over 65535 bytes (the ZIP name field) is `_path`. `mtime = "fixed"`
+  stores 1980-01-01 00:00:00 (MS-DOS date `0x0021`, time 0), the
+  earliest the format holds, so output depends on nothing but the bytes
+  and names; `"file"` takes each file's modification time; a `POSIXct`
+  of length 1 or `length(files)` is used as given. Times are stored as
+  their UTC wall-clock time floored to an even second (the format's
+  resolution); outside 1980-01-01 to 2107-12-31 23:59:58 they are
+  `_format`. `compression` is `"deflate"` (miniz level 6; members of
+  three bytes or fewer, and empty ones, are stored, as miniz does) or
+  `"stored"`. Each entry has the UTF-8 flag (bit 11) and sizes in the
+  local header (no data descriptor), version made by 0 (MS-DOS),
+  external attributes 0, and no extra field but ZIP64's: no 0x5455
+  extended timestamp, no Unix mode, so nothing host-dependent reaches
+  the bytes. The archive is written to a temporary file beside `path`
+  and renamed over it at the end, so a failure leaves `path` as it was.
+  Same inputs, same bytes on every platform and locale, held by golden
+  SHA-256 digests in the tests (the digests change if zukomp's miniz
+  changes its DEFLATE output, a reason to re-record them knowingly).
 - `archive_limits(...)`: the limits of §6.
 
 C, through `R_RegisterCCallable` and a header in `inst/include`, and
@@ -249,6 +293,24 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   letters, NUL bytes and backslashes treated as separators; symlinks
   and hard links in tar are refused unless asked for, and never point
   outside `exdir`. Duplicate names are an error on extract.
+  *Decided 2026-12-02 (Stage 3), the path rules:* one cleaner in C,
+  `zuar_path_clean()` (`src/core/zuar_path.c`), used by extraction and,
+  for names given to it, by the writer. A name is split on `/`; empty
+  and `.` components are dropped. Refused, with the reason in the
+  condition: empty once cleaned, a NUL byte, a backslash, a leading `/`,
+  any `:` (a drive letter, a drive-relative `C:x`, an NTFS stream; on
+  every OS, so an archive extracts on all or none), a `..` component;
+  and when extracting on Windows, a component that is a device name
+  (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, with any
+  extension, case-insensitive, as Go's `isReservedName`) or that ends in
+  `.` or a space. Two members cleaning to one path are `_path` on
+  extract (on read, a repeated name stays `_malformed`), and so is a
+  file member whose path another member needs as a directory, and a
+  symbolic link member (ZIP symlinks are not extracted; tar's are
+  Stage 5's). Directories are created one component at a time and each
+  checked with `lstat()`: a link or file in the way is `_path`. On a
+  case-insensitive file system two names differing in case are caught by
+  the exclusive create of the second.
 - **Conditions:** `zuarchive_error` with subclasses `_format`,
   `_malformed`, `_encrypted`, `_limit`, `_path`, `_crc`, `_not_found`,
   matching the vocabulary `anydoc` exposes, so a document converter can
@@ -373,6 +435,24 @@ The stages, their order and exit criteria are in [roadmap.md](roadmap.md).
   `libzukomp.a` rather than vendoring a second copy, so one pin and one
   set of patches serve the family. zukomp 0.2.0 ships the reader; the
   writer is pedrobtz/zukomp#174, needed before Stage 3 of the roadmap.
+  *Decided 2026-12-02 (Stage 3):* the writer comes from zukomp's
+  development version (0.2.0.9000, pedrobtz/zukomp#175, installed with
+  `remotes::install_github("pedrobtz/zukomp")`, hence `Remotes:`).
+  Its version number does not tell the two builds apart, so `configure`
+  looks for `mz_zip_writer_add_read_buf_callback` in `libzukomp.a` and
+  stops with that advice when it is missing. Reading miniz's writer
+  found two ZIP64 defects: it switches to ZIP64 only past, not at,
+  `0xFFFFFFFF` bytes and `0xFFFF` entries, and its central directory
+  ZIP64 extra field is composed wrongly when an entry's uncompressed
+  size is at least `0xFFFFFFFF` but its compressed size is not, and the
+  local header offset is too (and when only the compressed size is). So
+  `src/core/zuar_zipw.c` decides ZIP64 up front, for the whole archive,
+  when there are `0xFFFF` or more members, any size reaches
+  `0xFFFFFFFF`, or the worst-case total (DEFLATE's bound plus headers)
+  could; and it refuses, as `_format` (`ZUAR_E_UNWRITABLE`), an entry
+  whose sizes and offset fall in the layouts miniz writes wrongly,
+  rather than write a broken archive. Both are worth an issue on
+  zukomp; until fixed there, the refusal stands.
 - **D2.** tar is own C, not microtar: pax and GNU long names are
   required to read what GNU tar and R's own `tar()` write.
 - **D3.** CFB is in scope. Without it every legacy Office reader (doc,

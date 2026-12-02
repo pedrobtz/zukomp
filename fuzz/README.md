@@ -1,6 +1,6 @@
 # Fuzzing
 
-Eleven libFuzzer targets: ten over the parsers, and one over the stream
+Thirteen libFuzzer targets: twelve over the parsers and encoders, and one over the stream
 handles' lifecycle. They link the pure-C core with no R
 in the process, which is only possible while `src/zu_internal.h` stays free
 of R — an `Rinternals.h` error when building here means something leaked
@@ -15,6 +15,8 @@ fuzz/run.sh 60         # 60 seconds per target
 |---|---|
 | `fuzz_decode_gzip` / `_zlib` / `_raw` | whole-stream decode per codec |
 | `fuzz_decode_zstd` / `_lz4_frame` / `_lz4_block` | the same, for the codecs added in #55: zukomp's driving of libzstd and liblz4 (stall classification, frame continuation, lz4-block's size search), not the libraries themselves, which are fuzzed upstream |
+| `fuzz_decode_snappy_raw` / `_snappy_frame` | the same, for the Snappy codecs added in #173, against decoders written from Google's format descriptions alone (`fuzz_snappy_ref.h`): verdict and every byte must agree |
+| `fuzz_roundtrip` | every codec's encoder at fuzzer-chosen levels, chunkings and flushes, decoded back by zukomp and by the codec's reference |
 | `fuzz_gzip_header` | the gzip header parser alone, byte at a time |
 | `fuzz_sniff` | detection over arbitrary bytes |
 | `fuzz_stream_boundaries` | decode with fuzzer-chosen chunk splits |

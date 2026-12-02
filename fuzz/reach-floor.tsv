@@ -1,6 +1,8 @@
 # Fuzz reach floors (fuzz/reach.sh, #67): percent of lines reached, per file
 # and in total, a little under what was measured. Raise a floor in the change
 # that adds the seeds or harness; never lower one without saying why there.
+# codec_snappy.c measured 2026-12-02 (macOS, Apple clang, whole corpus with
+# the snappy-raw and snappy-frame decode targets of #173): 76.8.
 # Measured 2026-11-10 on macOS (Apple clang), whole corpus, after #98 added
 # fuzz_lifecycle and its op-sequence seeds:
 #   codec_deflate 82.1, codec_identity 84.1, codec_lz4 78.8, codec_zstd 73.0,
@@ -11,6 +13,7 @@
 src/codec_deflate.c	79
 src/codec_identity.c	81
 src/codec_lz4.c	75
+src/codec_snappy.c	74
 src/codec_zstd.c	70
 src/zu_buf.c	62
 src/zu_frames.c	66

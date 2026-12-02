@@ -647,14 +647,15 @@ test_that("archive_list(), archive_read() and archive_stream() refuse what is no
     released <- archive_open(fixture("zip-one.zip"))
     handle_release(released)
     expect_error(reader(released), class = "zuarchive_error")
-    # tar and Compound File handles: not readable in this version.
+    # tar handles: not readable in this version. A Compound File handle is
+    # read (Stage 4): a header alone is malformed.
     expect_error(
       reader(archive_open(fixture("tar-ustar.tar"))),
       class = "zuarchive_error_format"
     )
     expect_error(
       reader(archive_open(fixture("cfb-header.cfb"))),
-      class = "zuarchive_error_format"
+      class = "zuarchive_error_malformed"
     )
   }
 })

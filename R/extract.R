@@ -55,6 +55,9 @@
 #'   or repeated names.
 #' * `zuarchive_error_not_found`: a name in `members` is no member of the
 #'   archive.
+#' * `zuarchive_error_format`: the archive is not a ZIP. Compound File
+#'   stream names may hold control characters that some file systems
+#'   cannot store, so this version reads them with [archive_read()] only.
 #'
 #' A failure to create a directory or write a file raises `zuarchive_error`
 #' with no subclass. Each condition carries `member`, the member's name,
@@ -71,7 +74,7 @@
 archive_extract <- function(x, exdir, members = NULL) {
   call <- sys.call()
   z <- if (inherits(x, "zuarchive_handle")) x else open_handle(x, call = call)
-  zip_handle(z, call = call)
+  reader_handle(z, formats = "zip", call = call)
   path <- handle_path(z)
 
   res <- .Call(C_zuarchive_zip_list, z)

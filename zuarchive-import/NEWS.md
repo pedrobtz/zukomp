@@ -29,6 +29,17 @@
   spaces too). Nothing is overwritten, and a symbolic link on the way is
   not followed. A member found corrupt part-way is removed, and the
   condition lists in `written` the files written before it.
+* `archive_list()`, `archive_read()` and `archive_stream()` read Compound
+  Files ([MS-CFB], "OLE2": legacy `.doc`, `.xls`, `.ppt`, encrypted Office
+  files), versions 3 and 4. Storages and streams are listed by path from
+  the root entry (`"Root Entry/WordDocument"`), storages as directories;
+  a stream reads by that path, matched byte for byte. Every sector chain
+  is checked before any byte is handed over, and every `archive_limits()`
+  limit but `max_ratio` applies. Loops, sectors past the end, two names
+  equal but for case and other corruption raise
+  `zuarchive_error_malformed`; a name with a NUL or `/`
+  `zuarchive_error_path`. `archive_extract()` refuses Compound Files with
+  `zuarchive_error_format` for now.
 * miniz is linked statically from zukomp's `libzukomp.a` (`LinkingTo:
   zukomp (>= 0.2.0)`); zukomp is not loaded at run time. The ZIP writer
   needs zukomp's development version (`Remotes: pedrobtz/zukomp`), which

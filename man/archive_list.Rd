@@ -47,6 +47,20 @@ UTC. When the member carries one of the extra fields that record a time
 in UTC (extended timestamp 0x5455, NTFS 0x000a, or the Unix fields 0x000d
 and 0x5855), \code{mtime} comes from it instead: the last such field wins, as
 in Go's \code{archive/zip}.
+
+\strong{Compound Files} ("OLE2": legacy \code{.doc}, \code{.xls}, \code{.ppt}, encrypted
+Office files) have one row per storage and stream, the root entry
+excepted. Each is named by its path from the root entry, its own name
+included and components joined by \code{/}, such as
+\code{"Root Entry/WordDocument"}. Storages come before what they hold, and
+each storage's children are in the order the format sorts them (by
+name length, then name). A storage is a \code{"directory"} of size 0; a
+stream is a \code{"file"}, \code{"stored"}, with \code{compressed} equal to \code{size}.
+\code{mtime} is \code{NA} where the entry records no time, and \code{encrypted} is
+always \code{FALSE}: an encrypted Office document is ordinary streams to the
+container. The same limits apply, but \code{max_ratio}; \code{max_name} counts the
+bytes of the whole UTF-8 path. Every sector chain the listing needs is
+checked first.
 }
 \section{Conditions}{
 
@@ -56,12 +70,15 @@ Every refusal is an error of class \code{zuarchive_error} and a subclass:
 field names it.
 \item \code{zuarchive_error_malformed}: the central directory is missing,
 truncated or inconsistent, or members overlap or point outside the
-archive.
+archive. For a Compound File: a bad header, a sector chain that loops
+or leaves the file, a directory tree that reaches an entry twice, or
+a stream declared larger than the file.
 \item \code{zuarchive_error_encrypted}: the central directory itself is encrypted.
 \item \code{zuarchive_error_format}: a feature zuarchive does not read, such as a
-multi-disk archive; or a handle over a tar or Compound File archive,
-which this version cannot list yet.
-\item \code{zuarchive_error_path}: a member name contains a NUL byte.
+multi-disk archive; or a handle over a tar archive, which this version
+cannot list yet.
+\item \code{zuarchive_error_path}: a member name contains a NUL byte; in a
+Compound File, a name that is empty or contains \code{/}.
 \item \code{zuarchive_error_not_found}: the handle's file has gone.
 }
 

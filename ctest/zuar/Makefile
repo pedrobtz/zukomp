@@ -4,19 +4,25 @@
 #   make -C ctest            # build and run
 #   make -C ctest CC=clang CFLAGS='-fsanitize=address,undefined -g'
 #
-# Later stages add fuzz harnesses and mutation runs over the same core.
+# tools/fuzz/zip.c builds the same core under libFuzzer.
 
 CC ?= cc
 CFLAGS ?= -O1 -g
 WARN = -std=c99 -Wall -Wextra -Wpedantic -Werror
 CORE = ../src/core
+# zukomp's installed tree: include/miniz.h and lib/libzukomp.a, the miniz
+# the reader links (design D1). test-ctest.R passes it; by hand it is
+# found through Rscript.
+ZUKOMP = $(shell Rscript --vanilla -e 'cat(system.file(package = "zukomp"))')
+MINIZ_DEFS = -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES -DMINIZ_NO_ARCHIVE_WRITING_APIS
+SRCS = test_core.c $(CORE)/zuar_core.c $(CORE)/zuar_zip.c
 # Where the binary goes; test-ctest.R points it at a temporary file.
 BIN = ./zuar_ctest
 
 all: run
 
-$(BIN): test_core.c $(CORE)/zuar_core.c $(CORE)/zuar_core.h
-	$(CC) $(WARN) $(CFLAGS) -I$(CORE) -o $(BIN) test_core.c $(CORE)/zuar_core.c -lm
+$(BIN): $(SRCS) $(CORE)/zuar_core.h $(CORE)/zuar_zip.h
+	$(CC) $(WARN) $(CFLAGS) $(MINIZ_DEFS) -I$(CORE) -I'$(ZUKOMP)/include' -o $(BIN) $(SRCS) '$(ZUKOMP)/lib/libzukomp.a' -lm
 
 run: $(BIN)
 	$(BIN)

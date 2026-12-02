@@ -9,13 +9,7 @@ vignette: >
 ---
 
 ```{r, include = FALSE}
-# Not evaluated: written from .agents/design.md before the API exists.
-# Switch eval on, and check the output, once the functions are in. Each
-# chunk also says eval = FALSE in its header, because R CMD check without
-# built vignettes runs the tangled code, and tangling does not run this
-# chunk: archive_write(), archive_list() and archive_read() come in later
-# stages, and every chunk below needs at least one of them.
-knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 ```
 
 ```{r setup}
@@ -28,7 +22,7 @@ Compound File. zuarchive reads all three member by member, with one
 bounded reader that treats every input as hostile. This page uses one
 small ZIP with two members:
 
-```{r, eval = FALSE}
+```{r}
 src <- tempfile()
 dir.create(src)
 writeLines("Hello, archive.", file.path(src, "hello.txt"))
@@ -44,7 +38,7 @@ archive_write(zipfile, file.path(src, c("hello.txt", "data.csv")),
 `archive_open()` returns a handle. Members are read one at a time, as raw
 bytes or as text, without extracting anything to disk.
 
-```{r, eval = FALSE}
+```{r}
 z <- archive_open(zipfile)
 archive_list(z)
 archive_read(z, "hello.txt", as = "text")
@@ -55,7 +49,7 @@ archive_read(z, "hello.txt", as = "text")
 The input is a path or a raw vector in memory, and the format is
 detected from its content, never from the file name.
 
-```{r, eval = FALSE}
+```{r}
 bytes <- readBin(zipfile, "raw", file.size(zipfile))
 archive_format(bytes)
 # Open: Should archive_open() accept a connection, or only paths and raw?
@@ -69,8 +63,8 @@ refuses any member path that would land outside `exdir`. A refusal is a
 `zuarchive_error` with a subclass, so callers can tell a limit from a
 malformed or encrypted archive.
 
-```{r, eval = FALSE}
-small <- archive_open(zipfile, limits = archive_limits(max_member = 8))
+```{r}
+small <- archive_open(zipfile, limits = archive_limits(max_member = 4))
 tryCatch(
   archive_read(small, "data.csv"),
   zuarchive_error_limit = function(e) conditionMessage(e)
@@ -83,7 +77,7 @@ archive_extract(zipfile, exdir = tempfile())
 With fixed modification times, writing the same files twice produces
 identical archives on every platform.
 
-```{r, eval = FALSE}
+```{r}
 files <- file.path(src, c("hello.txt", "data.csv"))
 a <- tempfile(fileext = ".zip")
 b <- tempfile(fileext = ".zip")

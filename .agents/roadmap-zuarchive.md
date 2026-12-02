@@ -14,7 +14,7 @@ one sub-issue per stage;
 | Stage | Title | CI | Issue | Pull request | Done |
 | --- | --- | --- | --- | --- | --- |
 | 0 | [Package identity](#stage-0--package-identity) | quick | [#2](https://github.com/pedrobtz/zuarchive/issues/2) | [#24](https://github.com/pedrobtz/zuarchive/pull/24) | 2026-12-02 |
-| 1 | [miniz and the archive handle](#stage-1--miniz-and-the-archive-handle) | full | [#3](https://github.com/pedrobtz/zuarchive/issues/3) | | |
+| 1 | [miniz and the archive handle](#stage-1--miniz-and-the-archive-handle) | full | [#3](https://github.com/pedrobtz/zuarchive/issues/3) | | 2026-12-02 |
 | 2 | [ZIP read](#stage-2--zip-read) | full | [#4](https://github.com/pedrobtz/zuarchive/issues/4) | | |
 | 3 | [ZIP extract and write](#stage-3--zip-extract-and-write) | quick | [#5](https://github.com/pedrobtz/zuarchive/issues/5) | | |
 | 4 | [Compound File read](#stage-4--compound-file-read) | quick | [#6](https://github.com/pedrobtz/zuarchive/issues/6) | | |
@@ -171,6 +171,29 @@ vector whose format `archive_format()` names from the bytes.
 [§5](design.md#5-public-api-proposed) (`archive_open`, `archive_format`,
 `archive_limits`), [§6](design.md#6-hostile-input) conditions,
 [D1](design.md#10-decisions), [D5](design.md#10-decisions).
+
+**Done.** 2026-12-02.
+
+- Decisions written into the design: `archive_format()` detection rules
+  and the handle's semantics (§5), the limits' units, ranges and
+  defaults, and which subclass each argument refusal takes (§6),
+  `Depends: R (>= 4.1)`.
+- miniz is reached through one probe, `zuar_miniz_version()`
+  (`src/zuar_miniz.c`): Stage 1 reads no ZIP, and without a call into the
+  archive the linker would pull nothing from `libzukomp.a`. `test-abi.R`
+  compares its answer with `MZ_VERSION` and runs it in a fresh R with
+  zukomp not loaded. Stage 2 replaces it with the ZIP reader.
+- `src/Makevars.in` also defines `MINIZ_NO_ARCHIVE_WRITING_APIS`, as
+  `libzukomp.a` is built; Stage 3 drops it with pedrobtz/zukomp#174.
+- Deviation (2026-12-02): `tools/` is not installed, so `test-abi.R`
+  finds `tools/check-symbols.sh` in the source tree, or under R CMD check
+  in `<pkg>.Rcheck/00_pkg_src/zuarchive`. It is behind `skip_on_cran()`,
+  and `R-CMD-check.yaml` passes `NOT_CRAN=true` (and
+  `tools/ci-run-tests.R` sets it) so it runs on the Linux and macOS legs.
+  Windows is skipped: R exports from a `.def` file there.
+- `ctest/` (`make -C ctest`) builds `src/core/` into `zuar_ctest`;
+  `test-ctest.R` runs it from the source tree (devtools and the coverage
+  job), since `ctest/` is not in the built package.
 
 ## Stage 2 — ZIP read
 

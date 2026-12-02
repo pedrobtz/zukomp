@@ -31,8 +31,11 @@ RFC 0076. It outranks this file: `CLAUDE.md` orients, the design decides.
 
 ## Current state
 
-Scaffolded 2026-12-02 with `create-pkg.sh`; no functionality yet. The
-roadmap in [`.agents/roadmap.md`](.agents/roadmap.md) takes it to v0.1.0.
+Scaffolded 2026-12-02 with `create-pkg.sh`. Stage 1 (2026-12-02) added
+the handle: `archive_open()`, `archive_format()`, `archive_limits()` and the
+`zuarchive_error` conditions, with miniz linked from `libzukomp.a`. No
+archive is read yet. The roadmap in
+[`.agents/roadmap.md`](.agents/roadmap.md) takes it to v0.1.0.
 
 ## Versions and dependents
 
@@ -49,6 +52,9 @@ The shared commands, plus:
 ```sh
 R CMD INSTALL . && Rscript tools/ci-run-tests.R      # the suite as CI runs it
 ZUARCHIVE_TEST_SEED=<n> Rscript tools/ci-run-tests.R # replay a shuffled order
+make -C ctest                                        # the R-free core's C tests
+sh tools/check-symbols.sh src/zuarchive.so src/*.o src/core/*.o  # exports, banned symbols
+Rscript tools/fixtures/make-fixtures.R               # rewrite tests/testthat/fixtures
 ```
 
 `tools/ci-run-tests.R` runs the installed package's tests in its namespace,
@@ -58,9 +64,22 @@ file scope between `test_that()` calls.
 
 ## Architecture
 
-To be written as stages land; see [`.agents/design.md`](.agents/design.md)
-§4. The scaffold set up a C layer (`src/zuarchive.c`, registered through
-`useDynLib(.registration = TRUE)`).
+See [`.agents/design.md`](.agents/design.md) §4.
+
+- `src/core/`: the R-free core (no R headers): format detection, the
+  limits struct, the handle struct. It reports through `zuar_status`
+  codes and never prints or exits. `ctest/` builds it alone.
+- `src/zuarchive.c`: the `.Call` glue, registered with `.fixes = "C_"`
+  (R calls `C_zuarchive_*`). It returns status codes; `R/conditions.R`
+  raises every condition through `zuarchive_abort(kind, message, ...)`.
+- `src/zuar_miniz.c`: the only file that includes `miniz.h`.
+- `configure` / `configure.win` resolve zukomp's `lib${R_ARCH}/libzukomp.a`
+  into `src/Makevars(.win)` from `src/Makevars.in`.
+- The handle is an external pointer (tag `zuarchive_handle`) owning a
+  `zuar_handle`; a raw handle keeps its vector in the protected slot, a
+  path handle reopens its path per use. Readers call the internal
+  `handle_check(z)` first: it raises for a released, restored or changed
+  handle and returns the format code.
 
 ## Invariants that are easy to break
 
@@ -82,9 +101,12 @@ To be written as stages land; see [`.agents/design.md`](.agents/design.md)
 
 ## Testing
 
-None yet: no conformance corpus, helpers or runtime figure. Design §7 plans
-round trips against `utils`, `zip` and system tar, the Go and Info-ZIP
-corpora, differential reads, and `zufuzz` harnesses.
+Fixtures in `tests/testthat/fixtures/` come from
+`tools/fixtures/make-fixtures.R`, and `PROVENANCE` says how each was made.
+Helpers live in `helper-zuarchive.R` (`fixture()`, `read_bytes()`, the
+specifications' `magic` numbers, `source_root()`). `test-abi.R` and
+`test-ctest.R` need the source tree and are skipped on CRAN. Design §7
+plans the corpora, differential reads and `zufuzz` harnesses still to come.
 
 ## Continuous integration
 
@@ -93,10 +115,11 @@ write-token callers pinned to the commit of `v1.48.1`):
 
 - `R-CMD-check.yaml`: `r-cmd-check.yml`, quick on pull requests, full on
   the weekly schedule, on dispatch and under `full-ci`; the full profile
-  adds a Windows R-devel runner to the shared four.
-- `native-checks.yaml`: `valgrind.yml`, `lto.yml`, `rchk.yml`,
-  `analyzers.yml`, `cran-special.yml`; `sanitizers.yml` (ASan and UBSan)
-  joins in Stage 1 with the first real C (#25).
+  adds a Windows R-devel runner to the shared four. It sets
+  `NOT_CRAN=true`, so `test-abi.R`'s symbol checks run on its legs.
+- `native-checks.yaml`: `sanitizers.yml` (UBSan; ASan containers under
+  the full profile), `valgrind.yml`, `lto.yml`, `rchk.yml`,
+  `analyzers.yml`, `cran-special.yml`.
 - `gctorture.yaml`: `gctorture.yml`, the wide step under a 10-minute budget
   on pull requests, step 20 daily and on dispatch; a red scheduled run
   keeps a `gctorture` issue open.

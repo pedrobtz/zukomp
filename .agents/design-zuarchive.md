@@ -204,6 +204,28 @@ R:
   directory, or a sibling of a type other than storage or stream is
   `_malformed`, so a cycle in the tree is refused rather than skipped
   (stricter than zuxlsx's `cfb.c`, which skipped sibling cycles).
+  *Decided 2026-12-02 (Stage 5), tar:* one row per member in archive
+  order, duplicates included. Every header is read at open as Go's
+  `archive/tar` (go1.25.0) reads it: ustar, pax 'x' records (path,
+  linkpath, size, mtime; an empty value keeps the header's own), GNU 'L'
+  and 'K' long names (which win over a pax path, as in Go), star and V7
+  headers, the pre-Go1.8 prefix fallback. `name` is the stored bytes
+  when they are well-formed UTF-8, otherwise decoded as ISO 8859-1 (no
+  field names a tar name's encoding; Latin-1 maps every byte, as code
+  page 437 does for ZIP). `type` adds `"hardlink"` and `"other"`
+  (*coordinator, 2026-12-02*) to the ZIP set: a '\0' or '0' type with a
+  trailing slash is a directory, as in Go; devices, FIFOs, GNU 'D', 'V',
+  'M' and unknown flags are `"other"`. Directories and links list size 0
+  (header-only types carry no data whatever their size field says, as
+  in Go). `compressed` is the bytes the archive holds for the member,
+  `method` `"stored"`, `encrypted` `FALSE`. `mtime` is a `POSIXct` in
+  UTC keeping a pax record's fraction (*coordinator*). A GNU sparse file
+  (old 'S' or pax `GNU.sparse.*`) lists its expanded size with `method`
+  `"sparse"` and is not read (`_format`); reading sparse maps is later
+  work (§2). A global pax header ('g') is checked but neither listed
+  nor applied; a pax or GNU record followed by no member, or by a 'g',
+  is `_malformed` (Go ends cleanly; see §7). The link target is not a
+  column: `archive_extract()` reads it internally.
 - `archive_read(z, name, as = "raw")`: a raw vector, or a string when
   `as = "text"`.
   *Decided 2026-12-02 (Stage 2):* `name` is compared byte for byte with
@@ -237,6 +259,13 @@ R:
   declared size, and for a mini stream every mini sector inside the
   mini stream's declared size), so a broken chain is `_malformed` with
   `delivered = 0` and the callback is never called.
+  *Decided 2026-12-02 (Stage 5), tar:* names match byte for byte; a
+  repeated name is `_malformed`, as for ZIP. A directory or a link reads
+  as `raw(0)` and streams nothing. A sparse file or an `"other"` member
+  is `_format` before a byte. Every member's data was found wholly
+  inside the input at open, so a truncated member refuses the archive
+  before a byte is handed over; a file that shrinks while it is read is
+  `_malformed`, the callback having received its last whole chunks.
 - *Decided 2026-12-02 (Stage 2):* the readers' argument refusals: `z`
   not a handle, or `callback` not a function, is `zuarchive_error` (no
   subclass); a handle of a format this version does not read yet (tar
@@ -271,6 +300,38 @@ R:
   `zuarchive_error` with no subclass. Returns, invisibly, `exdir` joined
   with each cleaned name, in archive order, directory members included.
   Times and permissions are not restored.
+  *Decided 2026-12-02 (maintainer):* the signature becomes
+  `archive_extract(x, exdir, members = NULL, links = FALSE)`, and the
+  rule applies to every format. With `links = FALSE` every symbolic or
+  hard link member, ZIP's included, is `_path` (Stage 3's behaviour).
+  With `links = TRUE` a symbolic link is written only if its target,
+  resolved from the member's directory, stays inside `exdir`; a hard
+  link only if it names an earlier member of the same extraction.
+  Absolute targets and targets escaping through `..` are `_path`
+  whatever `links` says. *Decided 2026-12-02 (maintainer):* a hard link
+  is extracted as a copy of the earlier member's bytes (no `link()`).
+  *Decided 2026-12-02 (maintainer):* on Windows, with `links = TRUE`, a
+  symbolic link whose creation fails for lack of privilege is `_path`
+  naming the member and the missing privilege
+  (`SeCreateSymbolicLinkPrivilege` or Developer Mode).
+  *Decided 2026-12-02 (Stage 5), how:* tar handles extract as ZIP ones
+  do; a Compound File handle stays `_format`. A link target is checked
+  by `zuar_link_resolve()` (`src/core/zuar_path.c`): refused when empty
+  or holding a NUL, a backslash, a leading `/` or a `:`; `..` only
+  before the first name (a `..` after a name could climb out through
+  that name if it is itself a link); no more leading `..` than the link
+  has directories above it, and never `exdir` itself; with Windows'
+  reserved and trailing-dot names refused there. The link is written
+  with the target in that plain form. A ZIP symbolic link's target is
+  its data, read through the same reader. A hard link's target is
+  cleaned like a name and must be a file or hard link extracted earlier
+  in the same call; its bytes are the source member's, read again. A
+  member whose path runs through a link member (`dl` then `dl/x`) is
+  `_path`, like a file needed as a directory. An `"other"` member is
+  `_format`. Every check runs before anything is written; links are
+  created last in archive order with the rest, by `symlink()`, or
+  `CreateSymbolicLinkA` with the directory flag when the
+  target is a directory member, on Windows.
 - `archive_write(path, files, format, names, mtime, compression)`: the
   path.
   *Decided 2026-12-02 (Stage 3):* `archive_write(path, files, format =
@@ -299,6 +360,28 @@ R:
   Same inputs, same bytes on every platform and locale, held by golden
   SHA-256 digests in the tests (the digests change if zukomp's miniz
   changes its DEFLATE output, a reason to re-record them knowingly).
+  *Decided 2026-12-02 (maintainer):* `compression = NULL` is the
+  default and means the format's own: DEFLATE for ZIP, none for tar. An
+  explicit value the format cannot use is refused: `"deflate"` with tar
+  is `_format` (the nearest subclass: the format lacks the feature);
+  `"stored"` is accepted for both.
+  *Decided 2026-12-02 (Stage 5), tar:* `format = "tar"` writes POSIX
+  ustar, one header per member: mode 0644, uid and gid 0, empty user and
+  group names, devmajor and devminor 0, typeflag '0', magic `ustar\0`
+  version `00`, the checksum as six octal digits, NUL, space. A pax
+  extended header ('x', named `././@PaxHeader`) goes before a member
+  whose name is over 100 bytes or not ASCII (a `path` record) or whose
+  size is 8 GiB or more (a `size` record); the ustar name field then
+  holds the name's first 100 bytes cut at a character boundary. The
+  prefix field is never used, so a name is either whole in the name
+  field or in pax. The archive ends with two zero blocks and no padding
+  to a 10240-byte record (GNU tar, bsdtar and `utils::untar()` read it).
+  `mtime = "fixed"` is 1980-01-01 00:00:00 UTC, as for ZIP
+  (*coordinator*); a given time is floored to whole seconds and must lie
+  from 1970-01-01 to 2242-03-16 12:56:31 UTC (8^11 - 1, the 11 octal
+  digits), otherwise `_format`. Names keep the 65535-byte bound of ZIP.
+  The same temporary-file-and-rename route; golden SHA-256 digests hold
+  the bytes.
 - `archive_limits(...)`: the limits of §6.
 
 C, through `R_RegisterCCallable` and a header in `inst/include`, and
@@ -335,6 +418,15 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   All are checked at open, as for ZIP, except `max_member`, checked
   before the stream's first byte. `max_ratio` does not apply: nothing is
   compressed.
+  *Decided 2026-12-02 (Stage 5), on tar:* `max_entries` counts the
+  members `archive_list()` returns (pax, GNU and global records are not
+  members); `max_name` the bytes of the UTF-8 name after pax and GNU
+  records apply; `max_total` the sum of the listed sizes (a sparse
+  file's expanded size; 0 for directories and links). All three are
+  checked as the walk reaches each member at open; `max_member` against
+  the member's size before its first byte. `max_ratio` does not apply:
+  nothing is compressed. A pax header or GNU long-name record over 1 MiB
+  (Go's `maxSpecialFileSize`) is `_malformed`, whatever the limits.
 - **Paths:** extraction refuses `..` components, absolute paths, drive
   letters, NUL bytes and backslashes treated as separators; symlinks
   and hard links in tar are refused unless asked for, and never point
@@ -416,6 +508,21 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   the file. A sector the bytes do not wholly hold is unreadable: a
   truncated last sector is not padded with zeros. A stream's child id
   is ignored.
+- *Decided 2026-12-02 (Stage 5), the tar reader:* `src/core/zuar_tar.c`,
+  zuarchive's own C following Go's `archive/tar` reader. A path and a
+  raw vector go through one `read_at()`, as for Compound Files. At open,
+  every header: the checksum (unsigned or signed sum, as Go), every
+  numeric field (octal, or GNU base-256 within 63 bits; a negative size
+  is `_malformed`), each pax record's length and `key=value` form (no
+  NUL in a key; a NUL in a path or link path is `_path`), the member's
+  data wholly inside the input (a member cut short is `_malformed`; the
+  padding after the last one may be cut, as Go allows), the end: EOF at
+  a block boundary or a zero block ends the archive, but a zero block
+  followed by a non-zero one, or a partial block, is `_malformed`. Input
+  that starts with the magic number of gzip, bzip2, xz, zstd, lz4 or
+  compress and is not a tar header is `_format` ("compressed") before
+  Stage 6 (*coordinator*). A repeated name is `_malformed` on read and
+  `_path` on extract.
 
 ## 7. Testing and validation
 
@@ -579,3 +686,40 @@ Checked on 2026-11-18: `tools::CRAN_package_db()` for `zip`, `archive`
 and `zuarchive`; `gh repo view pedrobtz/zuarchive` (not found); the
 files listed under **Source** above. Line counts are `wc -l` on those
 default branches.
+- *Decided 2026-12-02 (Stage 5), the tar read oracle's listed
+  differences.* Go's `archive/tar` testdata (go1.25.0, 42 files) is
+  checked against the headers its own `reader_test.go` expects
+  (`helper-gotar.R`): name, type, size, mtime to the microsecond, link
+  target, and the CRC-32 of the bytes where Go checks them; and Go's
+  `TestReadTruncation` table is replayed. Where zuarchive differs:
+  `pax-path-hdr.tar` and the two `sparse-formats.tar` cuts that end
+  inside or after a pax header (Go: a clean end, the record dropped;
+  zuarchive: `_malformed`, a record with no member is a broken archive);
+  `pax-global-records.tar` (Go returns the 'g' headers as entries;
+  zuarchive lists members only); `pax-nul-path.tar` (`_path`, not
+  `_malformed`: a NUL in a name is a path refusal everywhere here);
+  sparse files are listed with Go's expanded size but not read;
+  `gnu-sparse-big.tar` and `pax-sparse-big.tar` exceed the default
+  `max_total`; `writer-big.tar` and `writer-big-long.tar` (headers of a
+  16 GiB member with no data; Go's writer tests) are `_malformed`.
+  `pax-bad-hdr-large.tar.bz2` is not fetched (compressed; its 1 MiB
+  record bound is tested with built archives at 1 MiB - 1, 1 MiB and
+  1 MiB + 1). Archives written by `utils::tar()`, GNU tar 1.35 (gnu and
+  pax formats) and bsdtar 3.5.3 from one tree are listed and read
+  against `utils::untar()` and the tools' own listings.
+- *Decided 2026-12-02 (Stage 5), tar write:* read back by
+  `utils::untar()` (its internal reader), GNU tar and bsdtar (required in
+  the coverage job), names of 99, 100, 101 and 255 bytes and non-ASCII;
+  the headers checked field by field against POSIX's layout by an R
+  reader written from the standard (`tar_layout()`); golden SHA-256.
+- *Decided 2026-12-02 (Stage 5):* `tools/fuzz/tar.c`, a third job of the
+  fuzz workflow (`fuzz-tar`), whose oracle is: every status from the
+  set the reader may return; each name and link target well-formed UTF-8
+  without NUL; header-only types size 0, a file's data inside the
+  input; `find` agreeing with the duplicate rule; three chunkings
+  delivering the same bytes, equal to the input's at the member's data
+  offset; sparse and `"other"` members refused before a byte; the
+  writer round trip (every readable file written again with
+  `zuar_tarw_header()` and read back to the same names, sizes, times
+  and bytes); and `max_entries` and `max_total` reopened at the found
+  value and one below it.

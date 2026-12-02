@@ -31,7 +31,7 @@ RFC 0076. It outranks this file: `CLAUDE.md` orients, the design decides.
 
 ## Current state
 
-As of 2026-12-02, Stages 0 to 4 of
+As of 2026-12-02, Stages 0 to 5 of
 [`.agents/roadmap.md`](.agents/roadmap.md) are built:
 
 - the handle: `archive_open()`, `archive_format()`, `archive_limits()` and
@@ -42,11 +42,13 @@ As of 2026-12-02, Stages 0 to 4 of
   `archive_write()` reproducible to the byte (Stage 3);
 - Compound File read: the same three readers on versions 3 and 4, streams
   by path from the root entry (Stage 4). `archive_extract()` refuses a
-  Compound File with `_format` (design §5).
+  Compound File with `_format` (design §5);
+- tar read and write: ustar, pax and GNU read by all four readers,
+  `archive_write(format = "tar")`, `archive_extract(links = )` for ZIP and
+  tar links; a compressed tar is `_format` (Stage 5).
 
-Not built yet: tar read and write (Stage 5; a tar handle is `_format`), the
-gzip, zstd and lz4 codecs (Stage 6), the C API and `libzuarchive.a`
-(Stage 7). The roadmap takes it on to v0.1.0.
+Not built yet: the gzip, zstd and lz4 codecs, outer compression of tar
+included (Stage 6), the C API and `libzuarchive.a` (Stage 7). The roadmap takes it on to v0.1.0.
 
 ## Versions and dependents
 
@@ -84,19 +86,22 @@ See [`.agents/design.md`](.agents/design.md) §4.
   - `zuar_zip.c`: the ZIP reader (with `zuar_zipw.c`, the only files
     that include `miniz.h`);
   - `zuar_zipw.c`: the ZIP writer;
-  - `zuar_path.c`: the extraction path cleaner;
+  - `zuar_path.c`: the extraction path cleaner, link target resolution
+    (`zuar_link_resolve()`) and the file system helpers;
+  - `zuar_tar.c`: the tar reader, after Go's `archive/tar`;
+  - `zuar_tarw.c`: the tar writer;
   - `zuar_cfb.c`: the Compound File reader, adapted from `zuxlsx`'s
     `cfb.c`, needing nothing from miniz.
 - `ctest/` builds the core alone, against zukomp's installed
-  `libzukomp.a`. `tools/fuzz/zip.c` and `tools/fuzz/cfb.c` build the two
+  `libzukomp.a`. `tools/fuzz/zip.c`, `cfb.c` and `tar.c` build the three
   readers under libFuzzer; each harness's oracle is in its header.
 - `src/zuarchive.c`: the `.Call` glue, registered with `.fixes = "C_"`
   (R calls `C_zuarchive_*`). It returns status codes; `R/conditions.R`
   raises every condition through `zuarchive_abort(kind, message, ...)`,
   and `abort_status()` words them per format.
 - The readers (`archive_list()`, `archive_read()`, `archive_stream()`)
-  open the archive and close it within each call, holding the `zuar_zip`
-  or `zuar_cfb` in one `zip_call` under `R_UnwindProtect()`, so a
+  open the archive and close it within each call, holding the `zuar_zip`,
+  `zuar_cfb` or `zuar_tar` in one `zip_call` under `R_UnwindProtect()`, so a
   callback error, an interrupt or a failed allocation frees it. Never
   allocate R memory while either is open outside that protection.
   `reader_handle()` in `R/read.R` says which formats each reader
@@ -174,10 +179,11 @@ write-token callers pinned to the commit of `v1.48.1`):
 - `assurance.yaml`: `assurance.yml` with `ungated-jobs: fail`, holding
   `.agents/assurance.md` and the package's own workflows to the shared
   rules.
-- `fuzz.yaml`: two `fuzz.yml` jobs, one per harness (r-actions takes
+- `fuzz.yaml`: three `fuzz.yml` jobs, one per harness (r-actions takes
   one per call): `tools/fuzz/zip.c` over `src/core/zuar_zip.c`, miniz
-  compiled in from `pedrobtz/zukomp@0.2.0`, and `fuzz-cfb`,
-  `tools/fuzz/cfb.c` over `src/core/zuar_cfb.c`. Each has a
+  compiled in from `pedrobtz/zukomp@0.2.0`; `fuzz-cfb`,
+  `tools/fuzz/cfb.c` over `src/core/zuar_cfb.c`; and `fuzz-tar`,
+  `tools/fuzz/tar.c` over `src/core/zuar_tar*.c`. Each has a
   `reach-floor` and its own report job; 30 seconds on pull requests,
   longer under `full-ci`, 30 minutes weekly (Sunday 03:17 UTC). The seed
   corpus is `tests/testthat/fixtures/`.

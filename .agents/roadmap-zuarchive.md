@@ -519,6 +519,47 @@ asked for.
 
 **Design.** [§2](design.md#2-scope) tar, [D2](design.md#10-decisions).
 
+**Done.** 2026-12-02.
+
+- Decisions written into the design: the tar listing, names, types and
+  times (§5 `archive_list()`), reading (§5 `archive_read()`), links on
+  extraction (§5 `archive_extract()`), the tar writer and `compression =
+  NULL` (§5 `archive_write()`), the limits' units on tar (§6), the
+  reader and where it checks (§6), the Go oracle's listed differences,
+  the write oracle and the fuzz oracle (§7).
+- Deviation (2026-12-02): two public API changes, decided by the
+  maintainer: `archive_extract()` gains `links = FALSE`, applied to
+  every format (with `links = TRUE` a ZIP symbolic link is written under
+  the same rule as a tar one; hard links are copies); and
+  `archive_write()`'s `compression` defaults to `NULL`, the format's
+  own (DEFLATE for ZIP, none for tar), `"deflate"` with tar being
+  `_format`.
+- Deviation (2026-12-02): the reader and writer are
+  `src/core/zuar_tar.c` and `src/core/zuar_tarw.c`, after the `zuar_`
+  prefix of the other core files.
+- Deviation (2026-12-02): a pax or GNU record with no member after it
+  is `_malformed` where Go ends cleanly; global pax headers are checked
+  but not listed or applied; sparse files are listed (method
+  `"sparse"`, expanded size) but not read; devices, FIFOs and GNU's
+  special types are listed as `"other"` and not read or extracted. All
+  in §5 and §7.
+- Deviation (2026-12-02): the hostile corpus has 16 tar archives
+  (`hostile/tar-*`), one per rule the reader or the extractor enforces,
+  not only links; each raises its subclass when listed, read and
+  extracted with `links` both ways.
+- Deviation (2026-12-02): `max_ratio` does not apply to tar (nothing is
+  compressed); `test-limits.R` checks that the lowest value does not
+  bind.
+- Deviation (2026-12-02): the tar harness is a third job of
+  `fuzz.yaml` (`fuzz-tar`, with its own report), built over
+  `src/core/zuar_tar*.c` so the writer's header code is in its round
+  trip. Its `reach-floor` is 70%, from a local replay (the seeds reach
+  75% of the two files' lines: 82% of the reader, 48% of the writer,
+  whose file handling an in-memory input never takes).
+- Deviation (2026-12-02): Go's `pax-bad-hdr-large.tar.bz2` is not
+  fetched: it is compressed, and its point (a pax record past 1 MiB) is
+  tested with built archives at 1 MiB - 1, 1 MiB and 1 MiB + 1.
+
 ## Stage 6 — Codecs from zukomp
 
 **Issue.** [#8](https://github.com/pedrobtz/zuarchive/issues/8), sub-issue of

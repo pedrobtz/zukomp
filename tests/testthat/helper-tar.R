@@ -15,7 +15,6 @@ hostile_tar_cases <- list(
   "tar-longname-orphan.tar" = list(list = "malformed"),
   "tar-zero-then-data.tar" = list(list = "malformed"),
   "tar-pax-nul-path.tar" = list(list = "path"),
-  "tar-gzip.tar.gz" = list(list = "format"),
   "tar-duplicate.tar" = list(list = "ok", member = "a.txt", read = "malformed", extract = "path"),
   "tar-pax-traversal.tar" = list(
     list = "ok",

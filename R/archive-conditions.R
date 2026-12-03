@@ -171,8 +171,9 @@ abort_status <- function(
           paste0(
             ": it is malformed (a header whose checksum or numeric fields ",
             "are wrong, a pax record that lies about its length, a member ",
-            "cut short by the end of the input, or a pax or GNU long-name ",
-            "record with no member after it)."
+            "cut short by the end of the input, a pax or GNU long-name ",
+            "record with no member after it, or a gzip, zstd or lz4 stream ",
+            "that is corrupt, cut short or followed by other bytes)."
           )
         } else {
           paste0(
@@ -205,7 +206,8 @@ abort_status <- function(
         } else {
           paste0(
             ": it uses a compression method or feature ",
-            "zuarchive does not read (it reads stored and DEFLATE members)."
+            "zuarchive does not read (it reads stored, DEFLATE and ",
+            "Zstandard members)."
           )
         }
       )
@@ -215,8 +217,9 @@ abort_status <- function(
       paste0(
         "Cannot read ",
         shown,
-        ": it is compressed (gzip, bzip2, xz, zstd, lz4 or compress), and ",
-        "this version reads uncompressed tar only. Decompress it first."
+        ": it is compressed with bzip2, xz or compress, which zuarchive ",
+        "does not read (it reads a tar compressed with gzip, zstd or lz4). ",
+        "Decompress it first."
       )
     ),
     ZUAR_E_PRIVILEGE = abort(
@@ -231,7 +234,14 @@ abort_status <- function(
     ),
     ZUAR_E_CRC = abort(
       "crc",
-      paste0("The bytes of ", what, " do not match their CRC-32.")
+      if (tar) {
+        paste0(
+          "The bytes of ", what, " do not match the checksum of the gzip, ",
+          "zstd or lz4 stream that holds them."
+        )
+      } else {
+        paste0("The bytes of ", what, " do not match their CRC-32.")
+      }
     ),
     ZUAR_E_NO_MEMBER = abort(
       "not_found",
@@ -296,7 +306,13 @@ abort_status <- function(
 limit_units <- c(
   max_entries = "members in the archive",
   max_member = "uncompressed bytes of one member",
-  max_total = "uncompressed bytes of all members",
-  max_ratio = "uncompressed over compressed bytes of one member",
+  max_total = paste0(
+    "uncompressed bytes of all members; of a tar in gzip, zstd or lz4, ",
+    "every byte it decodes to"
+  ),
+  max_ratio = paste0(
+    "uncompressed over compressed bytes of one member; of a tar in gzip, ",
+    "zstd or lz4, the bytes it decodes to over its own"
+  ),
   max_name = "bytes in one member name"
 )

@@ -33,6 +33,7 @@ PKG_LIBS = '@ZUKOMP_LIB@/libzukomp.a'
 OBJECTS = \
   zuarchive.o \
   core/zuar_cfb.o \
+  core/zuar_codec.o \
   core/zuar_core.o \
   core/zuar_path.o \
   core/zuar_tar.o \

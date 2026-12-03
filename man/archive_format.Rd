@@ -35,6 +35,13 @@ a member name, which may be any bytes. A ZIP archive with data before its
 first member, such as a self-extracting one, and a tar archive older than
 POSIX ustar are not detected; \code{\link[=archive_open]{archive_open()}} opens them when given
 \code{format}.
+
+Bytes with none of those magic numbers that start with gzip's (\verb{1F 8B},
+RFC 1952), zstd's (\verb{28 B5 2F FD}, RFC 8878) or an LZ4 frame's
+(\verb{04 22 4D 18}) are decoded until they yield 512 bytes, and those are
+looked at for tar's magic number: a \code{.tar.gz}, \code{.tar.zst} or \code{.tar.lz4}
+is \code{"tar"}. Nothing else is read inside a compression, so a gzip of a
+ZIP archive is \code{NA}.
 }
 \section{Conditions}{
 

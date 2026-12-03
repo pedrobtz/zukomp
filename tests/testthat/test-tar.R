@@ -348,34 +348,27 @@ test_that("directories and links read as raw(0); sparse files and other members 
   expect_error(archive_read(dev, "fifo"), class = "zuarchive_error_format")
 })
 
-test_that("a compressed tar is refused as _format, never read as tar", {
-  gz <- fixture("hostile/tar-gzip.tar.gz")
-  # No magic number at offset 257: not tar to detection, so open refuses.
-  expect_identical(archive_format(gz), NA_character_)
-  expect_error(archive_open(gz), class = "zuarchive_error_format")
-  # Opened as tar on request, the reader sees the compressor's magic.
-  z <- archive_open(gz, format = "tar")
-  err <- expect_error(archive_list(z), class = "zuarchive_error_format")
-  expect_match(conditionMessage(err), "compressed")
-  expect_error(archive_read(z, "hello.txt"), class = "zuarchive_error_format")
-  # Each compressor's magic, short or followed by a block of junk.
-  magics <- list(
-    gzip = as.raw(c(0x1f, 0x8b)), compress = as.raw(c(0x1f, 0x9d)),
-    bzip2 = charToRaw("BZh"), xz = as.raw(c(0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00)),
-    zstd = as.raw(c(0x28, 0xb5, 0x2f, 0xfd)), lz4 = as.raw(c(0x04, 0x22, 0x4d, 0x18))
-  )
-  for (m in names(magics)) {
-    for (bytes in list(c(magics[[m]], as.raw(1:9)), c(magics[[m]], as.raw(rep(7, 2000))))) {
-      expect_error(
-        archive_list(archive_open(bytes, format = "tar")),
-        class = "zuarchive_error_format",
-        info = m
-      )
-    }
+test_that("a gzip tar is read as tar, and a header with ustar magic is tar whatever its first bytes", {
+  # codecs/hello-gzfile.tar.gz, written by R's gzfile(), was refused
+  # before Stage 6 (as hostile/tar-gzip.tar.gz); test-codecs.R holds the
+  # codecs to the system tools.
+  gz <- fixture("codecs/hello-gzfile.tar.gz")
+  expect_identical(archive_format(gz), "tar")
+  z <- archive_open(gz)
+  expect_identical(archive_list(z)$name, "hello.txt")
+  expect_identical(archive_read(z, "hello.txt", as = "text"), "zuarchive fixture\n")
+  # A real tar whose first name starts with a compressor's magic is tar:
+  # its checksum holds and it has ustar's magic at offset 257.
+  # (Names that are not UTF-8 list as ISO 8859-1, so they are given as
+  # raw bytes and the listing is read back by its own name.)
+  starts <- list(charToRaw("BZh91AY"), as.raw(c(0x1f, 0x8b)), as.raw(c(0x28, 0xb5, 0x2f, 0xfd)))
+  for (s in starts) {
+    b <- tar_build(tar_entry(c(s, charToRaw(".txt")), "x"))
+    z <- archive_open(b)
+    l <- archive_list(z)
+    expect_identical(nrow(l), 1L)
+    expect_identical(archive_read(z, l$name), charToRaw("x"))
   }
-  # A real tar whose first name starts with those bytes is tar.
-  b <- tar_build(tar_entry("BZh91AY.txt", "x"))
-  expect_identical(archive_list(archive_open(b))$name, "BZh91AY.txt")
 })
 
 test_that("a truncated member is malformed before anything is handed over", {

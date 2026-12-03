@@ -13,6 +13,7 @@
 #endif
 
 #include "zuar_tar.h"
+#include "zuar_codec.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -65,7 +66,11 @@ typedef enum { FMT_V7, FMT_USTAR, FMT_STAR, FMT_GNU } header_format;
 struct zuar_tar {
     const unsigned char *mem; /* the bytes of a memory archive */
     FILE *file;               /* the open file of a path */
-    uint64_t size;            /* bytes in the input */
+    uint64_t in_size;         /* bytes in the input */
+    zuar_outer outer;         /* its outer compression, or none */
+    zuar_dstream *ds;         /* the decoder of an outer compression */
+    uint64_t size;            /* bytes of tar: in_size, or what the outer
+                                 compression decodes to */
     zuar_limits limits;
     zuar_tar_entry *entries;
     size_t n, cap;
@@ -77,15 +82,17 @@ struct zuar_tar {
 
 /* ---- input ------------------------------------------------------------- */
 
-/* Reads n bytes at ofs, all of them or none: bytes the input does not hold
- * are ZUAR_E_MALFORMED (a member past the end, or a file that shrank since
- * it was opened); a failed seek or read is ZUAR_E_READ. */
-static zuar_status read_at(zuar_tar *t, uint64_t ofs, unsigned char *dst,
-                           size_t n)
+/* Reads n bytes at ofs of the input, all of them or none: bytes the input
+ * does not hold are ZUAR_E_MALFORMED (a member past the end, or a file
+ * that shrank since it was opened); a failed seek or read is ZUAR_E_READ.
+ * A zuar_read_fn, for the outer compression's decoder. */
+static zuar_status input_at(void *ctx, uint64_t ofs, unsigned char *dst,
+                            size_t n)
 {
+    zuar_tar *t = ctx;
     size_t got;
 
-    if (ofs > t->size || (uint64_t)n > t->size - ofs) {
+    if (ofs > t->in_size || (uint64_t)n > t->in_size - ofs) {
         return ZUAR_E_MALFORMED;
     }
     if (n == 0) {
@@ -103,6 +110,83 @@ static zuar_status read_at(zuar_tar *t, uint64_t ofs, unsigned char *dst,
         return ferror(t->file) ? ZUAR_E_READ : ZUAR_E_MALFORMED;
     }
     return ZUAR_OK;
+}
+
+/* Reads n bytes at ofs of the tar, as input_at() does. Under an outer
+ * compression the tar is the decoded stream, which moves forward only: a
+ * read behind where it stands starts it again from the first compressed
+ * byte, and one ahead decodes and discards the bytes between. The walk at
+ * open and a member's stream both read forward, so each pays one pass. */
+static zuar_status read_at(zuar_tar *t, uint64_t ofs, unsigned char *dst,
+                           size_t n)
+{
+    zuar_status st;
+    uint64_t at;
+    size_t got;
+
+    if (t->ds == NULL) {
+        return input_at(t, ofs, dst, n);
+    }
+    if (ofs > t->size || (uint64_t)n > t->size - ofs) {
+        return ZUAR_E_MALFORMED;
+    }
+    at = zuar_dstream_tell(t->ds);
+    if (ofs < at) {
+        if ((st = zuar_dstream_rewind(t->ds)) != ZUAR_OK) {
+            return st;
+        }
+        at = 0;
+    }
+    if (ofs > at && (st = zuar_dstream_skip(t->ds, ofs - at)) != ZUAR_OK) {
+        return st;
+    }
+    if ((st = zuar_dstream_read(t->ds, dst, n, &got)) != ZUAR_OK) {
+        return st;
+    }
+    /* The stream decoded to t->size bytes at open; fewer now is an input
+     * that changed since. */
+    return got == n ? ZUAR_OK : ZUAR_E_MALFORMED;
+}
+
+/* The outer compression's first pass, at open: the whole stream decoded
+ * and discarded, so that a corrupt or truncated stream, a checksum that
+ * does not match and bytes after the end are refused before anything is
+ * listed or read, and so that the tar's size is known. max_total bounds
+ * the bytes decoded and max_ratio those bytes over the compressed input's,
+ * both checked as the bytes come (design section 6). The stream is then
+ * rewound for the walk. */
+static zuar_status outer_open(zuar_tar *t)
+{
+    zuar_dstream_bounds bounds;
+    zuar_status st;
+    uint64_t cap = UINT64_C(9007199254740992); /* 2^53 */
+
+    if (t->limits.max_total < (double)cap) {
+        cap = (uint64_t)t->limits.max_total;
+    }
+    bounds.cap = cap;
+    bounds.cap_status = ZUAR_E_LIMIT_TOTAL;
+    bounds.max_ratio = t->limits.max_ratio;
+    st = zuar_dstream_new(&t->ds, (int)t->outer, input_at, t, 0, t->in_size,
+                          &bounds);
+    if (st != ZUAR_OK) {
+        return st;
+    }
+    for (;;) {
+        size_t got;
+        if (t->buf == NULL && (t->buf = malloc(IO_BUF)) == NULL) {
+            return ZUAR_E_NOMEM;
+        }
+        st = zuar_dstream_read(t->ds, t->buf, IO_BUF, &got);
+        if (st != ZUAR_OK) {
+            return st;
+        }
+        if (got < IO_BUF) {
+            break;
+        }
+    }
+    t->size = zuar_dstream_tell(t->ds);
+    return zuar_dstream_rewind(t->ds);
 }
 
 /* ---- fields ------------------------------------------------------------ */
@@ -1066,18 +1150,39 @@ zuar_status zuar_tar_open(zuar_tar **out, const unsigned char *mem,
             zuar_tar_close(t);
             return ZUAR_E_READ;
         }
-        t->size = (uint64_t)end;
+        t->in_size = (uint64_t)end;
     } else {
         static const unsigned char none[1] = {0};
         t->mem = mem != NULL ? mem : none;
-        t->size = len;
+        t->in_size = len;
     }
-    /* A short input that starts like a compressed stream. */
-    if (t->size < BLOCK && t->size > 0) {
-        unsigned char head[8];
-        size_t k = t->size < sizeof head ? (size_t)t->size : sizeof head;
-        if (read_at(t, 0, head, k) == ZUAR_OK &&
-            zuar_tar_compressed(head, k) != NULL) {
+    t->size = t->in_size;
+    /* An input that starts with a compressor's magic number and is not a
+     * ustar, GNU or star header (one whose checksum holds and which has
+     * their magic at offset 257, as zuar_detect() asks): gzip, zstd and lz4
+     * are decoded (zuar_codec.h). A pre-POSIX header has nothing but its
+     * checksum to tell it from compressed bytes, and the signed sum Go
+     * accepts is met by chance often enough (a gzip of zeros did), so the
+     * magic number wins over it. The rest are refused, unless the block's
+     * checksum holds. */
+    if (t->in_size > 0) {
+        unsigned char head[BLOCK];
+        size_t k = t->in_size < BLOCK ? (size_t)t->in_size : BLOCK;
+        st = input_at(t, 0, head, k);
+        if (st != ZUAR_OK) {
+            zuar_tar_close(t);
+            return st;
+        }
+        int sum_ok = k == BLOCK && zuar_tar_checksum_ok(head);
+        if (!sum_ok || format_of(head) == FMT_V7) {
+            t->outer = zuar_outer_detect(head, k);
+        }
+        if (t->outer != ZUAR_OUTER_NONE) {
+            if ((st = outer_open(t)) != ZUAR_OK) {
+                zuar_tar_close(t);
+                return st;
+            }
+        } else if (!sum_ok && zuar_tar_compressed(head, k) != NULL) {
             zuar_tar_close(t);
             return ZUAR_E_COMPRESSED;
         }
@@ -1101,6 +1206,7 @@ void zuar_tar_close(zuar_tar *t)
         free(t->entries[i].link);
     }
     free(t->entries);
+    zuar_dstream_free(t->ds);
     if (t->file != NULL) {
         fclose(t->file);
     }

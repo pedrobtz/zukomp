@@ -13,6 +13,7 @@
 #endif
 
 #include "zuar_zip.h"
+#include "zuar_codec.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -45,6 +46,7 @@ typedef off_t zuar_off;
  * 4.4.5 method 99, "AE-x encryption marker"). */
 #define METHOD_STORED 0u
 #define METHOD_DEFLATE 8u
+#define METHOD_ZSTD 93u
 #define METHOD_AES 99u
 /* Input read from the archive per step of a stream. */
 #define IO_BUF 65536u
@@ -67,6 +69,8 @@ struct zuar_zip {
     unsigned char *dict;    /* TINFL_LZ_DICT_SIZE bytes */
     unsigned char *chunk;   /* chunk_cap bytes */
     size_t chunk_cap;
+    zuar_dstream *dstream;  /* a method 93 member's decoder, while it reads:
+                               a sink that leaves by a jump leaves it here */
 };
 
 static uint32_t le16(const unsigned char *p)
@@ -588,6 +592,7 @@ void zuar_zip_close(zuar_zip *z)
         }
         free(z->entries);
     }
+    zuar_dstream_free(z->dstream);
     if (z->file != NULL) {
         fclose(z->file);
     }
@@ -640,7 +645,8 @@ zuar_status zuar_zip_check(const zuar_zip *z, size_t index)
         return ZUAR_E_ENCRYPTED;
     }
     if ((e->flags & FLAG_PATCHED) ||
-        (e->method != METHOD_STORED && e->method != METHOD_DEFLATE)) {
+        (e->method != METHOD_STORED && e->method != METHOD_DEFLATE &&
+         e->method != METHOD_ZSTD)) {
         return ZUAR_E_UNSUPPORTED;
     }
     if ((double)e->size > z->limits.max_member) {
@@ -796,6 +802,66 @@ static zuar_status inflate_member(zuar_zip *z, uint64_t ofs, uint64_t n,
     }
 }
 
+/* zuar_read_fn over the archive, for the zstd decoder. */
+static zuar_status zip_input(void *ctx, uint64_t ofs, unsigned char *dst,
+                             size_t n)
+{
+    zuar_zip *z = ctx;
+    return read_at(z, ofs, dst, n) == n ? ZUAR_OK : short_read(z);
+}
+
+/* Zstandard (APPNOTE.TXT 4.4.5 method 93; RFC 8878) through zukomp: one or
+ * more frames filling the member's compressed bytes exactly. The decoder
+ * stops one byte past the declared size, which is refused before it is
+ * passed on, as for DEFLATE. */
+static zuar_status zstd_member(zuar_zip *z, uint64_t ofs, uint64_t n,
+                               uint64_t size, out_queue *q, uint32_t *crc,
+                               uint64_t *total)
+{
+    zuar_dstream_bounds bounds;
+    zuar_dstream *d = NULL;
+    zuar_status st;
+
+    bounds.cap = size;
+    bounds.cap_status = ZUAR_E_MALFORMED;
+    bounds.max_ratio = 0;
+    /* A cap of 0 is none: the check against the size below covers an
+     * empty member. */
+    st = zuar_dstream_new(&d, ZUAR_CODEC_ZIP_ZSTD, zip_input, z, ofs, n,
+                          &bounds);
+    if (st != ZUAR_OK) {
+        return st;
+    }
+    z->dstream = d;
+    for (;;) {
+        size_t got;
+        st = zuar_dstream_read(d, z->dict, TINFL_LZ_DICT_SIZE, &got);
+        if (st != ZUAR_OK) {
+            break;
+        }
+        if (got > size - *total) {
+            st = ZUAR_E_MALFORMED;
+            break;
+        }
+        if (got > 0) {
+            *crc = (uint32_t)mz_crc32(*crc, z->dict, got);
+            *total += got;
+            if ((st = out_put(q, z->dict, got)) != ZUAR_OK) {
+                break;
+            }
+        }
+        if (got < TINFL_LZ_DICT_SIZE) {
+            break;
+        }
+    }
+    z->dstream = NULL;
+    zuar_dstream_free(d);
+    /* A frame's own content checksum that fails is corrupt data: _crc
+     * stays the ZIP's CRC-32, which is checked after every byte has been
+     * handed over, and the failing frame's last bytes never are. */
+    return st == ZUAR_E_CRC ? ZUAR_E_MALFORMED : st;
+}
+
 static zuar_status stream_buffers(zuar_zip *z, size_t cap)
 {
     if (z->inbuf == NULL && (z->inbuf = malloc(IO_BUF)) == NULL) {
@@ -872,6 +938,9 @@ zuar_status zuar_zip_stream(zuar_zip *z, size_t index, size_t chunk,
         q.buf = chunk > 0 ? z->chunk : NULL;
         if (e->method == METHOD_STORED) {
             st = copy_stored(z, data_ofs, e->compressed, &q, &crc, &total);
+        } else if (e->method == METHOD_ZSTD) {
+            st = zstd_member(z, data_ofs, e->compressed, e->size, &q, &crc,
+                             &total);
         } else {
             st = inflate_member(z, data_ofs, e->compressed, e->size, &q,
                                 &crc, &total);

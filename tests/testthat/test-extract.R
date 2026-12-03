@@ -256,7 +256,7 @@ test_that("a member corrupt part-way stops the extraction: its file removed, the
 test_that("every member is checked before anything is written", {
   cases <- list(
     encrypted = list(zip_member("e.txt", charToRaw("secret"), flags = 1), "encrypted"),
-    zstd = list(zip_member("z.bin", charToRaw("zstd"), method = 93), "format")
+    bzip2 = list(zip_member("z.bin", charToRaw("bzip2"), method = 12), "format")
   )
   for (case in names(cases)) {
     bytes <- zip_build(list(zip_member("ok.txt", charToRaw("ok")), cases[[case]][[1]]))

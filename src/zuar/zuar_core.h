@@ -48,9 +48,9 @@ typedef enum {
     ZUAR_E_EXISTS = 22,     /* the extraction target exists already */
     ZUAR_E_UNWRITABLE = 23, /* a member the ZIP writer cannot represent */
     /* tar (zuar_tar.h, zuar_tarw.h, roadmap Stage 5). */
-    ZUAR_E_COMPRESSED = 24, /* the input starts with a compressor's magic
-                               number: a compressed tar, not read before
-                               the codecs come (roadmap Stage 6) */
+    ZUAR_E_COMPRESSED = 24, /* the input starts with the magic number of a
+                               compressor zuarchive does not read (bzip2,
+                               xz, compress): see zuar_tar.h */
     ZUAR_E_PRIVILEGE = 25   /* a symbolic link the process may not create
                                (Windows without the privilege) */
 } zuar_status;
@@ -100,6 +100,18 @@ typedef void (*zuar_tick)(void *ctx);
  * tar header holds a member name of arbitrary bytes. buf may be NULL only
  * when len is 0. */
 zuar_format zuar_detect(const unsigned char *buf, size_t len);
+
+/* The format of the input at mem[0..len) when path is NULL, or of the file
+ * at path: zuar_detect() on its first ZUAR_SNIFF_LEN bytes, and when they
+ * hold no magic number but start with a gzip, zstd or lz4 one
+ * (zuar_codec.h), zuar_detect() on the first ZUAR_SNIFF_LEN bytes they
+ * decode to, of which only ZUAR_FORMAT_TAR counts: tar is the one container
+ * read inside an outer compression (design section 2). A compressed stream
+ * that is corrupt before that many bytes is ZUAR_FORMAT_NONE. The status
+ * is ZUAR_E_OPEN, ZUAR_E_READ or ZUAR_E_NOMEM when the input could not be
+ * read, and *out ZUAR_FORMAT_NONE then. */
+zuar_status zuar_detect_input(const unsigned char *mem, size_t len,
+                              const char *path, zuar_format *out);
 
 /* "zip", "tar", "cfb", or NULL for ZUAR_FORMAT_NONE and anything else. */
 const char *zuar_format_name(zuar_format format);
@@ -151,8 +163,8 @@ zuar_handle *zuar_handle_new(zuar_source source, const char *path,
 /* Frees the handle and its path. NULL is a no-op. */
 void zuar_handle_free(zuar_handle *h);
 
-/* Detects the handle's bytes as they are now: a path handle reopens its
- * path; a memory handle reads mem[0..len). ZUAR_OK when they still detect
+/* Detects the handle's bytes as they are now, by zuar_detect_input(): a
+ * path handle reopens its path; a memory handle reads mem[0..len). ZUAR_OK when they still detect
  * as at open, ZUAR_E_CHANGED when they do not. */
 zuar_status zuar_handle_check(const zuar_handle *h, const unsigned char *mem,
                               size_t len);

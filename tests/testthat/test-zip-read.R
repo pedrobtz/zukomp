@@ -451,14 +451,17 @@ test_that("methods are named from APPNOTE.TXT 4.4.5, unknown ones by number", {
     )
   )
   expect_identical(got$encrypted, codes == 99)
-  # Every method but stored and DEFLATE is refused on read, AES as
-  # encrypted, the others as a format zuarchive does not read.
+  # Every method but stored, DEFLATE and zstd is refused on read, AES as
+  # encrypted, the others as a format zuarchive does not read; zstd is
+  # read (Stage 6), and "x" is no zstd frame.
   z <- archive_open(zip_build(members))
   for (i in seq_along(codes)[-(1:2)]) {
     expect_error(
       archive_read(z, paste0("m", i)),
       class = if (codes[i] == 99) {
         "zuarchive_error_encrypted"
+      } else if (codes[i] == 93) {
+        "zuarchive_error_malformed"
       } else {
         "zuarchive_error_format"
       }

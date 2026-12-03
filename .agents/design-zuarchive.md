@@ -103,6 +103,11 @@ to `zukomp`'s ZIP non-goal.
 - **tar read and write:** ustar, plus pax and GNU long-name records on
   read; pax on write when a name needs it. Outer gzip, zstd or lz4
   through `zukomp`, detected from the bytes.
+  *Decided 2026-12-03 (Stage 6):* read only: `archive_write()` writes
+  plain tar. lz4 means the LZ4 frame format (magic `04 22 4D 18`); lz4's
+  legacy frame, a stream that opens with a skippable frame, bzip2, xz and
+  compress are not read. Only tar is read inside an outer compression: a
+  gzip of a ZIP or a Compound File is no archive to zuarchive.
 - **CFB read:** versions 3 and 4, the directory tree, streams by path
   (`"Root Entry/WordDocument"`), FAT and mini-FAT chains. `zuxlsx`'s
   `cfb.c` is the starting point.
@@ -156,6 +161,23 @@ R:
   header starts with a member name of arbitrary bytes. A ZIP with a
   prefix (self-extracting) and a pre-POSIX tar are `NA`;
   `archive_open(format = )` opens them.
+  *Decided 2026-12-03 (Stage 6), outer compression:* when the first 512
+  bytes hold none of those magic numbers but start with gzip's `1F 8B`
+  (RFC 1952 2.3.1), zstd's `28 B5 2F FD` (RFC 8878 3.1.1) or the LZ4
+  frame's `04 22 4D 18`, the stream is decoded until it yields 512 bytes
+  (or ends, or fails), and those are looked at for tar's magic alone:
+  `"tar"` if it is there, `NA` otherwise (a ZIP or text inside, a
+  pre-POSIX tar inside, a stream corrupt before its first block).
+  `archive_format()` names the container and nothing else: no value says
+  the tar was compressed, and `archive_list()` lists its members as it
+  lists a plain tar's (`method` `"stored"`, `compressed` the bytes the
+  decoded tar holds for the member). The plain magic numbers are tried
+  first, so a ustar header wins over a compressor's magic at offset 0;
+  a header with a valid checksum but no ustar magic (pre-POSIX) loses to
+  it (see the tar reader in section 6). A path handle re-detects the
+  same way at each use, so a file that turns from `.tar.gz` into
+  `.tar.zst` is still the tar it opened, and one that turns into a gzip
+  of anything else is `_format`.
 - `archive_open()` handle, *decided 2026-12-02 (Stage 1):* a path is made
   absolute at open and reopened at each use, holding no descriptor
   between calls; each use re-detects the bytes and refuses with
@@ -269,6 +291,21 @@ R:
   inside the input at open, so a truncated member refuses the archive
   before a byte is handed over; a file that shrinks while it is read is
   `_malformed`, the callback having received its last whole chunks.
+  *Decided 2026-12-03 (Stage 6), a compressed tar:* each reader decodes
+  the whole stream once at open, discarding it, before the headers are
+  walked: a stream that is corrupt, cut short, or followed by bytes that
+  do not start another member or frame is `_malformed`, and one whose
+  checksum fails (gzip's CRC-32, a zstd or lz4 content checksum) is
+  `_crc`, both before anything is listed or a byte handed over, with
+  `delivered = 0`. gzip members and zstd or lz4 frames that follow one
+  another are one stream, their bytes concatenated, as `gzip -d`, `zstd
+  -d` and `lz4 -d` read them; zero bytes after the end are refused like
+  any other bytes there. The walk and each member then decode again
+  from the first compressed byte, forward only, so memory stays one
+  input buffer and the codec's window whatever the archive's size, and
+  the cost is about three decodes per `archive_read()`. A member is
+  reached by skipping decoded bytes up to its data; extraction reads in
+  archive order, so it starts over only for a hard link's copy.
 - *Decided 2026-12-02 (Stage 2):* the readers' argument refusals: `z`
   not a handle, or `callback` not a function, is `zuarchive_error` (no
   subclass); a handle of a format this version does not read yet (tar
@@ -430,6 +467,20 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   the member's size before its first byte. `max_ratio` does not apply:
   nothing is compressed. A pax header or GNU long-name record over 1 MiB
   (Go's `maxSpecialFileSize`) is `_malformed`, whatever the limits.
+  *Decided 2026-12-03 (Stage 6), on a tar in gzip, zstd or lz4:*
+  `max_total` also bounds every byte the codec yields (the decoded tar
+  whole: headers, padding, the end blocks, as well as the members), and
+  `max_ratio` those bytes over the compressed input's. Both are checked
+  as the bytes are decoded, against the stream's running count, so a
+  bomb stops where it crosses the bound and the answer does not depend
+  on how the input is cut; refusals are `_limit` with `limit =
+  "max_total"` or `"max_ratio"`, at open, before anything is read. The
+  decoded count, not the members' sum, is what costs time, so it is what
+  is bounded; it is never smaller than the sum, so the plain-tar check
+  still holds. `max_entries`, `max_name` and `max_member` count as for a
+  plain tar. zukomp's own `max_output` and `max_ratio` are not used: its
+  ratio is checked per call, so its answer would depend on the input
+  buffer's size.
 - **Paths:** extraction refuses `..` components, absolute paths, drive
   letters, NUL bytes and backslashes treated as separators; symlinks
   and hard links in tar are refused unless asked for, and never point
@@ -483,8 +534,8 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
     central directory miniz cannot walk, is `_malformed`, an encrypted
     central directory (flag bit 13) `_encrypted`;
   - per member, before any byte is inflated: encryption (`_encrypted`),
-    then a method other than stored or DEFLATE, or flag bit 5 (patch
-    data), as `_format` (method 93, zstd, waits for Stage 6), then
+    then a method other than stored, DEFLATE or Zstandard (93, read since
+    Stage 6), or flag bit 5 (patch data), as `_format`, then
     `max_member` against the declared size, a stored member whose two
     sizes differ (`_malformed`), then `max_ratio`, declared
     uncompressed over declared compressed bytes;
@@ -494,7 +545,17 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
     short of it, is `_malformed`); the CRC-32, computed as bytes are
     handed over, is compared at the end (`_crc`).
   Data descriptors are not read: the central directory's sizes and CRC
-  are the ones used. A failed allocation in the
+  are the ones used.
+  *Decided 2026-12-03 (Stage 6), method 93:* Zstandard (RFC 8878)
+  through zukomp's decoder: one or more frames (skippable ones included)
+  that fill the member's compressed bytes exactly; bytes after the last
+  frame, a frame cut short, or output past the declared size (refused
+  before it is handed over, as for DEFLATE) are `_malformed`. A frame's
+  own content checksum that fails is `_malformed` too, not `_crc`:
+  `_crc` stays the ZIP's CRC-32, checked after every byte, and the
+  failing frame's last bytes are never handed over. `max_ratio` is the
+  declared sizes' ratio, as for DEFLATE. Method 20, the number early
+  7-Zip zstd builds used before APPNOTE assigned 93, is not read. A failed allocation in the
   reader is an error with the message "zuarchive: out of memory"
   (no subclass, like R's own).
 - *Decided 2026-12-02 (Stage 4), the Compound File reader:*
@@ -527,6 +588,17 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   compress and is not a tar header is `_format` ("compressed") before
   Stage 6 (*coordinator*). A repeated name is `_malformed` on read and
   `_path` on extract.
+  *Decided 2026-12-03 (Stage 6):* gzip, zstd and lz4 are decoded
+  (`src/core/zuar_codec.c`, as described under `archive_stream()`
+  above); bzip2, xz and compress stay `_format`. The reader decodes when
+  the input starts with one of the three magic numbers and its first
+  block is not a ustar, GNU or star header (a checksum that holds and
+  `ustar` at offset 257); a pre-POSIX header that starts with such a
+  magic number is decoded, not read as tar. Its checksum is all that
+  tells it from compressed bytes, and the signed sum Go accepts is met by
+  compressed bytes by chance: R's `gzfile()` output for 8 MiB of zeros
+  passed it and was read as a one-member tar of size 0 until this rule
+  (the bomb test in `test-limits.R`).
 
 ## 7. Testing and validation
 
@@ -555,6 +627,7 @@ Oracles, chosen per boundary on 2026-12-02 when the roadmap was written:
 | tar read | Go `archive/tar` testdata expectations; `utils::untar()` | BSD-3 corpus |
 | tar write | read back by `utils::untar()`, GNU tar, `bsdtar` | system tools in CI |
 | Outer codecs | system `gzip`, `zstd`, `lz4` output read to the plain tar's members | system tools in CI |
+| ZIP method 93 | the stored twin of the same members; the frames `zstd` wrote | system `zstd` |
 | C API | a fixture package linking `libzuarchive.a` gets `archive_read()`'s bytes | none |
 <!-- markdownlint-enable MD013 -->
 
@@ -599,6 +672,22 @@ differs, and why:
   forbids). `olefile` is installed from apt in the coverage job, the
   one job that requires it (`ZUARCHIVE_SYSTEM_TOOLS=required`);
   elsewhere the comparison is skipped with the reason.
+- *Decided 2026-12-03 (Stage 6), the codec oracles.* Every Stage 5
+  reference tar (`fixtures/tar/`) is compressed by the system's `gzip
+  -n`, `zstd` and `lz4` (`fixtures/codecs/`, PROVENANCE) and must list
+  and read exactly as the plain tar does, by all four readers; the tools
+  are run again where present (`ZUARCHIVE_SYSTEM_TOOLS=required` in the
+  coverage job), and R's own `gzfile()` is a fourth writer. The
+  concatenation rule is held by gnu.tar cut in two, each half
+  compressed alone and the outputs joined. No tool on the machine that
+  made the fixtures writes ZIP method 93 (Info-ZIP zip 3.0 has no zstd;
+  7-Zip was not installed), so `codecs/zstd.zip` is built by
+  `helper-zipbuild.R` around the frames the system's `zstd` wrote for
+  each member, beside `zstd-stored.zip`, the same members stored; the
+  test also decodes each payload with `zstd -d`. No difference from the
+  tools is listed: where they read, zuarchive reads the same bytes; what
+  zuarchive refuses that a tool would read around (bytes after the
+  stream, zeros included) is the design's refusal.
 - The fuzz harness, `tools/fuzz/zip.c`, runs under libFuzzer through
   r-actions' `fuzz.yml` (the portfolio's required `fuzz` check) rather
   than `zufuzz`; its oracle is as above plus: what is delivered matches the declared size and CRC
@@ -664,6 +753,14 @@ The stages, their order and exit criteria are in [roadmap.md](roadmap.md).
   could not use without loading zukomp, and deferring zstd and lz4.
   zuarchive 0.1.0 is submitted only after a zukomp release on CRAN
   carries #173 and #174.
+  *Decided 2026-12-03 (Stage 6):* `src/core/zuar_codec.c` calls
+  `zukomp_static_api()` (zukomp.h, pedrobtz/zukomp#177, merged as
+  0f7e19c) and nothing else of zukomp's: one const table, no
+  registration, no R. As for the ZIP writer, `configure` looks for the
+  name in the installed `libzukomp.a` and stops with the install advice
+  when it is missing. The archive's vendored symbols carry zukomp's
+  `zukompv_` prefix and all of it is hidden, so `zuarchive.so` still
+  exports `R_init_zuarchive` alone (`tools/check-symbols.sh`).
 
 ## 11. Acceptance criteria for v0.1.0
 
@@ -727,3 +824,13 @@ default branches.
   `zuar_tarw_header()` and read back to the same names, sizes, times
   and bytes); and `max_entries` and `max_total` reopened at the found
   value and one below it.
+- *Decided 2026-12-03 (Stage 6):* `fuzz-tar` reads a tar inside gzip,
+  zstd or lz4, its oracle extended: an input the reader takes as
+  compressed opens only if zukomp's decoder, driven in one piece by the
+  harness, decodes it whole; those bytes are then the input the members
+  are compared with, within `max_total` and `max_ratio`, both reopened
+  at the decoded count and one decoded byte below it; the detection head
+  is their first block. `fuzz` (ZIP) reads method 93 with its oracle
+  unchanged. Both compile zukomp's codecs from its source
+  (`src/archive/*.c`, the wrappers that build `libzukomp.a`) at the
+  commit zuarchive links.

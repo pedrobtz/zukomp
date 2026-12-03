@@ -514,9 +514,33 @@ ZIP; reading each member whole), the maintainer chose the pull reader.
 - Names: zuarchive keeps comparing names byte for byte (§5 above). OPC's
   case-insensitive part names and a Compound File's ASCII-folded stream
   names are the consumer's to resolve, over `zuar_archive_entry_at()`;
-  zuxlsx does both. `zuar_archive_open_path()` hands its path to
-  `fopen()`, so it is in the native encoding; on Windows before R 4.2 a
-  UTF-8 path outside the code page does not open, a limit zuxlsx records.
+  zuxlsx does both.
+
+*Decided 2026-12-03 (Stage 8, maintainer), paths are UTF-8 on Windows:*
+`zuar_archive_open_path()` takes a UTF-8 path on every system. On Windows
+the core converts it with `MultiByteToWideChar(CP_UTF8,
+MB_ERR_INVALID_CHARS, ...)` and opens it with `_wfopen()`, as miniz did;
+elsewhere it hands the bytes to `fopen()`. The reason: under R 4.1 on
+Windows the native encoding is the ANSI code page, so a narrow `fopen()`
+cannot open a name outside it, which zuxlsx could open while miniz opened
+its workbooks.
+
+- One rule for every path the core touches (`src/core/zuar_fs.h`): the
+  readers, the detection read, both writers and their sources, and
+  extraction's `_wmkdir()`, `_wstat64()`, `_wremove()` and
+  `CreateSymbolicLinkW()` in `zuar_path.c`. The core stays R-free.
+- The C interface refuses a path that is not well-formed UTF-8 (RFC 3629)
+  with `ZUAR_E_ARG` before opening anything, on every system, so the
+  contract does not depend on where the conversion would fail. Inside the
+  core, an ill-formed path on Windows fails to open (`errno` `EILSEQ`,
+  so `ZUAR_E_OPEN`, or `ZUAR_E_WRITE` when creating).
+- The R glue hands the core `Rf_translateCharUTF8()` on Windows and
+  `Rf_translateChar()` (native) elsewhere, and `archive_open()` and
+  `archive_extract()` no longer call `enc2native()`, which loses such a
+  name on R 4.1 for Windows. Native rather than UTF-8 on other systems: a
+  file name there is bytes, and in a locale that is not UTF-8 the file
+  system's are the native ones, which is what R's own file functions
+  pass. A C consumer passes UTF-8, which is the same in a UTF-8 locale.
 
 ## 6. Hostile input
 

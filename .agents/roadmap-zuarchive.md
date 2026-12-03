@@ -811,10 +811,16 @@ open until zuarchive is on CRAN. Recorded:
   File whose root sibling ids loop, which zuxlsx's `cfb.c` read around, is
   malformed in zuarchive ([MS-CFB] 2.6.4 requires a red-black tree), and
   zuarchive's check was not loosened.
-- `zuar_archive_open_path()` takes a native-encoding path (`fopen()`), so
-  on Windows before R 4.2 zuxlsx no longer opens a workbook whose UTF-8
-  path falls outside the code page; recorded in zuxlsx's NEWS, and in
-  `zuarchive.h`.
+- Paths (the maintainer's choice, design §5): `zuar_archive_open_path()`
+  takes UTF-8 on every system and opens it with `_wfopen()` on Windows, as
+  miniz did, so zuxlsx keeps opening workbooks whose path is outside the
+  code page under R 4.1; an ill-formed UTF-8 path is `ZUAR_E_ARG`. Every
+  open, create and directory call in the core follows the same rule
+  (`src/core/zuar_fs.h`), and the R glue passes UTF-8 on Windows. Tested
+  by a Greek and CJK path through `archive_open()`, `archive_write()`,
+  `archive_extract()` and the C interface (`test-open.R`) and by ctest's
+  UTF-8 path tests; only a Windows leg running R before 4.2 shows the
+  difference `_wfopen()` makes.
 
 ## Stage 9 — Assurance
 

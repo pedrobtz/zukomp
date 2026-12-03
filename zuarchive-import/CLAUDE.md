@@ -171,6 +171,11 @@ See [`.agents/design.md`](.agents/design.md) §4.
   (`MINIZ_NO_ZLIB_COMPATIBLE_NAMES`), or the declarations will not match
   it. An exported `mz_` symbol from `zuarchive.so`, or from a consumer
   linking `libzuarchive.a`, can bind to another package's miniz.
+- **One path rule in the core** (`src/core/zuar_fs.h`, design §5): open,
+  create, make and remove through `zuar_fopen()` and `zuar_path.c`'s
+  helpers, never `fopen()` or `mkdir()` directly. On Windows a path is
+  UTF-8 and goes through the wide functions; elsewhere the bytes go
+  unchanged. The R glue passes paths through `core_path()`.
 - **Extraction never writes outside `exdir`.** `..`, absolute paths, drive
   letters, NUL bytes, backslash separators, and links pointing out are
   refused (design §6).

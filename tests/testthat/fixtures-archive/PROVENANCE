@@ -105,7 +105,7 @@ windows-trailing.zip  a./b (refused on Windows only)               d2ecfe4e7e168
 fuzz/
 -----
 
-Inputs found by tools/fuzz/zip.c, kept as they were found, not written by
+Inputs found by tools/fuzz/zip.c and tar.c, kept as they were found, not written by
 make-fixtures.R: each is a regression test (test-hostile.R) and, being
 under this directory, a seed of the fuzz corpus (fuzz.yaml).
 
@@ -120,6 +120,22 @@ overrun-36ab11511eaa.zip  1 member, 6 bytes declared      767421b9d9e530de17397d
 overrun-c0d644c47c17.zip  1 member, 1 byte declared       5d69363cc6642cb27dd829c5475b45de
 overrun-d53858b7239e.zip  1 member, 3 bytes declared      70642d6f6ce284fe845d46419ad3f1cc
 overrun-f6fb67d7cebf.zip  1 member, 4 bytes declared      1bff63c1e15aa526964db22a2cd5e1ed
+
+zstd-cut-5d8e9af0a0b7.zip: found by tools/fuzz/zip.c on #36's full run,
+2026-12-03 (run 47093915971), one ShuffleBytes away from
+codecs/zstd.zip. Its random.bin, method 93, 1500 bytes declared, has a
+frame that fails 2 bytes before its end. The pull reader decoded zstd in
+the caller's pieces, so a chunk of 7 handed over 1498 bytes before the
+refusal where chunk 0 handed over none; it now decodes 32 KiB windows
+whatever the pieces, as the push stream did before Stage 8 (test-pull.R).
+
+zstd-window-3f7e9df6.tar.zst: found by tools/fuzz/tar.c on the same run.
+Two empty zstd frames, the first claiming a 40 MiB window; zstd -d and
+the reader read nothing from it, and the harness's own decoder, given
+zukomp's max_output, refused the window (test-codecs.R).
+
+zstd-cut-5d8e9af0a0b7.zip           3 members, method 93         7f10298ce1144f82f15120457aba5954
+zstd-window-3f7e9df6.tar.zst        two empty zstd frames        b662ac500ae10ffb231892b70cc04822
 
 
 cfb/

@@ -19,6 +19,7 @@
 #define R_NO_REMAP
 #include <stdint.h>
 #include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <R.h>
@@ -33,6 +34,10 @@
 #include "core/zuar_tarw.h"
 #include "core/zuar_zip.h"
 #include "core/zuar_zipw.h"
+
+/* zuarchive_api(), as a consumer with Imports: zuarchive resolves the table;
+ * the test probes below go through it. */
+#include "../inst/include/zuarchive-r.h"
 
 static SEXP handle_tag(void)
 {
@@ -1244,6 +1249,246 @@ SEXP zuarchive_tar_write(SEXP path, SEXP names, SEXP files, SEXP sizes,
     return out;
 }
 
+/* ---- The C interface through R's registered callables (Stage 7) ------
+ *
+ * R_init_zuarchive registers zuarchive_get_api() (core/zuar_api.c) as the
+ * callable "zuarchive_get_api", which <zuarchive-r.h> resolves. The entry
+ * points below are test probes only: they drive the interface through the
+ * table R_GetCCallable() returns, as a consumer with Imports: zuarchive
+ * would, so test-capi.R compares what it reads with archive_read(). No R
+ * memory is allocated while an archive is open outside R_UnwindProtect,
+ * whose cleanup closes the archive and frees the buffer. */
+
+/* list(c(abi_version, struct_size, the registered table is the static
+ * one, other versions are refused, sizeof the table), the default limits
+ * as limits_default() gives them). */
+SEXP zuarchive_capi_table(void)
+{
+    union {
+        DL_FUNC fn;
+        const zuarchive_api_v1 *(*get)(uint32_t);
+    } u;
+    const zuarchive_api_v1 *api;
+    zuar_archive_limits lim;
+    SEXP out, info, def;
+
+    u.fn = R_GetCCallable("zuarchive", "zuarchive_get_api");
+    api = u.get((uint32_t)ZUARCHIVE_ABI_VERSION);
+    out = PROTECT(Rf_allocVector(VECSXP, 2));
+    info = Rf_allocVector(INTSXP, 5);
+    SET_VECTOR_ELT(out, 0, info);
+    INTEGER(info)[0] = api == NULL ? NA_INTEGER : (int)api->abi_version;
+    INTEGER(info)[1] = api == NULL ? NA_INTEGER : (int)api->struct_size;
+    INTEGER(info)[2] = api == zuarchive_static_api();
+    INTEGER(info)[3] = u.get((uint32_t)ZUARCHIVE_ABI_VERSION + 1) == NULL &&
+                       u.get(0) == NULL;
+    INTEGER(info)[4] = (int)sizeof(zuarchive_api_v1);
+    def = Rf_allocVector(REALSXP, ZUAR_N_LIMITS);
+    SET_VECTOR_ELT(out, 1, def);
+    memset(&lim, 0, sizeof lim);
+    lim.struct_size = (uint32_t)sizeof lim;
+    if (api == NULL || api->limits_default(&lim) != ZUAR_OK) {
+        lim.max_entries = lim.max_member = lim.max_total = lim.max_ratio =
+            lim.max_name = NA_REAL;
+    }
+    REAL(def)[0] = lim.max_entries;
+    REAL(def)[1] = lim.max_member;
+    REAL(def)[2] = lim.max_total;
+    REAL(def)[3] = lim.max_ratio;
+    REAL(def)[4] = lim.max_name;
+    UNPROTECT(1);
+    return out;
+}
+
+typedef struct {
+    const zuarchive_api_v1 *api;
+    zuar_archive *a;
+    SEXP src;      /* a raw vector or a path */
+    SEXP name;     /* RAWSXP, the member name's bytes */
+    int mode;      /* 0 read, 1 stream, 2 cfb_stream, 3 list */
+    size_t chunk;
+    zuar_archive_limits limits;
+    unsigned char *buf; /* malloc'd bytes read */
+    size_t len, cap;
+    double nchunks;
+    int ragged;    /* a short chunk before the last */
+    size_t last;   /* size of the last chunk */
+    uint64_t delivered;
+    zuar_status status;
+} capi_call;
+
+static int capi_sink(void *ctx, const unsigned char *buf, size_t n)
+{
+    capi_call *c = (capi_call *)ctx;
+    if (c->nchunks > 0 && c->chunk > 0 && c->last != c->chunk) {
+        c->ragged = 1;
+    }
+    if (n > c->cap - c->len) {
+        size_t cap = c->cap > 0 ? c->cap : 4096;
+        unsigned char *p;
+        while (n > cap - c->len) {
+            cap *= 2;
+        }
+        p = realloc(c->buf, cap);
+        if (p == NULL) {
+            return 1;
+        }
+        c->buf = p;
+        c->cap = cap;
+    }
+    memcpy(c->buf + c->len, buf, n);
+    c->len += n;
+    c->nchunks += 1;
+    c->last = n;
+    return 0;
+}
+
+static void capi_cleanup(void *data, Rboolean jump)
+{
+    capi_call *c = (capi_call *)data;
+    (void)jump;
+    if (c->api != NULL) {
+        c->api->close(&c->a);
+        c->api->free_bytes(c->buf);
+    }
+    c->buf = NULL;
+}
+
+static zuar_status capi_open(capi_call *c)
+{
+    if (TYPEOF(c->src) == RAWSXP) {
+        return c->api->open_mem(&c->a,
+                                XLENGTH(c->src) > 0 ? RAW(c->src) : NULL,
+                                (size_t)XLENGTH(c->src), ZUAR_FORMAT_NONE,
+                                &c->limits);
+    }
+    return c->api->open_path(&c->a, Rf_translateChar(STRING_ELT(c->src, 0)),
+                             ZUAR_FORMAT_NONE, &c->limits);
+}
+
+static SEXP capi_bytes(capi_call *c)
+{
+    SEXP out = PROTECT(Rf_allocVector(VECSXP, 5));
+    SEXP raw;
+    SET_VECTOR_ELT(out, 0, Rf_ScalarInteger(c->status));
+    raw = Rf_allocVector(RAWSXP, (R_xlen_t)c->len);
+    SET_VECTOR_ELT(out, 1, raw);
+    if (c->len > 0) {
+        memcpy(RAW(raw), c->buf, c->len);
+    }
+    SET_VECTOR_ELT(out, 2, Rf_ScalarReal((double)c->delivered));
+    SET_VECTOR_ELT(out, 3, Rf_ScalarReal(c->nchunks));
+    SET_VECTOR_ELT(out, 4, Rf_ScalarLogical(c->ragged));
+    UNPROTECT(1);
+    return out;
+}
+
+static SEXP capi_list(capi_call *c)
+{
+    size_t n = 0, i;
+    SEXP out, names, sizes, types, mtimes, comp;
+    zuar_archive_entry e;
+
+    c->status = c->api->count(c->a, &n);
+    out = PROTECT(Rf_allocVector(VECSXP, 6));
+    names = Rf_allocVector(STRSXP, (R_xlen_t)n);
+    SET_VECTOR_ELT(out, 1, names);
+    sizes = Rf_allocVector(REALSXP, (R_xlen_t)n);
+    SET_VECTOR_ELT(out, 2, sizes);
+    comp = Rf_allocVector(REALSXP, (R_xlen_t)n);
+    SET_VECTOR_ELT(out, 3, comp);
+    types = Rf_allocVector(INTSXP, (R_xlen_t)n);
+    SET_VECTOR_ELT(out, 4, types);
+    mtimes = Rf_allocVector(REALSXP, (R_xlen_t)n);
+    SET_VECTOR_ELT(out, 5, mtimes);
+    for (i = 0; i < n && c->status == ZUAR_OK; i++) {
+        memset(&e, 0, sizeof e);
+        e.struct_size = (uint32_t)sizeof e;
+        c->status = c->api->entry_at(c->a, i, &e);
+        if (c->status != ZUAR_OK) {
+            break;
+        }
+        SET_STRING_ELT(names, (R_xlen_t)i,
+                       Rf_mkCharLenCE(e.name, (int)e.name_len, CE_UTF8));
+        REAL(sizes)[i] = (double)e.size;
+        REAL(comp)[i] = (double)e.compressed;
+        INTEGER(types)[i] = (int)e.type;
+        REAL(mtimes)[i] = e.has_mtime ? e.mtime : NA_REAL;
+    }
+    SET_VECTOR_ELT(out, 0, Rf_ScalarInteger(c->status));
+    UNPROTECT(1);
+    return out;
+}
+
+static SEXP capi_body(void *data)
+{
+    capi_call *c = (capi_call *)data;
+    const char *name = (const char *)RAW(c->name);
+    size_t nlen = (size_t)XLENGTH(c->name);
+    size_t index = 0;
+
+    c->status = capi_open(c);
+    if (c->status == ZUAR_OK && c->mode == 3) {
+        return capi_list(c);
+    }
+    if (c->status == ZUAR_OK && c->mode != 2) {
+        c->status = c->api->find(c->a, name, nlen, &index);
+    }
+    if (c->status == ZUAR_OK) {
+        if (c->mode == 0) {
+            c->status = c->api->read(c->a, index, &c->buf, &c->len);
+            c->delivered = c->len;
+        } else if (c->mode == 1) {
+            c->status = c->api->stream(c->a, index, c->chunk, capi_sink, c,
+                                       &c->delivered);
+        } else {
+            c->status = c->api->cfb_stream(c->a, name, nlen, &c->buf,
+                                           &c->len);
+            c->delivered = c->len;
+        }
+    }
+    /* The archive is closed before R allocates the result: a failed
+     * allocation then leaks only the buffer, which the cleanup frees. */
+    c->api->close(&c->a);
+    return capi_bytes(c);
+}
+
+/* list(status, bytes, delivered, chunks, ragged) for mode 0 to 2, or
+ * list(status, name, size, compressed, type, mtime) for mode 3. src is a
+ * raw vector or a path; name the member's bytes; limits five doubles. */
+SEXP zuarchive_capi_read(SEXP src, SEXP name, SEXP mode, SEXP chunk,
+                         SEXP limits)
+{
+    capi_call c;
+    SEXP cont, out;
+
+    if (!(TYPEOF(src) == RAWSXP ||
+          (TYPEOF(src) == STRSXP && XLENGTH(src) == 1)) ||
+        TYPEOF(name) != RAWSXP || TYPEOF(limits) != REALSXP ||
+        XLENGTH(limits) != ZUAR_N_LIMITS) {
+        return Rf_ScalarInteger(ZUAR_E_ARG);
+    }
+    memset(&c, 0, sizeof c);
+    c.api = zuarchive_api();
+    if (c.api == NULL) {
+        return Rf_ScalarInteger(ZUAR_E_ARG);
+    }
+    c.src = src;
+    c.name = name;
+    c.mode = Rf_asInteger(mode);
+    c.chunk = (size_t)Rf_asReal(chunk);
+    c.limits.struct_size = (uint32_t)sizeof c.limits;
+    c.limits.max_entries = REAL(limits)[0];
+    c.limits.max_member = REAL(limits)[1];
+    c.limits.max_total = REAL(limits)[2];
+    c.limits.max_ratio = REAL(limits)[3];
+    c.limits.max_name = REAL(limits)[4];
+    cont = PROTECT(R_MakeUnwindCont());
+    out = R_UnwindProtect(capi_body, &c, capi_cleanup, &c, cont);
+    UNPROTECT(1);
+    return out;
+}
+
 static const R_CallMethodDef call_methods[] = {
     {"zuarchive_path_clean", (DL_FUNC)&zuarchive_path_clean, 2},
     {"zuarchive_zip_write", (DL_FUNC)&zuarchive_zip_write, 6},
@@ -1260,6 +1505,8 @@ static const R_CallMethodDef call_methods[] = {
     {"zuarchive_handle_release", (DL_FUNC)&zuarchive_handle_release, 1},
     {"zuarchive_codes", (DL_FUNC)&zuarchive_codes, 0},
     {"zuarchive_miniz_version", (DL_FUNC)&zuarchive_miniz_version, 0},
+    {"zuarchive_capi_table", (DL_FUNC)&zuarchive_capi_table, 0},
+    {"zuarchive_capi_read", (DL_FUNC)&zuarchive_capi_read, 5},
     {NULL, NULL, 0}};
 
 /* The only symbol zuarchive.so exports: src/Makevars builds with
@@ -1268,4 +1515,9 @@ void attribute_visible R_init_zuarchive(DllInfo *dll)
 {
     R_registerRoutines(dll, NULL, call_methods, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
+    /* The C interface's one callable (inst/include/zuarchive-r.h): a table,
+     * so a consumer makes one lookup, as zukomp's zukomp_get_api(). It is
+     * registered by address, so nothing more is exported. */
+    R_RegisterCCallable("zuarchive", "zuarchive_get_api",
+                        (DL_FUNC)&zuarchive_get_api);
 }

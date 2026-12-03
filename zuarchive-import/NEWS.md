@@ -72,6 +72,14 @@
 * `archive_write()`'s `compression` now defaults to `NULL`, each
   format's own: DEFLATE for ZIP, none for tar. `compression = "deflate"`
   with `format = "tar"` is `zuarchive_error_format`.
+* A C interface for other packages (`inst/include/zuarchive.h`): open a
+  ZIP, tar or Compound File from memory or a path, list, find a member by
+  name, read it whole or stream it in chunks, read a Compound File stream
+  by its path below the root (`zuar_archive_cfb_stream()`), with the same
+  limits, checks and statuses as the R readers. Link the installed
+  `lib${R_ARCH}/libzuarchive.a` and then zukomp's `libzukomp.a` with
+  `LinkingTo: zuarchive` and no `Imports`, or reach the same functions
+  through `zuarchive_api()` (`zuarchive-r.h`) with `Imports: zuarchive`.
 * miniz is linked statically from zukomp's `libzukomp.a` (`LinkingTo:
   zukomp (>= 0.2.0)`); zukomp is not loaded at run time. The ZIP writer
   and the gzip, zstd and lz4 codecs (`zukomp_static_api()`) need zukomp's

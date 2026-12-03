@@ -1,0 +1,14 @@
+Package: zuarchivelink
+Title: Static-Archive Consumer Fixture for zuarchive
+Version: 0.0.0.9000
+Authors@R:
+    person("Pedro", "Baltazar", , "pedrobtz@gmail.com", role = c("aut", "cre"))
+Description: Not for release. Consumes zuarchive as zuxlsx will, through
+    LinkingTo alone: zuarchive.h comes off the LinkingTo include path, and
+    ./configure links the installed libzuarchive.a and then zukomp's
+    libzukomp.a statically, so there is no Imports entry and no run-time
+    dependency on either package. Driven by tools/check-linking.sh.
+License: MIT + file LICENSE
+Encoding: UTF-8
+LinkingTo:
+    zuarchive

@@ -20,7 +20,7 @@ one sub-issue per stage;
 | 4 | [Compound File read](#stage-4--compound-file-read) | quick | [#6](https://github.com/pedrobtz/zuarchive/issues/6) | [#30](https://github.com/pedrobtz/zuarchive/pull/30) | 2026-12-02 |
 | 5 | [tar read and write](#stage-5--tar-read-and-write) | full | [#7](https://github.com/pedrobtz/zuarchive/issues/7) | [#31](https://github.com/pedrobtz/zuarchive/pull/31) | 2026-12-02 |
 | 6 | [Codecs from zukomp](#stage-6--codecs-from-zukomp) | quick | [#8](https://github.com/pedrobtz/zuarchive/issues/8) | [#32](https://github.com/pedrobtz/zuarchive/pull/32) | 2026-12-03 |
-| 7 | [C API and static archive](#stage-7--c-api-and-static-archive) | full | [#9](https://github.com/pedrobtz/zuarchive/issues/9) | | |
+| 7 | [C API and static archive](#stage-7--c-api-and-static-archive) | full | [#9](https://github.com/pedrobtz/zuarchive/issues/9) | [#34](https://github.com/pedrobtz/zuarchive/pull/34) | 2026-12-03 |
 | 8 | [zuxlsx on zuarchive](#stage-8--zuxlsx-on-zuarchive) | quick | [#10](https://github.com/pedrobtz/zuarchive/issues/10) | | |
 | 9 | [Assurance](#stage-9--assurance) | quick | [#11](https://github.com/pedrobtz/zuarchive/issues/11) | | |
 | 10 | [Full CI](#stage-10--full-ci) | full | [#12](https://github.com/pedrobtz/zuarchive/issues/12) | | |
@@ -700,6 +700,29 @@ and `inst/include/zuarchive.h`, or link `inst/lib/libzuarchive.a` with no
 
 **Design.** [§5](design.md#5-public-api-proposed) C API,
 [§7](design.md#7-testing-and-validation) linking.
+
+**Done (2026-12-03).** As written, with two additions recorded here: the
+linking test runs on Ubuntu as well, as a third `platforms.yaml` job
+rather than in R CMD check or coverage (each OS links the archives its
+own way; an Ubuntu runner is cheap); and the C interface is also tested
+from R through the registered table against `archive_list()` and
+`archive_read()` over every fixture (`test-capi.R`). The interface's
+shape, ownership and the two-archive link are decided in design §5 and
+§7.
+
+The first full run (5e289c9) found three things, fixed in the pull
+request:
+
+- The R-devel ASan container's `zstd` will not start ("incorrect library
+  version"). Stage 6, which ran quick and so without that container,
+  had not seen it. `system_tool()` now probes `gzip`, `zstd` and `lz4`
+  with a round trip, and skips a tool that fails it unless
+  `ZUARCHIVE_SYSTEM_TOOLS=required`, which the coverage job sets.
+- On Windows, `check-symbols.sh --unprefixed` read CRLF lines, so ASan's
+  three exact names did not match. The filter strips the CR, and
+  `test-abi.R` feeds it CRLF on every OS.
+- The gctorture wide step at 800 ran past its 10-minute budget, since
+  `test-capi.R` added 109 s. `quick-step` is now 1200.
 
 ## Stage 8 — zuxlsx on zuarchive
 

@@ -1,0 +1,10 @@
+# No import directive, and no Imports: entry in DESCRIPTION to permit one.
+# The readers are linked statically from zuarchive's libzuarchive.a (and
+# miniz and the codecs from zukomp's libzukomp.a), so neither package need
+# be loadable when this one runs; tools/check-linking.sh moves zuarchive
+# away to prove it.
+useDynLib(zuarchivelink, .registration = TRUE)
+export(link_cfb_stream)
+export(link_list)
+export(link_read)
+export(link_table)

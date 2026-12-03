@@ -156,9 +156,10 @@ dos_fields <- function(time) {
   )
 }
 
-# A system tool for the writer's oracle. Where the tool is missing the test
-# is skipped, unless ZUARCHIVE_SYSTEM_TOOLS is "required" (the coverage
-# job sets it, after installing the tools), where it fails instead.
+# A system tool for the writer's oracle. Where the tool is missing, or is a
+# codec that cannot round-trip a probe, the test is skipped, unless
+# ZUARCHIVE_SYSTEM_TOOLS is "required" (the coverage job sets it, after
+# installing the tools), where it fails instead.
 system_tool <- function(name) {
   path <- switch(
     name,
@@ -166,13 +167,37 @@ system_tool <- function(name) {
     gnutar = gnutar_path(),
     Sys.which(name)[[1L]]
   )
-  if (!nzchar(path)) {
+  why <- if (!nzchar(path)) {
+    "is not available"
+  } else if (name %in% c("gzip", "zstd", "lz4") && !codec_tool_works(path)) {
+    # The R-devel ASan container's zstd refuses to start: "incorrect
+    # library version (expecting : 1.5.7 ; actual : 1.6.0)".
+    "cannot round-trip a probe"
+  }
+  if (!is.null(why)) {
     if (identical(Sys.getenv("ZUARCHIVE_SYSTEM_TOOLS"), "required")) {
-      stop(sprintf("system tool `%s` is required here but not found", name))
+      stop(sprintf("system tool `%s` is required here but %s", name, why))
     }
-    skip(sprintf("system tool `%s` is not available", name))
+    skip(sprintf("system tool `%s` %s", name, why))
   }
   unname(path)
+}
+
+# Does a gzip, zstd or lz4 command compress a probe and give it back?
+codec_tool_works <- function(path) {
+  src <- withr::local_tempfile()
+  packed <- withr::local_tempfile()
+  back <- withr::local_tempfile()
+  writeLines("zuarchive probe", src)
+  run <- function(args, stdout) {
+    identical(suppressWarnings(tryCatch(
+      system2(path, args, stdout = stdout, stderr = FALSE),
+      error = function(e) 1L
+    )), 0L)
+  }
+  run(c("-c", shQuote(src)), packed) &&
+    run(c("-d", "-c", shQuote(packed)), back) &&
+    identical(read_bytes(back), read_bytes(src))
 }
 
 # bsdtar by its own name, or a `tar` that is bsdtar (macOS's and

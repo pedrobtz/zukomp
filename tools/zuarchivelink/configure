@@ -1,0 +1,37 @@
+#!/bin/sh
+# Resolves the two static archives a consumer of zuarchive's C interface
+# links, in this order (zuarchive's design section 7, 2026-12-03):
+#
+#   <zuarchive>/lib${R_ARCH}/libzuarchive.a   zuarchive's own objects
+#   <zukomp>/lib${R_ARCH}/libzukomp.a         the miniz and codecs they call
+#
+# LinkingTo puts zuarchive.h on the include path; nothing puts a library on
+# the link line, hence this script. zuarchive's own ./configure finds
+# libzukomp.a the same way. zuxlsx will copy this wiring.
+set -eu
+
+: "${R_HOME:?configure must be run by R CMD INSTALL, which sets R_HOME}"
+RSCRIPT="${R_HOME}/bin/Rscript"
+
+# The archive installs under R_ARCH: lib/x64 on Windows, plain lib elsewhere.
+lib_dir() {
+  "${RSCRIPT}" --vanilla -e "arch <- .Platform\$r_arch; d <- if (nzchar(arch)) system.file('lib', arch, package = '$1') else ''; if (!nzchar(d)) d <- system.file('lib', package = '$1'); cat(d)"
+}
+
+ZUARCHIVE_LIB=$(lib_dir zuarchive)
+ZUKOMP_LIB=$(lib_dir zukomp)
+
+if [ -z "${ZUARCHIVE_LIB}" ] || [ ! -f "${ZUARCHIVE_LIB}/libzuarchive.a" ]; then
+  echo "configure: zuarchive's lib/libzuarchive.a was not found." >&2
+  exit 1
+fi
+if [ -z "${ZUKOMP_LIB}" ] || [ ! -f "${ZUKOMP_LIB}/libzukomp.a" ]; then
+  echo "configure: zukomp's lib/libzukomp.a was not found." >&2
+  exit 1
+fi
+
+sed -e "s|@ZUARCHIVE_LIB@|${ZUARCHIVE_LIB}|g" \
+    -e "s|@ZUKOMP_LIB@|${ZUKOMP_LIB}|g" \
+  src/Makevars.in > "src/${ZUARCHIVELINK_MAKEVARS:-Makevars}"
+
+echo "configure: linking ${ZUARCHIVE_LIB}/libzuarchive.a ${ZUKOMP_LIB}/libzukomp.a"

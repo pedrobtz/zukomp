@@ -1,0 +1,37 @@
+# zuarchive's own per-OS checks, one job per OS (roadmap Stage 7): r-actions'
+# platforms.yml runs tools/ci/platform.sh once per runner. Today that is the
+# C interface's linking test, tools/check-linking.sh: a fixture package
+# links libzuarchive.a and libzukomp.a and reads archive_read()'s bytes.
+#
+# Linux runs it here too, as a third job: each OS links the archives its own
+# way, and an Ubuntu runner is not the scarce kind a macOS one is. Whether a
+# pull request runs it is r-actions' `changes` gate, inside platforms.yml.
+on:
+  # No `push:`: a pull request already checks its merge with main, and the
+  # schedule checks main (r-actions README, "Pushes to main").
+  pull_request:
+    # `labeled`/`unlabeled` so that adding or removing a CI label reruns it.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
+  schedule:
+    - cron: "37 15 * * 6"
+
+name: platforms
+
+# A new push to a pull request cancels the run it supersedes. Scheduled runs
+# get a group of their own via run_id.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  platforms:
+    uses: pedrobtz/r-actions/.github/workflows/platforms.yml@v1
+    with:
+      profile: auto
+      os: '["macos-latest", "windows-latest", "ubuntu-latest"]'
+      # The script installs zuarchive, which needs zukomp (Remotes:).
+      r-dependencies: true

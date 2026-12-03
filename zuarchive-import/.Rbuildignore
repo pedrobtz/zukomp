@@ -21,3 +21,7 @@
 ^src/Makevars\.win$
 ^tools/fuzz$
 ^tools/alloc-exercise\.R$
+^tools/ci$
+^tools/zuarchivelink$
+^tools/check-linking\.(sh|R)$
+^\.check-linking$

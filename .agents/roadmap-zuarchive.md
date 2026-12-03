@@ -23,7 +23,7 @@ one sub-issue per stage;
 | 7 | [C API and static archive](#stage-7--c-api-and-static-archive) | full | [#9](https://github.com/pedrobtz/zuarchive/issues/9) | [#34](https://github.com/pedrobtz/zuarchive/pull/34) | 2026-12-03 |
 | 8 | [zuxlsx on zuarchive](#stage-8--zuxlsx-on-zuarchive) | full | [#10](https://github.com/pedrobtz/zuarchive/issues/10) | [#36](https://github.com/pedrobtz/zuarchive/pull/36) | 2026-12-03 |
 | 9 | [Assurance](#stage-9--assurance) | quick | [#11](https://github.com/pedrobtz/zuarchive/issues/11) | none: pushed to `main` (375f18d), see [#11](https://github.com/pedrobtz/zuarchive/issues/11) | 2026-12-03 |
-| 10 | [Full CI](#stage-10--full-ci) | full | [#12](https://github.com/pedrobtz/zuarchive/issues/12) | | |
+| 10 | [Full CI](#stage-10--full-ci) | full | [#12](https://github.com/pedrobtz/zuarchive/issues/12) | [#45](https://github.com/pedrobtz/zuarchive/pull/45) | 2026-12-03 |
 | 11 | [v0.1.0 readiness](#stage-11--v010-readiness) | full | [#13](https://github.com/pedrobtz/zuarchive/issues/13) | | |
 | 12 | [Review](#stage-12--review) | full | [#14](https://github.com/pedrobtz/zuarchive/issues/14) | | |
 <!-- markdownlint-enable MD013 -->
@@ -889,6 +889,29 @@ here rather than issues of their own.
   every platform leg, `nosuggests`, `nold`, cran-special.
 - Dispatch gctorture at step 100 on the branch and fix what it finds, with
   any open `gctorture` issue.
+
+**Done (2026-12-03).** The full set dispatched on `main` (375f18d) found
+one failure: valgrind was cancelled at its 60-minute limit inside the
+test step (run 47116660690; 44 minutes at Stage 7, 47 at Stage 8). The
+cost was not the C: profiled locally, 98% of `test-pull.R`'s time was
+testthat's own per-expectation work (waldo's comparison set-up, a
+temporary directory and a locale change per expectation), and five
+loops of differential tests made 12,000 of the suite's 18,000
+expectations. Those loops (`test-pull.R`, `test-capi.R`, `test-cfb.R`'s
+size classes, `test-zip-read.R`'s truncations) now gather a record per
+member, piece size or cut and compare them in one expectation per
+fixture, member or stream: the same comparisons, every one of them
+seen failing with the record that differs named, and the suite's
+expectations down to about 6,000 and its local time by half. Nothing
+is skipped under valgrind that was not before, and valgrind keeps its
+60-minute limit: its check step took 34 minutes on #45 (fe1125f). Step-100 gctorture on the same commit was green
+(run 47116686370) but took 113 of its job's 150 minutes; the same
+per-expectation cost was most of that time, so it gains as much.
+
+The roadmap's `nosuggests` and `nold` had never run: both are off by
+default in `r-cmd-check.yml`, so the full profile skipped them. They are
+on now, and `tests/testthat.R` skips the suite when testthat or withr is
+missing, as CRAN's NOSUGGESTS flavor needs.
 
 **Tests.**
 

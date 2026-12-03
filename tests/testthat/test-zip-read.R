@@ -370,17 +370,24 @@ test_that("every truncation of a ZIP is refused with a class, or loses only the 
     # every member intact, and miniz reads the record whose comment runs
     # past the end (Go's issue 66869 refuses it instead).
     comment <- if (basename(file) == "test.zip") 26L else 0L
+    # One expectation per file over a record per cut, so that testthat's
+    # per-expectation cost does not dominate the run under valgrind (#12).
+    got_cut <- want_cut <- list()
     for (n in 0:(length(bytes) - 1L)) {
+      key <- as.character(n)
       got <- tryCatch(
         outcome(bytes[seq_len(n)]),
         zuarchive_error = function(e) e
       )
       if (n >= length(bytes) - comment) {
-        expect_identical(got, whole, info = paste(basename(file), n))
+        got_cut[[key]] <- got
+        want_cut[[key]] <- whole
       } else {
-        expect_s3_class(got, "zuarchive_error_malformed")
+        got_cut[[key]] <- inherits(got, "zuarchive_error_malformed")
+        want_cut[[key]] <- TRUE
       }
     }
+    expect_identical(got_cut, want_cut, info = basename(file))
   }
 })
 

@@ -20,7 +20,7 @@ one sub-issue per stage;
 | 4 | [Compound File read](#stage-4--compound-file-read) | quick | [#6](https://github.com/pedrobtz/zuarchive/issues/6) | [#30](https://github.com/pedrobtz/zuarchive/pull/30) | 2026-12-02 |
 | 5 | [tar read and write](#stage-5--tar-read-and-write) | full | [#7](https://github.com/pedrobtz/zuarchive/issues/7) | [#31](https://github.com/pedrobtz/zuarchive/pull/31) | 2026-12-02 |
 | 6 | [Codecs from zukomp](#stage-6--codecs-from-zukomp) | quick | [#8](https://github.com/pedrobtz/zuarchive/issues/8) | [#32](https://github.com/pedrobtz/zuarchive/pull/32) | 2026-12-03 |
-| 7 | [C API and static archive](#stage-7--c-api-and-static-archive) | full | [#9](https://github.com/pedrobtz/zuarchive/issues/9) | | 2026-12-03 |
+| 7 | [C API and static archive](#stage-7--c-api-and-static-archive) | full | [#9](https://github.com/pedrobtz/zuarchive/issues/9) | [#34](https://github.com/pedrobtz/zuarchive/pull/34) | 2026-12-03 |
 | 8 | [zuxlsx on zuarchive](#stage-8--zuxlsx-on-zuarchive) | quick | [#10](https://github.com/pedrobtz/zuarchive/issues/10) | | |
 | 9 | [Assurance](#stage-9--assurance) | quick | [#11](https://github.com/pedrobtz/zuarchive/issues/11) | | |
 | 10 | [Full CI](#stage-10--full-ci) | full | [#12](https://github.com/pedrobtz/zuarchive/issues/12) | | |

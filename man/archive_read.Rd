@@ -59,7 +59,7 @@ more than one member has that name. For a Compound File, the stream's
 sector chain is broken or shorter than its size.
 \item \code{zuarchive_error_encrypted}: the member is encrypted.
 \item \code{zuarchive_error_format}: the member is compressed with a method other
-than stored or DEFLATE (zstd among them), is a sparse or special tar
+than stored, DEFLATE or Zstandard (method 93), is a sparse or special tar
 member, or, for \code{as = "text"}, is not UTF-8 text; or \code{as} is neither
 \code{"raw"} nor \code{"text"}.
 \item \code{zuarchive_error_limit}: \code{max_member} or \code{max_ratio} is exceeded.

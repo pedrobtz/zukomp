@@ -79,18 +79,21 @@ static SEXP status_format(int status, int format)
  * the native encoding. */
 SEXP zuarchive_detect(SEXP x)
 {
+    zuar_format f = ZUAR_FORMAT_NONE;
+    zuar_status st;
+
+    /* zuar_detect_input() allocates nothing of R's and frees what it
+     * allocates before it returns, so no R error can strike while it holds
+     * memory or a file. */
     if (TYPEOF(x) == RAWSXP) {
-        return status_format(ZUAR_OK,
-                             zuar_detect(RAW(x), (size_t)XLENGTH(x)));
+        st = zuar_detect_input(RAW(x), (size_t)XLENGTH(x), NULL, &f);
+        return status_format(st, f);
     }
     if (TYPEOF(x) == STRSXP && XLENGTH(x) == 1 &&
         STRING_ELT(x, 0) != NA_STRING) {
-        unsigned char head[ZUAR_SNIFF_LEN];
-        size_t got = 0;
         const char *path = Rf_translateChar(STRING_ELT(x, 0));
-        zuar_status st = zuar_read_head(path, head, sizeof head, &got);
-        return status_format(st, st == ZUAR_OK ? zuar_detect(head, got)
-                                               : ZUAR_FORMAT_NONE);
+        st = zuar_detect_input(NULL, 0, path, &f);
+        return status_format(st, f);
     }
     return status_format(ZUAR_E_ARG, ZUAR_FORMAT_NONE);
 }

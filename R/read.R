@@ -36,8 +36,8 @@
 #' bytes of the whole UTF-8 path. Every sector chain the listing needs is
 #' checked first.
 #'
-#' **tar** archives (ustar, pax, GNU and older formats; not compressed:
-#' a `.tar.gz` and the like are refused) have one row per member, in the
+#' **tar** archives (ustar, pax, GNU and older formats, plain or
+#' compressed with gzip, zstd or lz4) have one row per member, in the
 #' order of the archive. Every header is read and checked first, as Go's
 #' `archive/tar` reads one, and every member's data must lie inside the
 #' input. A pax `path` record or a GNU long name gives the name; a name
@@ -49,6 +49,16 @@
 #' Global pax headers are checked but are not members. The same limits
 #' apply, but `max_ratio`: `max_total` counts the members' sizes.
 #'
+#' A tar compressed with gzip, zstd or lz4 (detected from its bytes:
+#' `.tar.gz`, `.tgz`, `.tar.zst`, `.tar.lz4`) lists exactly as the plain
+#' tar would, members `"stored"`. The whole stream is decoded and checked
+#' first, so a stream that is corrupt, cut short or followed by other
+#' bytes is refused before anything is listed; gzip members and zstd or
+#' lz4 frames that follow one another are one stream. Here `max_total`
+#' also bounds every byte the stream decodes to (the tar's headers and
+#' padding included), and `max_ratio` those bytes over the compressed
+#' file's. bzip2, xz and compress are not read.
+#'
 #' @param z A handle from [archive_open()].
 #'
 #' @return A data frame with one row per member and the columns:
@@ -56,9 +66,9 @@
 #' * `name`: the member name, in UTF-8.
 #' * `size`: the uncompressed size in bytes, as the archive declares it.
 #' * `compressed`: the compressed size in bytes.
-#' * `method`: the compression method: `"stored"`, `"deflate"`, or the name
-#'   of one zuarchive cannot read (`"deflate64"`, `"bzip2"`, `"lzma"`,
-#'   `"zstd"`, `"xz"`, `"ppmd"`, `"aes"`), `"sparse"` for a GNU sparse tar
+#' * `method`: the compression method: `"stored"`, `"deflate"`, `"zstd"`,
+#'   or the name of one zuarchive cannot read (`"deflate64"`, `"bzip2"`,
+#'   `"lzma"`, `"xz"`, `"ppmd"`, `"aes"`), `"sparse"` for a GNU sparse tar
 #'   member, or `"method <n>"` for any other.
 #' * `mtime`: the modification time, a `POSIXct` in UTC.
 #' * `type`: `"file"`, `"directory"` or `"symlink"`; in a tar archive also
@@ -79,11 +89,14 @@
 #'   a stream declared larger than the file. For tar: a header whose
 #'   checksum or numbers are wrong, a pax record that lies about its
 #'   length, a member cut short by the end of the input, an end marker
-#'   followed by more headers, or a pax or GNU long-name record with no
-#'   member after it.
+#'   followed by more headers, a pax or GNU long-name record with no
+#'   member after it, or a gzip, zstd or lz4 stream that is corrupt, cut
+#'   short or followed by other bytes.
+#' * `zuarchive_error_crc`: a compressed tar's stream does not match its
+#'   own checksum (gzip's CRC-32, a zstd or lz4 content checksum).
 #' * `zuarchive_error_encrypted`: the central directory itself is encrypted.
 #' * `zuarchive_error_format`: a feature zuarchive does not read, such as a
-#'   multi-disk archive, or a compressed tar archive.
+#'   multi-disk archive, or a tar compressed with bzip2, xz or compress.
 #' * `zuarchive_error_path`: a member name contains a NUL byte (in a tar
 #'   archive, a pax path or link target with one); in a Compound File, a
 #'   name that is empty or contains `/`.
@@ -161,7 +174,7 @@ archive_list <- function(z) {
 #'   sector chain is broken or shorter than its size.
 #' * `zuarchive_error_encrypted`: the member is encrypted.
 #' * `zuarchive_error_format`: the member is compressed with a method other
-#'   than stored or DEFLATE (zstd among them), is a sparse or special tar
+#'   than stored, DEFLATE or Zstandard (method 93), is a sparse or special tar
 #'   member, or, for `as = "text"`, is not UTF-8 text; or `as` is neither
 #'   `"raw"` nor `"text"`.
 #' * `zuarchive_error_limit`: `max_member` or `max_ratio` is exceeded.
@@ -227,7 +240,9 @@ archive_read <- function(z, name, as = "raw") {
 #' stream raises an error with `delivered` 0 and `callback` is never
 #' called. A tar member is stored too, and its data was found whole when
 #' the archive was opened; a file that shrinks while it is read stops at
-#' the last whole chunk.
+#' the last whole chunk. A compressed tar's whole stream is decoded and
+#' checked when the archive is opened, so a corrupt one raises an error
+#' with `delivered` 0 before `callback` is called.
 #'
 #' An error raised by `callback` stops the stream and is passed on as it
 #' is; the archive is closed on the way out, so the handle can be read

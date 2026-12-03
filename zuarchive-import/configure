@@ -49,6 +49,21 @@ if ! LC_ALL=C grep -a -q mz_zip_writer_add_read_buf_callback \
   exit 1
 fi
 
+# The codecs (core/zuar_codec.c) call zukomp_static_api(), the R-free codec
+# table pedrobtz/zukomp#173 added to the archive after zukomp 0.2.0 (design
+# D6). The same question, asked the same way: is its name in the archive.
+if ! LC_ALL=C grep -a -q zukomp_static_api "${ZUKOMP_LIB}/libzukomp.a"; then
+  echo "configure: ${ZUKOMP_LIB}/libzukomp.a has no codec table." >&2
+  echo "" >&2
+  echo "  zuarchive reads gzip, zstd and lz4 through zukomp_static_api()," >&2
+  echo "  which zukomp's static archive carries since pedrobtz/zukomp#173;" >&2
+  echo "  the zukomp installed predates it. Until a zukomp release on CRAN" >&2
+  echo "  has it, install zukomp from GitHub:" >&2
+  echo "" >&2
+  echo "    remotes::install_github(\"pedrobtz/zukomp\")" >&2
+  exit 1
+fi
+
 # The path is substituted into a single-quoted string in Makevars, so a
 # single quote cannot be represented there at all; and &, | and \ mean
 # something to sed's replacement, so they are escaped.

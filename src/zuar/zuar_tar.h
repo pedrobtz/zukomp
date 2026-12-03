@@ -19,10 +19,15 @@
  * a truncated member refuses the archive before any byte is handed over;
  * the padding after the last member may be cut short, as Go allows.
  *
- * Input that starts with the magic number of gzip, bzip2, xz, zstd, lz4 or
- * compress and is not a tar header is ZUAR_E_COMPRESSED: a compressed tar
- * is refused, never read as tar (roadmap Stage 6 reads the codecs; it
- * plugs in before zuar_tar_open(), handing it the decompressed bytes).
+ * Input that starts with the magic number of gzip, zstd or lz4 and is not
+ * a ustar, GNU or star header is a compressed tar (roadmap Stage 6): the
+ * reader decodes it through zuar_codec.h, once whole at open (so a corrupt
+ * or truncated stream, a checksum that fails or bytes after the end refuse
+ * the archive before anything is read) and again from the start for the
+ * walk and for each member, never holding more than a buffer of it. The
+ * offsets and sizes below are then of the decoded tar. Input that starts
+ * with the magic number of bzip2, xz or compress and is not a tar header
+ * is ZUAR_E_COMPRESSED, refused, never read as tar.
  *
  * A zuar_tar owns everything it uses, so zuar_tar_close() releases all of
  * it however a call ended, as for zuar_zip and zuar_cfb. */
@@ -64,7 +69,12 @@ typedef struct zuar_tar zuar_tar;
 
 /* Opens the tar in mem[0..len) when path is NULL, or the file at path
  * otherwise, and walks every header before anything is read. Refused at
- * open: ZUAR_E_COMPRESSED (see above); ZUAR_E_MALFORMED for a header whose
+ * open: ZUAR_E_COMPRESSED (see above); under gzip, zstd or lz4,
+ * ZUAR_E_MALFORMED for a stream that is corrupt, cut short or followed by
+ * other bytes, ZUAR_E_CRC for one whose checksum fails, ZUAR_E_LIMIT_TOTAL
+ * once it decodes to more than max_total bytes and ZUAR_E_LIMIT_RATIO once
+ * those bytes are more than max_ratio times the input's (both counted as
+ * it decodes, before the walk); ZUAR_E_MALFORMED for a header whose
  * checksum or numeric fields are wrong, a pax record that lies about its
  * length, a negative size, a member whose data runs past the end, a
  * partial header block, a zero block followed by a non-zero one, a pax or

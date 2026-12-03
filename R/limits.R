@@ -10,12 +10,16 @@
 #' @param max_member Most uncompressed bytes of any one member. A whole
 #'   number from 1 to 2^53, the largest a double holds exactly.
 #' @param max_total Most uncompressed bytes of all members together. A whole
-#'   number from 1 to 2^53.
+#'   number from 1 to 2^53. For a tar compressed with gzip, zstd or lz4 it
+#'   also bounds every byte the stream decodes to, headers and padding
+#'   included, counted as they are decoded.
 #' @param max_ratio Largest ratio of a member's uncompressed bytes to its
 #'   compressed bytes. A number from 1 to `.Machine$integer.max`; it need not
 #'   be whole. DEFLATE cannot exceed about 1032:1, so the default stops a
 #'   member compressed near that bound. tar and Compound File members are
-#'   not compressed, so it does not apply to them.
+#'   not compressed, so it does not apply to them; for a tar compressed
+#'   with gzip, zstd or lz4 it bounds the bytes the whole stream decodes to
+#'   over the compressed file's, counted as they are decoded.
 #' @param max_name Most bytes in a member name. A whole number from 1 to
 #'   `.Machine$integer.max`.
 #'

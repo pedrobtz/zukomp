@@ -11,12 +11,13 @@ CC ?= cc
 CFLAGS ?= -O1 -g
 WARN = -std=c99 -Wall -Wextra -Wpedantic -Werror
 CORE = ../src/core
-# zukomp's installed tree: include/miniz.h and lib/libzukomp.a, the miniz
-# the reader links (design D1). test-ctest.R passes it; by hand it is
+# zukomp's installed tree: include/miniz.h, include/zukomp.h and
+# lib/libzukomp.a, the miniz the ZIP reader links (design D1) and the codecs
+# (D6). test-ctest.R passes it; by hand it is
 # found through Rscript.
 ZUKOMP = $(shell Rscript --vanilla -e 'cat(system.file(package = "zukomp"))')
 MINIZ_DEFS = -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES
-SRCS = test_core.c $(CORE)/zuar_cfb.c $(CORE)/zuar_core.c \
+SRCS = test_core.c $(CORE)/zuar_cfb.c $(CORE)/zuar_codec.c $(CORE)/zuar_core.c \
   $(CORE)/zuar_path.c $(CORE)/zuar_tar.c $(CORE)/zuar_tarw.c \
   $(CORE)/zuar_zip.c $(CORE)/zuar_zipw.c
 # Where the binary goes; test-ctest.R points it at a temporary file.
@@ -24,7 +25,7 @@ BIN = ./zuar_ctest
 
 all: run
 
-$(BIN): $(SRCS) $(CORE)/zuar_cfb.h $(CORE)/zuar_core.h $(CORE)/zuar_path.h \
+$(BIN): $(SRCS) $(CORE)/zuar_cfb.h $(CORE)/zuar_codec.h $(CORE)/zuar_core.h $(CORE)/zuar_path.h \
   $(CORE)/zuar_tar.h $(CORE)/zuar_tarw.h $(CORE)/zuar_zip.h $(CORE)/zuar_zipw.h
 	$(CC) $(WARN) $(CFLAGS) $(MINIZ_DEFS) -I$(CORE) -I'$(ZUKOMP)/include' -o $(BIN) $(SRCS) '$(ZUKOMP)/lib/libzukomp.a' -lm
 

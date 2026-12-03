@@ -12,12 +12,15 @@
 #include <string.h>
 
 #include "zuar_cfb.h"
+#include "zuar_codec.h"
 #include "zuar_core.h"
 #include "zuar_path.h"
 #include "zuar_tar.h"
 #include "zuar_tarw.h"
 #include "zuar_zip.h"
 #include "zuar_zipw.h"
+
+#include <zukomp.h>
 
 #if !defined(_WIN32)
 #include <sys/stat.h>
@@ -1526,17 +1529,467 @@ static void test_tar_round_trip(const char *dir)
             CHECK(zuar_tar_open(&t, mem, 512 + 1024 + 1536 + 600, NULL,
                                 &lim) == ZUAR_E_MALFORMED);
             CHECK(t == NULL);
-            /* Compressed magic first: COMPRESSED, not MALFORMED. */
-            mem[0] = 0x1f;
-            mem[1] = 0x8b;
+            /* The magic of a compressor zuarchive does not read first:
+             * COMPRESSED, not MALFORMED; gzip's is decoded, and these
+             * bytes are no gzip stream (Stage 6). */
+            mem[0] = 'B';
+            mem[1] = 'Z';
+            mem[2] = 'h';
             CHECK(zuar_tar_open(&t, mem, n, NULL, &lim) == ZUAR_E_COMPRESSED);
             CHECK(zuar_tar_open(&t, mem, 10, NULL, &lim) == ZUAR_E_COMPRESSED);
+            mem[0] = 0x1f;
+            mem[1] = 0x8b;
+            CHECK(zuar_tar_open(&t, mem, n, NULL, &lim) == ZUAR_E_MALFORMED);
+            CHECK(zuar_tar_open(&t, mem, 10, NULL, &lim) == ZUAR_E_MALFORMED);
+            CHECK(t == NULL);
         }
     }
     remove(src);
     remove(arc);
     free(src);
     free(arc);
+}
+
+/* ---- The codecs (zuar_codec.c, roadmap Stage 6) --------------------------
+ * Oracles: the magic numbers as RFC 1952 2.3.1, RFC 8878 3.1.1 and the LZ4
+ * frame format state them; the plain tar the compressed one was made from,
+ * compressed here by zukomp's own encoders (a round trip: the R tests hold
+ * the decoders to the system tools' output); CRC-32 computed bit by bit
+ * from its definition. */
+
+static uint32_t crc32_bits(const unsigned char *p, size_t n)
+{
+    uint32_t c = 0xffffffffu;
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++) {
+            c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1u)));
+        }
+    }
+    return c ^ 0xffffffffu;
+}
+
+/* src[0..n) compressed by zukomp's encoder for codec into a new buffer. */
+static unsigned char *encode(zu_codec codec, const unsigned char *src,
+                             size_t n, size_t *out_n)
+{
+    const zukomp_api_v1 *api = zukomp_static_api();
+    zu_encoder_opts o;
+    size_t cap = 0, got = 0;
+    unsigned char *dst;
+
+    memset(&o, 0, sizeof o);
+    o.struct_size = (uint32_t)sizeof o;
+    o.codec = codec;
+    o.level = ZU_LEVEL_DEFAULT;
+    if (api->compress_bound(codec, ZU_LEVEL_DEFAULT, n, &cap) != ZU_OK) {
+        return NULL;
+    }
+    dst = malloc(cap);
+    if (dst == NULL) {
+        return NULL;
+    }
+    if (api->compress_one(&o, src, n, dst, cap, &got) != ZU_OK) {
+        free(dst);
+        return NULL;
+    }
+    *out_n = got;
+    return dst;
+}
+
+/* A tar of three members, written with the writer's header code: a.bin
+ * (3000 bytes), b.txt (10) and c.bin (70000, past the decoder's 64 KiB
+ * steps), then the end. *n is its size. */
+static unsigned char *codec_tar(size_t *n, size_t sizes[3])
+{
+    static const char *names[3] = {"a.bin", "b.txt", "c.bin"};
+    size_t cap = 3 * (512 + 70144) + 1024, len = 0;
+    unsigned char *t = calloc(1, cap);
+    uint32_t x = 12345;
+
+    sizes[0] = 3000;
+    sizes[1] = 10;
+    sizes[2] = 70000;
+    if (t == NULL) {
+        return NULL;
+    }
+    for (int m = 0; m < 3; m++) {
+        size_t h = 0;
+        if (zuar_tarw_header(t + len, cap - len, &h, names[m], 5, sizes[m],
+                             1000) != ZUAR_OK) {
+            free(t);
+            return NULL;
+        }
+        len += h;
+        for (size_t i = 0; i < sizes[m]; i++) {
+            /* Text-like for a.bin, a pseudo-random byte stream for c.bin. */
+            x = x * 1103515245u + 12345u;
+            t[len + i] = m == 2 ? (unsigned char)(x >> 16)
+                                : (unsigned char)('a' + (i % 26));
+        }
+        len += (sizes[m] + 511) / 512 * 512;
+    }
+    *n = len + 1024;
+    return t;
+}
+
+typedef struct {
+    unsigned char *buf;
+    size_t n, cap;
+} grow_sink;
+
+static int grow_put(void *ctx, const unsigned char *b, size_t n)
+{
+    grow_sink *g = ctx;
+    if (g->n + n > g->cap) {
+        size_t cap = (g->n + n) * 2;
+        unsigned char *p = realloc(g->buf, cap);
+        if (p == NULL) {
+            return 1;
+        }
+        g->buf = p;
+        g->cap = cap;
+    }
+    memcpy(g->buf + g->n, b, n);
+    g->n += n;
+    return 0;
+}
+
+/* Every member of t read (in reverse order, so the decoder goes back
+ * between them) equals the plain tar's bytes at its data offset. */
+static void check_members(zuar_tar *t, const unsigned char *plain)
+{
+    size_t n = zuar_tar_count(t);
+    CHECK(n == 3);
+    for (size_t k = n; k-- > 0;) {
+        const zuar_tar_entry *e = zuar_tar_entry_at(t, k);
+        grow_sink g = {NULL, 0, 0};
+        uint64_t got = 0;
+        CHECK(zuar_tar_stream(t, k, 1000, grow_put, &g, &got) == ZUAR_OK);
+        CHECK(e != NULL && got == e->size && g.n == e->size);
+        CHECK(e != NULL && g.n == e->size &&
+              (g.n == 0 || memcmp(g.buf, plain + e->data_ofs, g.n) == 0));
+        free(g.buf);
+    }
+}
+
+static zuar_status read_mem(void *ctx, uint64_t ofs, unsigned char *dst,
+                            size_t n)
+{
+    memcpy(dst, (const unsigned char *)ctx + ofs, n);
+    return ZUAR_OK;
+}
+
+static void test_codecs(const char *dir)
+{
+    static const unsigned char gz[] = {0x1f, 0x8b, 0x08};
+    static const unsigned char zs[] = {0x28, 0xb5, 0x2f, 0xfd};
+    static const unsigned char l4[] = {0x04, 0x22, 0x4d, 0x18};
+    static const zu_codec codecs[3] = {ZU_CODEC_GZIP, ZU_CODEC_ZSTD,
+                                       ZU_CODEC_LZ4_FRAME};
+    static const zuar_outer outers[3] = {ZUAR_OUTER_GZIP, ZUAR_OUTER_ZSTD,
+                                         ZUAR_OUTER_LZ4};
+    double v[ZUAR_N_LIMITS] = {1e6, 1073741824.0, 4294967296.0, 1000, 4096};
+    zuar_limits lim;
+    size_t plain_n = 0, sizes[3];
+    unsigned char *plain = codec_tar(&plain_n, sizes);
+    char *path = zuar_path_join(dir, "zuar-ctest.tar.x", 16);
+
+    CHECK(zuar_outer_detect(gz, 2) == ZUAR_OUTER_GZIP);
+    CHECK(zuar_outer_detect(gz, 1) == ZUAR_OUTER_NONE);
+    CHECK(zuar_outer_detect(zs, 4) == ZUAR_OUTER_ZSTD);
+    CHECK(zuar_outer_detect(zs, 3) == ZUAR_OUTER_NONE);
+    CHECK(zuar_outer_detect(l4, 4) == ZUAR_OUTER_LZ4);
+    CHECK(zuar_outer_detect(l4, 3) == ZUAR_OUTER_NONE);
+    CHECK(zuar_outer_detect(NULL, 4) == ZUAR_OUTER_NONE);
+    CHECK(zuar_outer_detect(ZIP_LOCAL, 4) == ZUAR_OUTER_NONE);
+    CHECK(strcmp(zuar_outer_name(ZUAR_OUTER_GZIP), "gzip") == 0);
+    CHECK(strcmp(zuar_outer_name(ZUAR_OUTER_ZSTD), "zstd") == 0);
+    CHECK(strcmp(zuar_outer_name(ZUAR_OUTER_LZ4), "lz4") == 0);
+    CHECK(zuar_outer_name(ZUAR_OUTER_NONE) == NULL);
+
+    CHECK(plain != NULL && path != NULL);
+    CHECK(zuar_limits_set(&lim, v, ZUAR_N_LIMITS) == ZUAR_OK);
+    if (plain == NULL || path == NULL) {
+        free(plain);
+        free(path);
+        return;
+    }
+    for (int c = 0; c < 3; c++) {
+        size_t cn = 0, an = 0, bn = 0, cut = 4 * 512;
+        unsigned char *cz = encode(codecs[c], plain, plain_n, &cn);
+        unsigned char *a = encode(codecs[c], plain, cut, &an);
+        unsigned char *b = encode(codecs[c], plain + cut, plain_n - cut, &bn);
+        unsigned char *two = NULL, *more = NULL;
+        zuar_tar *t = NULL;
+        zuar_format f = ZUAR_FORMAT_NONE;
+        FILE *fp;
+
+        CHECK(cz != NULL && a != NULL && b != NULL);
+        if (cz == NULL || a == NULL || b == NULL) {
+            free(cz);
+            free(a);
+            free(b);
+            continue;
+        }
+        CHECK(zuar_outer_detect(cz, cn) == outers[c]);
+
+        /* From memory and from a path: the plain tar's members. */
+        CHECK(zuar_tar_open(&t, cz, cn, NULL, &lim) == ZUAR_OK);
+        if (t != NULL) {
+            check_members(t, plain);
+            zuar_tar_close(t);
+            t = NULL;
+        }
+        fp = fopen(path, "wb");
+        CHECK(fp != NULL);
+        if (fp != NULL) {
+            fwrite(cz, 1, cn, fp);
+            fclose(fp);
+            CHECK(zuar_tar_open(&t, NULL, 0, path, &lim) == ZUAR_OK);
+            if (t != NULL) {
+                check_members(t, plain);
+                zuar_tar_close(t);
+                t = NULL;
+            }
+            CHECK(zuar_detect_input(NULL, 0, path, &f) == ZUAR_OK &&
+                  f == ZUAR_FORMAT_TAR);
+        }
+        CHECK(zuar_detect_input(cz, cn, NULL, &f) == ZUAR_OK &&
+              f == ZUAR_FORMAT_TAR);
+        /* Not a tar inside: no format. */
+        {
+            size_t zn = 0;
+            unsigned char *zz = encode(codecs[c], ZIP_LOCAL, 4, &zn);
+            CHECK(zz != NULL && zuar_detect_input(zz, zn, NULL, &f) ==
+                                    ZUAR_OK && f == ZUAR_FORMAT_NONE);
+            free(zz);
+        }
+
+        /* Two members or frames, one after the other: one stream. */
+        two = malloc(an + bn);
+        more = malloc(cn + 1);
+        CHECK(two != NULL && more != NULL);
+        if (two != NULL && more != NULL) {
+            memcpy(two, a, an);
+            memcpy(two + an, b, bn);
+            CHECK(zuar_tar_open(&t, two, an + bn, NULL, &lim) == ZUAR_OK);
+            if (t != NULL) {
+                check_members(t, plain);
+                zuar_tar_close(t);
+                t = NULL;
+            }
+            /* A byte after the stream, and the stream cut at every
+             * length: refused, never read. */
+            memcpy(more, cz, cn);
+            more[cn] = 0;
+            CHECK(zuar_tar_open(&t, more, cn + 1, NULL, &lim) ==
+                  ZUAR_E_MALFORMED);
+            for (size_t k = 1; k < cn; k += (k < 64 || k > cn - 64) ? 1 : 97) {
+                zuar_status st = zuar_tar_open(&t, cz, k, NULL, &lim);
+                CHECK(st == ZUAR_E_MALFORMED);
+                CHECK(t == NULL);
+                if (st == ZUAR_OK) {
+                    zuar_tar_close(t);
+                    t = NULL;
+                }
+            }
+        }
+
+        /* max_total counts the decoded bytes, max_ratio those over the
+         * compressed ones: one byte under, at and over each. */
+        {
+            zuar_limits l2 = lim;
+            l2.max_total = (double)plain_n - 1;
+            CHECK(zuar_tar_open(&t, cz, cn, NULL, &l2) == ZUAR_E_LIMIT_TOTAL);
+            l2.max_total = (double)plain_n;
+            CHECK(zuar_tar_open(&t, cz, cn, NULL, &l2) == ZUAR_OK);
+            zuar_tar_close(t);
+            t = NULL;
+            l2 = lim;
+            l2.max_ratio = ((double)plain_n - 1) / (double)cn;
+            CHECK(zuar_tar_open(&t, cz, cn, NULL, &l2) == ZUAR_E_LIMIT_RATIO);
+            l2.max_ratio = (double)plain_n / (double)cn;
+            CHECK(zuar_tar_open(&t, cz, cn, NULL, &l2) == ZUAR_OK);
+            zuar_tar_close(t);
+            t = NULL;
+        }
+
+        /* The stream itself: tell, skip, rewind, and a sticky failure. */
+        {
+            static const zuar_dstream_bounds none = {0, ZUAR_OK, 0};
+            zuar_dstream_bounds capped = {100, ZUAR_E_LIMIT_TOTAL, 0};
+            zuar_dstream *d = NULL;
+            unsigned char buf[600];
+            size_t got = 0;
+            CHECK(zuar_dstream_new(&d, 0, read_mem, cz, 0, cn, &none) ==
+                  ZUAR_E_ARG && d == NULL);
+            CHECK(zuar_dstream_new(&d, (int)outers[c], NULL, cz, 0, cn,
+                                   &none) == ZUAR_E_ARG);
+            CHECK(zuar_dstream_new(&d, (int)outers[c], read_mem, cz, 0, cn,
+                                   &none) == ZUAR_OK);
+            if (d != NULL) {
+                CHECK(zuar_dstream_skip(d, 512) == ZUAR_OK);
+                CHECK(zuar_dstream_tell(d) == 512);
+                CHECK(zuar_dstream_read(d, buf, sizeof buf, &got) == ZUAR_OK &&
+                      got == sizeof buf &&
+                      memcmp(buf, plain + 512, sizeof buf) == 0);
+                CHECK(zuar_dstream_rewind(d) == ZUAR_OK);
+                CHECK(zuar_dstream_tell(d) == 0);
+                CHECK(zuar_dstream_read(d, buf, 10, &got) == ZUAR_OK &&
+                      got == 10 && memcmp(buf, plain, 10) == 0);
+                /* Past the end: a short read, then a short skip. */
+                CHECK(zuar_dstream_skip(d, plain_n - 10) == ZUAR_OK);
+                CHECK(zuar_dstream_read(d, buf, 1, &got) == ZUAR_OK &&
+                      got == 0);
+                CHECK(zuar_dstream_rewind(d) == ZUAR_OK);
+                CHECK(zuar_dstream_skip(d, plain_n + 1) == ZUAR_E_MALFORMED);
+                zuar_dstream_free(d);
+                d = NULL;
+            }
+            CHECK(zuar_dstream_new(&d, (int)outers[c], read_mem, cz, 0, cn,
+                                   &capped) == ZUAR_OK);
+            if (d != NULL) {
+                CHECK(zuar_dstream_read(d, buf, 100, &got) == ZUAR_OK &&
+                      got == 100);
+                CHECK(zuar_dstream_read(d, buf, 1, &got) == ZUAR_E_LIMIT_TOTAL);
+                CHECK(zuar_dstream_read(d, buf, 1, &got) == ZUAR_E_LIMIT_TOTAL);
+                CHECK(zuar_dstream_rewind(d) == ZUAR_OK);
+                CHECK(zuar_dstream_read(d, buf, 100, &got) == ZUAR_OK &&
+                      got == 100);
+                zuar_dstream_free(d);
+            }
+            zuar_dstream_free(NULL);
+        }
+        free(two);
+        free(more);
+        free(cz);
+        free(a);
+        free(b);
+    }
+    remove(path);
+    free(path);
+    free(plain);
+}
+
+/* A ZIP of one member, method 93, its payload a zstd frame of data, the
+ * declared size given (APPNOTE.TXT 4.3.7, 4.3.12, 4.3.16). */
+static size_t zip93(unsigned char *out, const unsigned char *payload,
+                    size_t pn, uint32_t crc, uint32_t size)
+{
+    size_t at = 0, cd;
+    put32(out, 0x04034b50ul);
+    put16(out + 4, 20);
+    put16(out + 6, 0);
+    put16(out + 8, 93);
+    put16(out + 10, 0);
+    put16(out + 12, 0x21);
+    put32(out + 14, crc);
+    put32(out + 18, (unsigned long)pn);
+    put32(out + 22, size);
+    put16(out + 26, 1);
+    put16(out + 28, 0);
+    out[30] = 'z';
+    memcpy(out + 31, payload, pn);
+    at = 31 + pn;
+    cd = at;
+    put32(out + at, 0x02014b50ul);
+    put16(out + at + 4, 20);
+    put16(out + at + 6, 20);
+    put16(out + at + 8, 0);
+    put16(out + at + 10, 93);
+    put16(out + at + 12, 0);
+    put16(out + at + 14, 0x21);
+    put32(out + at + 16, crc);
+    put32(out + at + 20, (unsigned long)pn);
+    put32(out + at + 24, size);
+    put16(out + at + 28, 1);
+    memset(out + at + 30, 0, 12);
+    put32(out + at + 42, 0);
+    out[at + 46] = 'z';
+    at += 47;
+    put32(out + at, 0x06054b50ul);
+    put16(out + at + 4, 0);
+    put16(out + at + 6, 0);
+    put16(out + at + 8, 1);
+    put16(out + at + 10, 1);
+    put32(out + at + 12, (unsigned long)(at - cd));
+    put32(out + at + 16, (unsigned long)cd);
+    put16(out + at + 20, 0);
+    return at + 22;
+}
+
+static void test_zip_zstd(void)
+{
+    double v[ZUAR_N_LIMITS] = {1e6, 1073741824.0, 4294967296.0, 1000, 4096};
+    unsigned char data[5000];
+    zuar_limits lim;
+    size_t fn = 0;
+    unsigned char *frame;
+    unsigned char *zip;
+    uint32_t crc;
+
+    for (size_t i = 0; i < sizeof data; i++) {
+        data[i] = (unsigned char)("zstd member "[i % 12]);
+    }
+    crc = crc32_bits(data, sizeof data);
+    CHECK(crc32_bits((const unsigned char *)"hello", 5) == 0x3610a686u);
+    CHECK(zuar_limits_set(&lim, v, ZUAR_N_LIMITS) == ZUAR_OK);
+    frame = encode(ZU_CODEC_ZSTD, data, sizeof data, &fn);
+    zip = malloc(fn + 200);
+    CHECK(frame != NULL && zip != NULL);
+    if (frame != NULL && zip != NULL) {
+        /* The declared size, one under it and one over it. */
+        for (int k = -1; k <= 1; k++) {
+            size_t n = zip93(zip, frame, fn, crc, (uint32_t)(sizeof data + k));
+            zuar_zip *z = NULL;
+            CHECK(zuar_zip_open(&z, zip, n, NULL, &lim) == ZUAR_OK);
+            if (z != NULL) {
+                grow_sink g = {NULL, 0, 0};
+                uint64_t got = 0;
+                zuar_status st = zuar_zip_stream(z, 0, 64, grow_put, &g, &got);
+                if (k == 0) {
+                    CHECK(st == ZUAR_OK && got == sizeof data &&
+                          memcmp(g.buf, data, sizeof data) == 0);
+                } else {
+                    CHECK(st == ZUAR_E_MALFORMED);
+                    CHECK(got <= sizeof data + k);
+                }
+                free(g.buf);
+                zuar_zip_close(z);
+            }
+        }
+        /* A wrong CRC-32: every byte handed over, then CRC. */
+        {
+            size_t n = zip93(zip, frame, fn, crc ^ 1u, (uint32_t)sizeof data);
+            zuar_zip *z = NULL;
+            CHECK(zuar_zip_open(&z, zip, n, NULL, &lim) == ZUAR_OK);
+            if (z != NULL) {
+                grow_sink g = {NULL, 0, 0};
+                uint64_t got = 0;
+                CHECK(zuar_zip_stream(z, 0, 0, grow_put, &g, &got) == ZUAR_E_CRC);
+                CHECK(got == sizeof data);
+                free(g.buf);
+                zuar_zip_close(z);
+            }
+        }
+        /* The frame cut short: MALFORMED. */
+        {
+            size_t n = zip93(zip, frame, fn - 1, crc, (uint32_t)sizeof data);
+            zuar_zip *z = NULL;
+            CHECK(zuar_zip_open(&z, zip, n, NULL, &lim) == ZUAR_OK);
+            if (z != NULL) {
+                grow_sink g = {NULL, 0, 0};
+                uint64_t got = 0;
+                CHECK(zuar_zip_stream(z, 0, 0, grow_put, &g, &got) ==
+                      ZUAR_E_MALFORMED);
+                free(g.buf);
+                zuar_zip_close(z);
+            }
+        }
+    }
+    free(frame);
+    free(zip);
 }
 
 int main(void)
@@ -1564,6 +2017,8 @@ int main(void)
     test_link_resolve();
     test_tarw_header();
     test_tar_round_trip(dir);
+    test_codecs(dir);
+    test_zip_zstd();
     printf("zuar_ctest: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

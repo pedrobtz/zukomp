@@ -1,5 +1,6 @@
 /* See zuar_core.h. No R headers: this file builds into ctest/ as it is. */
 #include "zuar_core.h"
+#include "zuar_codec.h"
 
 #include <errno.h>
 #include <math.h>
@@ -39,6 +40,53 @@ zuar_format zuar_detect(const unsigned char *buf, size_t len)
         return ZUAR_FORMAT_TAR;
     }
     return ZUAR_FORMAT_NONE;
+}
+
+zuar_status zuar_detect_input(const unsigned char *mem, size_t len,
+                              const char *path, zuar_format *out)
+{
+    unsigned char head[ZUAR_SNIFF_LEN];
+    unsigned char inner[ZUAR_SNIFF_LEN];
+    const unsigned char *b;
+    size_t got = 0, n = 0;
+    zuar_outer outer;
+    zuar_format f;
+    zuar_status st;
+
+    if (out == NULL) {
+        return ZUAR_E_ARG;
+    }
+    *out = ZUAR_FORMAT_NONE;
+    if (path == NULL && mem == NULL && len > 0) {
+        return ZUAR_E_ARG;
+    }
+    if (path != NULL) {
+        st = zuar_read_head(path, head, sizeof head, &got);
+        if (st != ZUAR_OK) {
+            return st;
+        }
+        b = head;
+    } else {
+        b = mem;
+        got = len;
+    }
+    f = zuar_detect(b, got);
+    if (f != ZUAR_FORMAT_NONE) {
+        *out = f;
+        return ZUAR_OK;
+    }
+    outer = zuar_outer_detect(b, got);
+    if (outer == ZUAR_OUTER_NONE) {
+        return ZUAR_OK;
+    }
+    st = zuar_outer_head(outer, mem, len, path, inner, sizeof inner, &n);
+    if (st != ZUAR_OK) {
+        return st;
+    }
+    if (zuar_detect(inner, n) == ZUAR_FORMAT_TAR) {
+        *out = ZUAR_FORMAT_TAR;
+    }
+    return ZUAR_OK;
 }
 
 const char *zuar_format_name(zuar_format format)
@@ -165,24 +213,22 @@ void zuar_handle_free(zuar_handle *h)
 zuar_status zuar_handle_check(const zuar_handle *h, const unsigned char *mem,
                               size_t len)
 {
-    unsigned char head[ZUAR_SNIFF_LEN];
     zuar_format now;
+    zuar_status st;
 
     if (h == NULL) {
         return ZUAR_E_CLOSED;
     }
     if (h->source == ZUAR_SRC_PATH) {
-        size_t got = 0;
-        zuar_status st = zuar_read_head(h->path, head, sizeof head, &got);
-        if (st != ZUAR_OK) {
-            return st;
-        }
-        now = zuar_detect(head, got);
+        st = zuar_detect_input(NULL, 0, h->path, &now);
     } else {
         if (mem == NULL && len > 0) {
             return ZUAR_E_ARG;
         }
-        now = zuar_detect(mem, len);
+        st = zuar_detect_input(mem, len, NULL, &now);
+    }
+    if (st != ZUAR_OK) {
+        return st;
     }
     return now == h->sniffed ? ZUAR_OK : ZUAR_E_CHANGED;
 }

@@ -15,9 +15,9 @@ A data frame with one row per member and the columns:
 \item \code{name}: the member name, in UTF-8.
 \item \code{size}: the uncompressed size in bytes, as the archive declares it.
 \item \code{compressed}: the compressed size in bytes.
-\item \code{method}: the compression method: \code{"stored"}, \code{"deflate"}, or the name
-of one zuarchive cannot read (\code{"deflate64"}, \code{"bzip2"}, \code{"lzma"},
-\code{"zstd"}, \code{"xz"}, \code{"ppmd"}, \code{"aes"}), \code{"sparse"} for a GNU sparse tar
+\item \code{method}: the compression method: \code{"stored"}, \code{"deflate"}, \code{"zstd"},
+or the name of one zuarchive cannot read (\code{"deflate64"}, \code{"bzip2"},
+\code{"lzma"}, \code{"xz"}, \code{"ppmd"}, \code{"aes"}), \code{"sparse"} for a GNU sparse tar
 member, or \code{"method <n>"} for any other.
 \item \code{mtime}: the modification time, a \code{POSIXct} in UTC.
 \item \code{type}: \code{"file"}, \code{"directory"} or \code{"symlink"}; in a tar archive also
@@ -65,8 +65,8 @@ container. The same limits apply, but \code{max_ratio}; \code{max_name} counts t
 bytes of the whole UTF-8 path. Every sector chain the listing needs is
 checked first.
 
-\strong{tar} archives (ustar, pax, GNU and older formats; not compressed:
-a \code{.tar.gz} and the like are refused) have one row per member, in the
+\strong{tar} archives (ustar, pax, GNU and older formats, plain or
+compressed with gzip, zstd or lz4) have one row per member, in the
 order of the archive. Every header is read and checked first, as Go's
 \code{archive/tar} reads one, and every member's data must lie inside the
 input. A pax \code{path} record or a GNU long name gives the name; a name
@@ -77,6 +77,16 @@ file is listed with its expanded size and method \code{"sparse"}, and is not
 read. Devices, FIFOs and other special members are of type \code{"other"}.
 Global pax headers are checked but are not members. The same limits
 apply, but \code{max_ratio}: \code{max_total} counts the members' sizes.
+
+A tar compressed with gzip, zstd or lz4 (detected from its bytes:
+\code{.tar.gz}, \code{.tgz}, \code{.tar.zst}, \code{.tar.lz4}) lists exactly as the plain
+tar would, members \code{"stored"}. The whole stream is decoded and checked
+first, so a stream that is corrupt, cut short or followed by other
+bytes is refused before anything is listed; gzip members and zstd or
+lz4 frames that follow one another are one stream. Here \code{max_total}
+also bounds every byte the stream decodes to (the tar's headers and
+padding included), and \code{max_ratio} those bytes over the compressed
+file's. bzip2, xz and compress are not read.
 }
 \section{Conditions}{
 
@@ -91,11 +101,14 @@ or leaves the file, a directory tree that reaches an entry twice, or
 a stream declared larger than the file. For tar: a header whose
 checksum or numbers are wrong, a pax record that lies about its
 length, a member cut short by the end of the input, an end marker
-followed by more headers, or a pax or GNU long-name record with no
-member after it.
+followed by more headers, a pax or GNU long-name record with no
+member after it, or a gzip, zstd or lz4 stream that is corrupt, cut
+short or followed by other bytes.
+\item \code{zuarchive_error_crc}: a compressed tar's stream does not match its
+own checksum (gzip's CRC-32, a zstd or lz4 content checksum).
 \item \code{zuarchive_error_encrypted}: the central directory itself is encrypted.
 \item \code{zuarchive_error_format}: a feature zuarchive does not read, such as a
-multi-disk archive, or a compressed tar archive.
+multi-disk archive, or a tar compressed with bzip2, xz or compress.
 \item \code{zuarchive_error_path}: a member name contains a NUL byte (in a tar
 archive, a pax path or link target with one); in a Compound File, a
 name that is empty or contains \code{/}.

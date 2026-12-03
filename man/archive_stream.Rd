@@ -42,7 +42,9 @@ whole sector chain is checked before the first chunk, so a broken
 stream raises an error with \code{delivered} 0 and \code{callback} is never
 called. A tar member is stored too, and its data was found whole when
 the archive was opened; a file that shrinks while it is read stops at
-the last whole chunk.
+the last whole chunk. A compressed tar's whole stream is decoded and
+checked when the archive is opened, so a corrupt one raises an error
+with \code{delivered} 0 before \code{callback} is called.
 
 An error raised by \code{callback} stops the stream and is passed on as it
 is; the archive is closed on the way out, so the handle can be read

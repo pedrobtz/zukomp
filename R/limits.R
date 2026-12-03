@@ -1,9 +1,10 @@
 #' Limits for reading hostile archives
 #'
 #' Every reader treats its input as hostile. `archive_limits()` collects the
-#' bounds it enforces, for [archive_open()] to attach to a handle. Stage 1
-#' of the roadmap validates the values; the readers that enforce them arrive
-#' with ZIP, tar and Compound File reading.
+#' bounds it enforces, for [archive_open()] to attach to a handle; the
+#' readers ([archive_list()], [archive_read()], [archive_stream()] and
+#' [archive_extract()]) check every member against them before handing over
+#' its bytes.
 #'
 #' @param max_entries Most members an archive may hold. A whole number from 1
 #'   to `.Machine$integer.max`.

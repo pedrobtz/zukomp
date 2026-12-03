@@ -24,7 +24,7 @@ one sub-issue per stage;
 | 8 | [zuxlsx on zuarchive](#stage-8--zuxlsx-on-zuarchive) | full | [#10](https://github.com/pedrobtz/zuarchive/issues/10) | [#36](https://github.com/pedrobtz/zuarchive/pull/36) | 2026-12-03 |
 | 9 | [Assurance](#stage-9--assurance) | quick | [#11](https://github.com/pedrobtz/zuarchive/issues/11) | none: pushed to `main` (375f18d), see [#11](https://github.com/pedrobtz/zuarchive/issues/11) | 2026-12-03 |
 | 10 | [Full CI](#stage-10--full-ci) | full | [#12](https://github.com/pedrobtz/zuarchive/issues/12) | [#45](https://github.com/pedrobtz/zuarchive/pull/45) | 2026-12-03 |
-| 11 | [v0.1.0 readiness](#stage-11--v010-readiness) | full | [#13](https://github.com/pedrobtz/zuarchive/issues/13) | | |
+| 11 | [v0.1.0 readiness](#stage-11--v010-readiness) | full | [#13](https://github.com/pedrobtz/zuarchive/issues/13) | [#46](https://github.com/pedrobtz/zuarchive/pull/46) | 2026-12-03 |
 | 12 | [Review](#stage-12--review) | full | [#14](https://github.com/pedrobtz/zuarchive/issues/14) | | |
 <!-- markdownlint-enable MD013 -->
 
@@ -943,6 +943,19 @@ missing, as CRAN's NOSUGGESTS flavor needs.
 - The Get started vignette evaluated, with its output (`pkg-docs`).
 - `urlchecker::url_check()` and `spelling::spell_check_package()` clean.
 
+**Deviation (2026-12-03).** `Remotes: pedrobtz/zukomp` stays, and
+`LinkingTo: zukomp (>= 0.2.0)` is not raised. The CRAN release carrying
+zukomp#173 and #174 does not exist yet: CRAN has zukomp 0.2.0, without
+`zukomp_static_api()` or the ZIP writer in `libzukomp.a`, and zukomp's
+next release, v0.3.0 (pedrobtz/zukomp#171), is unreleased. Before the
+CRAN submission, once zukomp 0.3.0 is on CRAN, `DESCRIPTION` changes to
+`LinkingTo: zukomp (>= 0.3.0)` with no `Remotes`; the
+[CRAN-submission issue](https://github.com/pedrobtz/zuarchive/issues/15)
+carries the step. Until then `configure` refuses a `libzukomp.a` without
+the ZIP writer or `zukomp_static_api()` with a message saying how to get
+one that has them, so an older zukomp fails at install with that message,
+not at link or load time.
+
 **Tests.**
 
 - The vignette's calls run and their output agrees with the prose around
@@ -1020,4 +1033,7 @@ is left.
   the codecs in `libzukomp.a`, blocks Stage 6
   ([D6](design.md#10-decisions)).
 - A zukomp release on CRAN carrying both blocks the CRAN submission:
-  Stage 11 drops `Remotes` and raises `LinkingTo: zukomp (>= …)`.
+  `Remotes` is dropped and `LinkingTo: zukomp (>= 0.3.0)` raised once
+  zukomp 0.3.0 (pedrobtz/zukomp#171) is on CRAN, as a step of the
+  [CRAN-submission issue](https://github.com/pedrobtz/zuarchive/issues/15)
+  (moved from Stage 11, 2026-12-03; see its deviation).

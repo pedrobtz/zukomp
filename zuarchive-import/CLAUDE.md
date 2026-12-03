@@ -169,7 +169,8 @@ write-token callers pinned to the commit of `v1.48.1`):
   the full profile), `valgrind.yml`, `lto.yml`, `rchk.yml`,
   `analyzers.yml`, `cran-special.yml`.
 - `gctorture.yaml`: `gctorture.yml`, the wide step under a 10-minute budget
-  on pull requests, step 20 daily and on dispatch; a red scheduled run
+  on pull requests, step 100 daily and on dispatch (step 20 needs over
+  four hours); a red scheduled run
   keeps a `gctorture` issue open.
 - `coverage.yaml`: `coverage.yml` with `native: true`, running
   `tools/ci-run-tests.R` over the instrumented install. It installs

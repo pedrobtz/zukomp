@@ -496,6 +496,10 @@ ZIP; reading each member whole), the maintainer chose the pull reader.
 - The ZIP member decoder (stored, DEFLATE through tinfl, Zstandard
   through zukomp's table) became resumable state in `zuar_zip_member`;
   `zuar_zip_stream()` is now a loop over it, so the two cannot drift.
+  Zstandard decodes in 32 KiB windows whatever the caller's pieces, since
+  the decoder's failing call discards what it wrote: what is handed over
+  before a failure then does not depend on the piece size (found by
+  `tools/fuzz/zip.c` on #36, `fuzz/zstd-cut-*.zip`).
   Every limit is enforced on open, as before, and `max_ratio` and the
   declared size bound the decoder as before.
 - tar: a member is read where it lies, by position; in a compressed tar

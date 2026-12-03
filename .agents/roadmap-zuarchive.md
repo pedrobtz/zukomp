@@ -802,6 +802,17 @@ open until zuarchive is on CRAN. Recorded:
   about twice `test-capi.R`'s time under gctorture (154 s against 81 s
   locally at 1200), and Stage 7's last run already took 392 s of the
   10-minute budget. No test is skipped under gctorture.
+- The first full run (ef44941) found two fuzz inputs, both kept in
+  `fixtures/fuzz/`. `zstd-cut-*.zip`: the pull reader decoded method 93
+  in the caller's pieces, so a damaged member handed over more in pieces
+  of 7 than unchunked; it now decodes 32 KiB windows, as the push stream
+  did (the reader was wrong; `test-pull.R` holds every refused member's
+  chunkings to one another). `zstd-window-*.tar.zst`: two empty zstd
+  frames, one claiming a 40 MiB window; the reader, like `zstd -d`, reads
+  an empty tar, and `tools/fuzz/tar.c`'s own decoder refused it because
+  zukomp's `max_output` lowers the window ceiling to 8 MiB (the oracle was
+  wrong; it now decodes with no `max_output` and bounds the output
+  itself, as the reader does; `test-codecs.R`).
 - `revdep.yaml` runs on pull requests that touch what a consumer compiles
   or links, weekly (Saturday 15:17 UTC) and on dispatch, and honours the
   CI labels.

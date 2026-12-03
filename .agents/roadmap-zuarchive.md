@@ -19,7 +19,7 @@ one sub-issue per stage;
 | 3 | [ZIP extract and write](#stage-3--zip-extract-and-write) | quick | [#5](https://github.com/pedrobtz/zuarchive/issues/5) | [#29](https://github.com/pedrobtz/zuarchive/pull/29) | 2026-12-02 |
 | 4 | [Compound File read](#stage-4--compound-file-read) | quick | [#6](https://github.com/pedrobtz/zuarchive/issues/6) | [#30](https://github.com/pedrobtz/zuarchive/pull/30) | 2026-12-02 |
 | 5 | [tar read and write](#stage-5--tar-read-and-write) | full | [#7](https://github.com/pedrobtz/zuarchive/issues/7) | [#31](https://github.com/pedrobtz/zuarchive/pull/31) | 2026-12-02 |
-| 6 | [Codecs from zukomp](#stage-6--codecs-from-zukomp) | quick | [#8](https://github.com/pedrobtz/zuarchive/issues/8) | | |
+| 6 | [Codecs from zukomp](#stage-6--codecs-from-zukomp) | quick | [#8](https://github.com/pedrobtz/zuarchive/issues/8) | [#32](https://github.com/pedrobtz/zuarchive/pull/32) | 2026-12-03 |
 | 7 | [C API and static archive](#stage-7--c-api-and-static-archive) | full | [#9](https://github.com/pedrobtz/zuarchive/issues/9) | | |
 | 8 | [zuxlsx on zuarchive](#stage-8--zuxlsx-on-zuarchive) | quick | [#10](https://github.com/pedrobtz/zuarchive/issues/10) | | |
 | 9 | [Assurance](#stage-9--assurance) | quick | [#11](https://github.com/pedrobtz/zuarchive/issues/11) | | |
@@ -637,6 +637,20 @@ it is on CRAN, `Remotes: pedrobtz/zukomp`.
   outer compression.
 
 **Design.** [§2](design.md#2-scope), [§3](design.md#3-position-in-the-zu-family).
+
+**Deviations.**
+
+- 2026-12-03: the method 93 fixture is not written by `7z` or `zip`: no
+  tool on the machine writes method 93 (Info-ZIP zip 3.0 has no zstd,
+  7-Zip was not installed). `codecs/zstd.zip` is built by
+  `helper-zipbuild.R` around the frames the system's `zstd` wrote for each
+  member, beside its stored twin, and the test decodes each payload with
+  `zstd -d` as well (design §7).
+- 2026-12-03: the fuzz workflow pins zukomp to the commit that merged
+  pedrobtz/zukomp#177 (0f7e19c) rather than a tag, and compiles its
+  codecs from source (`src/archive/*.c`) into the ZIP and tar harnesses,
+  as it already compiled miniz; move it to the release tag once zukomp
+  tags one.
 
 ## Stage 7 — C API and static archive
 

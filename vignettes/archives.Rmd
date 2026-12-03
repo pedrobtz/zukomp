@@ -101,6 +101,19 @@ archive_list(t)[, c("name", "size", "type")]
 archive_read(t, "data.csv", as = "text")
 ```
 
+A tar compressed with gzip, zstd or lz4 (`.tar.gz`, `.tar.zst`,
+`.tar.lz4`) reads the same way: the compression is found from the bytes,
+and `archive_format()` names the tar inside it.
+
+```{r}
+tgz <- tempfile(fileext = ".tar.gz")
+con <- gzfile(tgz, "wb")
+writeBin(readBin(tarfile, "raw", file.size(tarfile)), con)
+close(con)
+archive_format(tgz)
+archive_read(archive_open(tgz), "hello.txt", as = "text")
+```
+
 ## Where next
 
 Every function is listed in the

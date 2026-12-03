@@ -5,8 +5,22 @@ fixture <- function(name) {
   test_path("fixtures", name)
 }
 
+# Every byte the file holds, read to the end. Not file.size(): on Windows
+# that is the size of a symbolic link itself (0), not of its target, so
+# a read through a link would return nothing.
 read_bytes <- function(path) {
-  readBin(path, "raw", file.size(path))
+  con <- file(path, "rb")
+  on.exit(close(con))
+  pieces <- list()
+  size <- max(file.size(path), 0, na.rm = TRUE)
+  repeat {
+    piece <- readBin(con, "raw", max(size, 65536))
+    if (length(piece) == 0L) {
+      break
+    }
+    pieces[[length(pieces) + 1L]] <- piece
+  }
+  if (length(pieces) == 1L) pieces[[1L]] else do.call(c, c(list(raw(0)), pieces))
 }
 
 # The magic numbers, written out from the specifications rather than taken

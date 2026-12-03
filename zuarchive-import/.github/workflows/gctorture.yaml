@@ -29,10 +29,20 @@ jobs:
     uses: pedrobtz/r-actions/.github/workflows/gctorture.yml@v1
     with:
       profile: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full' || 'quick' }}
-      # Inverted, because `cond && 0 || 10` is always 10: an expression
-      # treats 0 as false.
-      test-timeout-minutes: ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && 10 || 0 }}
-      timeout-minutes: 240
+      # Pull requests: 10 minutes for the wide step. Schedule and dispatch:
+      # 345 minutes for step 20, under the job's 360.
+      test-timeout-minutes: ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && 10 || 345 }}
+      # The per-PR wide step. 500 (the default) took 527 s at Stage 4 and
+      # ran past the 10-minute budget once Stage 5's tar tests came
+      # (2026-12-02, about 700 s estimated from the per-file times); the
+      # cost scales about as 1/step, so 800 brings it near 440 s. Step 20
+      # (schedule, dispatch) is unchanged.
+      quick-step: 800
+      # Step 20 needs about 4 h 25 min at Stage 5 (2026-12-03: cancelled at
+      # 240 inside zip-write, about 500 times the plain suite's time). 360
+      # is the hosted runner's maximum; the 345-minute test budget above
+      # makes outgrowing it a red check rather than a cancelled one.
+      timeout-minutes: 360
 
   # A scheduled failure otherwise notifies only whoever last edited the cron
   # line. This keeps one open issue, labelled gctorture, while the scheduled

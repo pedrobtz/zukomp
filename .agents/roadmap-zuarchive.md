@@ -18,7 +18,7 @@ one sub-issue per stage;
 | 2 | [ZIP read](#stage-2--zip-read) | full | [#4](https://github.com/pedrobtz/zuarchive/issues/4) | [#27](https://github.com/pedrobtz/zuarchive/pull/27) | 2026-12-02 |
 | 3 | [ZIP extract and write](#stage-3--zip-extract-and-write) | quick | [#5](https://github.com/pedrobtz/zuarchive/issues/5) | [#29](https://github.com/pedrobtz/zuarchive/pull/29) | 2026-12-02 |
 | 4 | [Compound File read](#stage-4--compound-file-read) | quick | [#6](https://github.com/pedrobtz/zuarchive/issues/6) | [#30](https://github.com/pedrobtz/zuarchive/pull/30) | 2026-12-02 |
-| 5 | [tar read and write](#stage-5--tar-read-and-write) | full | [#7](https://github.com/pedrobtz/zuarchive/issues/7) | | |
+| 5 | [tar read and write](#stage-5--tar-read-and-write) | full | [#7](https://github.com/pedrobtz/zuarchive/issues/7) | [#31](https://github.com/pedrobtz/zuarchive/pull/31) | 2026-12-02 |
 | 6 | [Codecs from zukomp](#stage-6--codecs-from-zukomp) | quick | [#8](https://github.com/pedrobtz/zuarchive/issues/8) | | |
 | 7 | [C API and static archive](#stage-7--c-api-and-static-archive) | full | [#9](https://github.com/pedrobtz/zuarchive/issues/9) | | |
 | 8 | [zuxlsx on zuarchive](#stage-8--zuxlsx-on-zuarchive) | quick | [#10](https://github.com/pedrobtz/zuarchive/issues/10) | | |
@@ -518,6 +518,84 @@ asked for.
   rows name the tar path.
 
 **Design.** [§2](design.md#2-scope) tar, [D2](design.md#10-decisions).
+
+**Done.** 2026-12-02.
+
+- Decisions written into the design: the tar listing, names, types and
+  times (§5 `archive_list()`), reading (§5 `archive_read()`), links on
+  extraction (§5 `archive_extract()`), the tar writer and `compression =
+  NULL` (§5 `archive_write()`), the limits' units on tar (§6), the
+  reader and where it checks (§6), the Go oracle's listed differences,
+  the write oracle and the fuzz oracle (§7).
+- Deviation (2026-12-02): two public API changes, decided by the
+  maintainer: `archive_extract()` gains `links = FALSE`, applied to
+  every format (with `links = TRUE` a ZIP symbolic link is written under
+  the same rule as a tar one; hard links are copies); and
+  `archive_write()`'s `compression` defaults to `NULL`, the format's
+  own (DEFLATE for ZIP, none for tar), `"deflate"` with tar being
+  `_format`.
+- Deviation (2026-12-02): the reader and writer are
+  `src/core/zuar_tar.c` and `src/core/zuar_tarw.c`, after the `zuar_`
+  prefix of the other core files.
+- Deviation (2026-12-02): a pax or GNU record with no member after it
+  is `_malformed` where Go ends cleanly; global pax headers are checked
+  but not listed or applied; sparse files are listed (method
+  `"sparse"`, expanded size) but not read; devices, FIFOs and GNU's
+  special types are listed as `"other"` and not read or extracted. All
+  in §5 and §7.
+- Deviation (2026-12-02): the hostile corpus has 16 tar archives
+  (`hostile/tar-*`), one per rule the reader or the extractor enforces,
+  not only links; each raises its subclass when listed, read and
+  extracted with `links` both ways.
+- Deviation (2026-12-02): `max_ratio` does not apply to tar (nothing is
+  compressed); `test-limits.R` checks that the lowest value does not
+  bind.
+- Deviation (2026-12-02): the tar harness is a third job of
+  `fuzz.yaml` (`fuzz-tar`, with its own report), built over
+  `src/core/zuar_tar*.c` so the writer's header code is in its round
+  trip. Its `reach-floor` is 70%, from a local replay (the seeds reach
+  75% of the two files' lines: 82% of the reader, 48% of the writer,
+  whose file handling an in-memory input never takes).
+- Deviation (2026-12-02): Go's `pax-bad-hdr-large.tar.bz2` is not
+  fetched: it is compressed, and its point (a pax record past 1 MiB) is
+  tested with built archives at 1 MiB - 1, 1 MiB and 1 MiB + 1.
+- Fix (2026-12-02): `fuzz-tar` found a pax `GNU.sparse.name` holding a
+  NUL that replaced a member's name unchecked (`path` and `linkpath` had
+  the check): now `_path`, with a test. It also found the reader lists an
+  empty name, as Go does; the harness's oracle was wrong there, the
+  extractor refuses such a member with `_path`, now tested.
+- Fix (2026-12-03), the full-profile run on 1b6e7a4:
+  - Windows, links: the symbolic links were made; the test's
+    `read_bytes()` read them as empty because `file.size()` on Windows is
+    the link's own size, 0. The helper now reads to the end of the file.
+    The test takes its branch from R's own `file.symlink()`: working
+    links with the privilege, `_path` naming the member without it. A
+    directory link is removed with `cmd /c rmdir`, which R's `unlink()`
+    cannot do on Windows.
+  - Windows, `unzip -p`: Rtools' `unzip.exe` exits 11 naming a non-ASCII
+    member. That oracle alone is skipped there for those names, with the
+    reason; `zip::unzip()` and bsdtar read them on Windows, and Linux
+    keeps `unzip -p`.
+  - Windows, the 65535-byte name: `system2(stdout = TRUE)` split bsdtar's
+    one long line into several. Listings are now read from a file
+    (`tool_lines()`), so bsdtar stays the oracle on Windows, for the ZIP
+    test too.
+  - Windows, `utils::untar()` copies a symbolic link instead of making
+    one: the link check on its extraction runs off Windows only.
+  - valgrind: the one report (a block possibly lost) was libdeflate's,
+    allocated by `memCompress()` in the tests' `deflate_raw()`. The tests
+    now take raw DEFLATE from zuarchive's own writer; `memCompress()` is
+    not called by any test.
+  - gctorture wide step: step 500 ran past the 10-minute budget in
+    `zip-write` (527 s at Stage 4; about 700 s now). The caller's
+    `quick-step` is 800 (cost about 1/step); step 20 is unchanged.
+  - gctorture step 20: the dispatched run on 0a0cece was cancelled at
+    the 240-minute job limit inside `zip-write`, with no failure in the
+    14 files before it (`zip-read` 3744 s, `cfb` 2009 s, `limits`
+    1991 s). At about 500 times the plain suite's time it needs some
+    4 h 25 min. `timeout-minutes` is now 360, the hosted runner's
+    maximum, and step 20 has a 345-minute test budget, so outgrowing it
+    is a red check, not a cancelled one. No test is skipped under it.
 
 ## Stage 6 — Codecs from zukomp
 

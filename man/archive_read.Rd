@@ -41,6 +41,10 @@ it, root entry first. A storage reads as \code{raw(0)}. The format compares
 names without regard to case, so two paths that differ only in the case
 of ASCII letters are one name, and reading either is refused. The
 stream's sector chain is checked whole before its first byte is read.
+
+In a tar archive, a directory or a link reads as \code{raw(0)}; a sparse
+file or an \code{"other"} member raises \code{zuarchive_error_format}. A name
+that more than one member carries is refused, as for ZIP.
 }
 \section{Conditions}{
 
@@ -55,14 +59,10 @@ more than one member has that name. For a Compound File, the stream's
 sector chain is broken or shorter than its size.
 \item \code{zuarchive_error_encrypted}: the member is encrypted.
 \item \code{zuarchive_error_format}: the member is compressed with a method other
-than stored or DEFLATE (zstd among them), or, for \code{as = "text"}, is not
-UTF-8 text; or \code{as} is neither \code{"raw"} nor \code{"text"}.
+than stored or DEFLATE (zstd among them), is a sparse or special tar
+member, or, for \code{as = "text"}, is not UTF-8 text; or \code{as} is neither
+\code{"raw"} nor \code{"text"}.
 \item \code{zuarchive_error_limit}: \code{max_member} or \code{max_ratio} is exceeded.
-}
-
-\code{archive_read()} and \code{archive_stream()} read ZIP and Compound File
-handles; a tar handle raises \code{zuarchive_error_format}.
-\itemize{
 \item \code{zuarchive_error_path}: \code{name} is not a single non-empty string.
 }
 

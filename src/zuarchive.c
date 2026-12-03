@@ -29,6 +29,8 @@
 #include "core/zuar_cfb.h"
 #include "core/zuar_core.h"
 #include "core/zuar_path.h"
+#include "core/zuar_tar.h"
+#include "core/zuar_tarw.h"
 #include "core/zuar_zip.h"
 #include "core/zuar_zipw.h"
 
@@ -241,7 +243,9 @@ SEXP zuarchive_codes(void)
         "ZUAR_TYPE_SYMLINK", "ZUAR_ZIP_NAME_MAX", "ZUAR_PATH_OK",
         "ZUAR_PATH_EMPTY",  "ZUAR_PATH_NUL",    "ZUAR_PATH_BACKSLASH",
         "ZUAR_PATH_ABSOLUTE", "ZUAR_PATH_COLON", "ZUAR_PATH_DOTDOT",
-        "ZUAR_PATH_RESERVED", "ZUAR_PATH_TRAILING"};
+        "ZUAR_PATH_RESERVED", "ZUAR_PATH_TRAILING", "ZUAR_PATH_OUTSIDE",
+        "ZUAR_E_COMPRESSED", "ZUAR_E_PRIVILEGE", "ZUAR_TYPE_HARDLINK",
+        "ZUAR_TYPE_OTHER",  "ZUAR_TAR_NAME_MAX", "ZUAR_TAR_BLOCK"};
     static const int values[] = {
         ZUAR_OK,          ZUAR_E_ARG,       ZUAR_E_OPEN,
         ZUAR_E_READ,      ZUAR_E_NOMEM,     ZUAR_E_CHANGED,
@@ -257,7 +261,9 @@ SEXP zuarchive_codes(void)
         ZUAR_TYPE_SYMLINK, (int)ZUAR_ZIP_NAME_MAX, ZUAR_PATH_OK,
         ZUAR_PATH_EMPTY,  ZUAR_PATH_NUL,    ZUAR_PATH_BACKSLASH,
         ZUAR_PATH_ABSOLUTE, ZUAR_PATH_COLON, ZUAR_PATH_DOTDOT,
-        ZUAR_PATH_RESERVED, ZUAR_PATH_TRAILING};
+        ZUAR_PATH_RESERVED, ZUAR_PATH_TRAILING, ZUAR_PATH_OUTSIDE,
+        ZUAR_E_COMPRESSED, ZUAR_E_PRIVILEGE, ZUAR_TYPE_HARDLINK,
+        ZUAR_TYPE_OTHER,  (int)ZUAR_TAR_NAME_MAX, (int)ZUAR_TAR_BLOCK};
     const int n = (int)(sizeof values / sizeof values[0]);
     SEXP out = PROTECT(Rf_allocVector(INTSXP, n));
     SEXP nm = PROTECT(Rf_allocVector(STRSXP, n));
@@ -281,10 +287,10 @@ SEXP zuarchive_miniz_version(void)
     return out;
 }
 
-/* ---- ZIP and Compound File reading (roadmap Stages 2 and 4) ----------
+/* ---- Reading (roadmap Stages 2, 4 and 5) -----------------------------
  *
- * Each call opens a reader over the handle's bytes (a zuar_zip, or a
- * zuar_cfb for a Compound File handle), does its work and closes it, so no
+ * Each call opens a reader over the handle's bytes (a zuar_zip, a zuar_cfb
+ * or a zuar_tar, by the handle's format), does its work and closes it, so no
  * reader, descriptor or buffer outlives the call. The work runs under
  * R_UnwindProtect: when R leaves it by a jump (an allocation failing, the
  * archive_stream() callback raising an error, a user interrupt)
@@ -305,6 +311,7 @@ typedef struct {
     size_t chunk;
     zuar_zip *zip;
     zuar_cfb *cfb; /* a Compound File handle's reader, instead of zip */
+    zuar_tar *tar; /* a tar handle's reader, instead of zip */
     zuar_status status;
     uint64_t delivered;
 } zip_call;
@@ -319,10 +326,14 @@ static SEXP handle_raw(SEXP x)
     return R_ExternalPtrProtected(x);
 }
 
-/* Opens the handle's reader: a zuar_zip when the handle reads ZIP, or, with
- * cfb set, a zuar_cfb when it reads Compound File. Any other format is
- * ZUAR_E_ARG: R refuses it first. */
-static zuar_status reader_open(zip_call *c, int cfb)
+/* The formats a reader may open, as a mask of 1 << zuar_format. */
+#define READS_ALL ((1 << ZUAR_FORMAT_ZIP) | (1 << ZUAR_FORMAT_CFB) | \
+                   (1 << ZUAR_FORMAT_TAR))
+#define EXTRACTS ((1 << ZUAR_FORMAT_ZIP) | (1 << ZUAR_FORMAT_TAR))
+
+/* Opens the handle's reader for its format: a zuar_zip, zuar_cfb or
+ * zuar_tar. A format outside the mask is ZUAR_E_ARG: R refuses it first. */
+static zuar_status reader_open(zip_call *c, int formats)
 {
     zuar_handle *h = handle_get(c->handle);
     const unsigned char *mem = NULL;
@@ -332,8 +343,7 @@ static zuar_status reader_open(zip_call *c, int cfb)
     if (h == NULL) {
         return ZUAR_E_CLOSED;
     }
-    if (h->format != ZUAR_FORMAT_ZIP &&
-        !(cfb && h->format == ZUAR_FORMAT_CFB)) {
+    if ((formats & (1 << h->format)) == 0) {
         return ZUAR_E_ARG;
     }
     if (h->source == ZUAR_SRC_MEM) {
@@ -349,36 +359,51 @@ static zuar_status reader_open(zip_call *c, int cfb)
     if (h->format == ZUAR_FORMAT_CFB) {
         return zuar_cfb_open(&c->cfb, mem, len, path, &h->limits);
     }
+    if (h->format == ZUAR_FORMAT_TAR) {
+        return zuar_tar_open(&c->tar, mem, len, path, &h->limits);
+    }
     return zuar_zip_open(&c->zip, mem, len, path, &h->limits);
 }
 
-/* The ZIP reader alone, as extraction (ZIP only in this version) uses it. */
-static zuar_status zip_open_handle(zip_call *c)
+static zuar_status member_find(const zip_call *c, const char *name,
+                               size_t len, size_t *index)
 {
-    return reader_open(c, 0);
+    return c->cfb != NULL   ? zuar_cfb_find(c->cfb, name, len, index)
+           : c->tar != NULL ? zuar_tar_find(c->tar, name, len, index)
+                            : zuar_zip_find(c->zip, name, len, index);
+}
+
+static zuar_status member_check(const zip_call *c, size_t index)
+{
+    return c->cfb != NULL   ? zuar_cfb_check(c->cfb, index)
+           : c->tar != NULL ? zuar_tar_check(c->tar, index)
+                            : zuar_zip_check(c->zip, index);
 }
 
 /* The one member named by c->name, checked and ready to read. */
 static zuar_status zip_member(zip_call *c, size_t *index)
 {
-    zuar_status st = reader_open(c, 1);
+    zuar_status st = reader_open(c, READS_ALL);
     const char *name = (const char *)RAW(c->name);
     size_t len = (size_t)XLENGTH(c->name);
 
     if (st == ZUAR_OK) {
-        st = c->cfb != NULL ? zuar_cfb_find(c->cfb, name, len, index)
-                            : zuar_zip_find(c->zip, name, len, index);
+        st = member_find(c, name, len, index);
     }
     if (st == ZUAR_OK) {
-        st = c->cfb != NULL ? zuar_cfb_check(c->cfb, *index)
-                            : zuar_zip_check(c->zip, *index);
+        st = member_check(c, *index);
     }
     return st;
 }
 
-/* The member's declared size, in bytes. */
+/* The bytes a read of the member hands over: its declared size, or none
+ * for a directory or a link, which have no bytes of their own in tar. */
 static uint64_t member_size(const zip_call *c, size_t index)
 {
+    if (c->tar != NULL) {
+        const zuar_tar_entry *e = zuar_tar_entry_at(c->tar, index);
+        return e->type == ZUAR_TYPE_FILE ? e->size : 0;
+    }
     return c->cfb != NULL ? zuar_cfb_entry_at(c->cfb, index)->size
                           : zuar_zip_entry_at(c->zip, index)->size;
 }
@@ -388,6 +413,9 @@ static zuar_status member_stream(zip_call *c, size_t index, size_t chunk,
 {
     return c->cfb != NULL
                ? zuar_cfb_stream(c->cfb, index, chunk, sink, ctx,
+                                 &c->delivered)
+           : c->tar != NULL
+               ? zuar_tar_stream(c->tar, index, chunk, sink, ctx,
                                  &c->delivered)
                : zuar_zip_stream(c->zip, index, chunk, sink, ctx,
                                  &c->delivered);
@@ -401,6 +429,8 @@ static void zip_cleanup(void *data, Rboolean jump)
     c->zip = NULL;
     zuar_cfb_close(c->cfb);
     c->cfb = NULL;
+    zuar_tar_close(c->tar);
+    c->tar = NULL;
 }
 
 /* list(status, value, delivered), where value is R_NilValue unless the
@@ -433,17 +463,18 @@ static SEXP list_body(void *data)
     R_xlen_t n;
     static const char *fields[] = {"name",  "size",  "compressed",
                                    "method", "mtime", "type",
-                                   "encrypted"};
+                                   "encrypted", "link"};
 
-    c->status = reader_open(c, 1);
+    c->status = reader_open(c, READS_ALL);
     if (c->status != ZUAR_OK) {
         return R_NilValue;
     }
-    n = (R_xlen_t)(c->cfb != NULL ? zuar_cfb_count(c->cfb)
-                                  : zuar_zip_count(c->zip));
-    out = PROTECT(Rf_allocVector(VECSXP, 7));
-    names = PROTECT(Rf_allocVector(STRSXP, 7));
-    for (int k = 0; k < 7; k++) {
+    n = (R_xlen_t)(c->cfb != NULL   ? zuar_cfb_count(c->cfb)
+                   : c->tar != NULL ? zuar_tar_count(c->tar)
+                                    : zuar_zip_count(c->zip));
+    out = PROTECT(Rf_allocVector(VECSXP, 8));
+    names = PROTECT(Rf_allocVector(STRSXP, 8));
+    for (int k = 0; k < 8; k++) {
         SET_STRING_ELT(names, k, Rf_mkChar(fields[k]));
     }
     Rf_setAttrib(out, R_NamesSymbol, names);
@@ -454,7 +485,30 @@ static SEXP list_body(void *data)
     SET_VECTOR_ELT(out, 4, Rf_allocVector(REALSXP, n));
     SET_VECTOR_ELT(out, 5, Rf_allocVector(INTSXP, n));
     SET_VECTOR_ELT(out, 6, Rf_allocVector(LGLSXP, n));
+    SET_VECTOR_ELT(out, 7, Rf_allocVector(STRSXP, n));
     for (R_xlen_t i = 0; i < n; i++) {
+        if (c->tar != NULL) {
+            /* tar stores its members as they are: method 0, or -1 for a
+             * sparse file, whose size is the expanded one and whose
+             * compressed size the bytes the archive holds. link is the
+             * target of a symbolic or hard link, used by extraction and
+             * dropped by archive_list(). */
+            const zuar_tar_entry *e = zuar_tar_entry_at(c->tar, (size_t)i);
+            SET_STRING_ELT(VECTOR_ELT(out, 0), i,
+                           Rf_mkCharLenCE(e->name, (int)e->name_len,
+                                          CE_UTF8));
+            REAL(VECTOR_ELT(out, 1))[i] = (double)e->size;
+            REAL(VECTOR_ELT(out, 2))[i] = (double)e->stored;
+            INTEGER(VECTOR_ELT(out, 3))[i] = e->sparse ? -1 : 0;
+            REAL(VECTOR_ELT(out, 4))[i] = e->mtime;
+            INTEGER(VECTOR_ELT(out, 5))[i] = (int)e->type;
+            LOGICAL(VECTOR_ELT(out, 6))[i] = FALSE;
+            SET_STRING_ELT(VECTOR_ELT(out, 7), i,
+                           Rf_mkCharLenCE(e->link, (int)e->link_len,
+                                          CE_UTF8));
+            continue;
+        }
+        SET_STRING_ELT(VECTOR_ELT(out, 7), i, NA_STRING);
         if (c->cfb != NULL) {
             /* A Compound File stores its streams as they are: method 0,
              * the compressed size the size; a stream has no time of its
@@ -786,16 +840,23 @@ SEXP zuarchive_zip_write(SEXP path, SEXP names, SEXP files, SEXP sizes,
     return out;
 }
 
-/* ---- ZIP extraction (roadmap Stage 3) --------------------------------
+/* ---- Extraction (roadmap Stages 3 and 5) -----------------------------
  *
- * R has chosen the members, cleaned their paths (zuarchive_path_clean)
- * and refused duplicates; this opens the archive once, checks every chosen
- * member before anything is written (it is still the member R listed, and
- * zuar_zip_check() passes), then writes each under root. A member's file
- * is created exclusively; one that fails part-way is removed. */
+ * R has chosen the members, cleaned their paths (zuarchive_path_clean),
+ * checked link targets (zuarchive_link_resolve) and refused duplicates;
+ * this opens the archive once, checks every chosen member before anything
+ * is written (it is still the member R listed, and the member whose bytes
+ * it takes passes the reader's checks), then writes each under root, in
+ * order: a directory, a file (the bytes of member `source`: its own, or
+ * for a tar hard link those of the earlier member it names, copied), or a
+ * symbolic link holding the target R checked. A file is created
+ * exclusively; one that fails part-way is removed. */
+
+/* What R asks for each member. */
+enum { X_FILE = 0, X_DIR = 1, X_SYMLINK = 2, X_SYMLINK_DIR = 3 };
 
 typedef struct {
-    SEXP handle, root, index, names, rels, dirs;
+    SEXP handle, root, index, names, rels, kinds, sources, targets;
     zip_call zc;     /* the archive, opened as the readers open it */
     FILE *file;      /* the member being written */
     char *file_path; /* its path, malloc'd, removed if it does not finish */
@@ -818,8 +879,7 @@ static void extract_cleanup(void *data, Rboolean jump)
     }
     free(c->file_path);
     c->file_path = NULL;
-    zuar_zip_close(c->zc.zip);
-    c->zc.zip = NULL;
+    zip_cleanup(&c->zc, jump);
 }
 
 static int file_sink(void *ctx, const unsigned char *buf, size_t n)
@@ -843,17 +903,22 @@ static zuar_status extract_one(extract_call *c, R_xlen_t i,
     SEXP rel = VECTOR_ELT(c->rels, i);
     const char *r = (const char *)RAW(rel);
     size_t len = (size_t)XLENGTH(rel);
-    size_t index = (size_t)INTEGER(c->index)[i];
-    uint64_t delivered = 0;
+    int kind = INTEGER(c->kinds)[i];
+    size_t source = (size_t)INTEGER(c->sources)[i];
     zuar_status st;
     int closed;
 
-    if (LOGICAL(c->dirs)[i]) {
+    if (kind == X_DIR) {
         return zuar_fs_mkdirs(root, r, len, 1);
     }
     st = zuar_fs_mkdirs(root, r, len, 0);
     if (st != ZUAR_OK) {
         return st;
+    }
+    if (kind == X_SYMLINK || kind == X_SYMLINK_DIR) {
+        SEXP t = VECTOR_ELT(c->targets, i);
+        return zuar_fs_symlink(root, r, len, (const char *)RAW(t),
+                               (size_t)XLENGTH(t), kind == X_SYMLINK_DIR);
     }
     c->file_path = zuar_path_join(root, r, len);
     if (c->file_path == NULL) {
@@ -867,7 +932,7 @@ static zuar_status extract_one(extract_call *c, R_xlen_t i,
         return st;
     }
     c->write_error = 0;
-    st = zuar_zip_stream(c->zc.zip, index, 0, file_sink, c, &delivered);
+    st = member_stream(&c->zc, source, 0, file_sink, c);
     if (st == ZUAR_E_SINK && c->write_error) {
         st = ZUAR_E_WRITE;
     }
@@ -884,6 +949,30 @@ static zuar_status extract_one(extract_call *c, R_xlen_t i,
     return st;
 }
 
+/* Member k's UTF-8 name, and whether it is a file, in the open archive. */
+static int member_name(const zip_call *c, size_t k, const char **name,
+                       size_t *len, int *is_file)
+{
+    if (c->tar != NULL) {
+        const zuar_tar_entry *e = zuar_tar_entry_at(c->tar, k);
+        if (e == NULL) {
+            return 0;
+        }
+        *name = e->name;
+        *len = e->name_len;
+        *is_file = e->type == ZUAR_TYPE_FILE;
+    } else {
+        const zuar_zip_entry *e = zuar_zip_entry_at(c->zip, k);
+        if (e == NULL) {
+            return 0;
+        }
+        *name = e->name;
+        *len = e->name_len;
+        *is_file = e->type == ZUAR_TYPE_FILE;
+    }
+    return 1;
+}
+
 static SEXP extract_body(void *data)
 {
     extract_call *c = (extract_call *)data;
@@ -891,19 +980,27 @@ static SEXP extract_body(void *data)
     const char *root = Rf_translateChar(STRING_ELT(c->root, 0));
     zuar_status st;
 
-    st = zip_open_handle(&c->zc);
+    st = reader_open(&c->zc, EXTRACTS);
     /* Every member first: still the one R chose, and readable. */
     for (R_xlen_t i = 0; i < n && st == ZUAR_OK; i++) {
-        int k = INTEGER(c->index)[i];
+        int k = INTEGER(c->index)[i], kind = INTEGER(c->kinds)[i];
+        int src = INTEGER(c->sources)[i];
         SEXP want = VECTOR_ELT(c->names, i);
-        const zuar_zip_entry *e =
-            k >= 0 ? zuar_zip_entry_at(c->zc.zip, (size_t)k) : NULL;
-        if (e == NULL || e->name_len != (size_t)XLENGTH(want) ||
-            (e->name_len > 0 &&
-             memcmp(e->name, RAW(want), e->name_len) != 0)) {
+        const char *name = NULL;
+        size_t len = 0;
+        int is_file = 0, src_file = 0;
+        if (k < 0 || !member_name(&c->zc, (size_t)k, &name, &len, &is_file) ||
+            len != (size_t)XLENGTH(want) ||
+            (len > 0 && memcmp(name, RAW(want), len) != 0)) {
             st = ZUAR_E_CHANGED;
-        } else if (!LOGICAL(c->dirs)[i]) {
-            st = zuar_zip_check(c->zc.zip, (size_t)k);
+        } else if (kind == X_FILE) {
+            if (src < 0 ||
+                !member_name(&c->zc, (size_t)src, &name, &len, &src_file) ||
+                !src_file) {
+                st = ZUAR_E_CHANGED;
+            } else {
+                st = member_check(&c->zc, (size_t)src);
+            }
         }
         if (st != ZUAR_OK) {
             c->failed = i + 1;
@@ -924,10 +1021,12 @@ static SEXP extract_body(void *data)
 /* list(status, done, failed): the core's status, how many of the members
  * (in the order given) were written whole, and the 1-based position of the
  * one that failed (0 for none, or for the archive as a whole). index holds
- * 0-based central directory positions; names their UTF-8 names as R
- * listed them; rels their cleaned paths; dirs which are directories. */
-SEXP zuarchive_zip_extract(SEXP handle, SEXP root, SEXP index, SEXP names,
-                           SEXP rels, SEXP dirs)
+ * 0-based archive positions; names their UTF-8 names as R listed them;
+ * rels their cleaned paths; kinds what to write (X_FILE, X_DIR,
+ * X_SYMLINK, X_SYMLINK_DIR); sources, for a file, the 0-based position of
+ * the member whose bytes it gets; targets, for a link, its target. */
+SEXP zuarchive_extract(SEXP handle, SEXP root, SEXP index, SEXP names,
+                       SEXP rels, SEXP kinds, SEXP sources, SEXP targets)
 {
     extract_call c;
     R_xlen_t n;
@@ -940,12 +1039,18 @@ SEXP zuarchive_zip_extract(SEXP handle, SEXP root, SEXP index, SEXP names,
          STRING_ELT(root, 0) != NA_STRING && n >= 0 &&
          TYPEOF(names) == VECSXP && XLENGTH(names) == n &&
          TYPEOF(rels) == VECSXP && XLENGTH(rels) == n &&
-         TYPEOF(dirs) == LGLSXP && XLENGTH(dirs) == n;
+         TYPEOF(kinds) == INTSXP && XLENGTH(kinds) == n &&
+         TYPEOF(sources) == INTSXP && XLENGTH(sources) == n &&
+         TYPEOF(targets) == VECSXP && XLENGTH(targets) == n;
     for (R_xlen_t i = 0; ok && i < n; i++) {
+        int kind = INTEGER(kinds)[i];
         ok = TYPEOF(VECTOR_ELT(names, i)) == RAWSXP &&
              TYPEOF(VECTOR_ELT(rels, i)) == RAWSXP &&
              XLENGTH(VECTOR_ELT(rels, i)) > 0 &&
-             LOGICAL(dirs)[i] != NA_LOGICAL;
+             kind >= X_FILE && kind <= X_SYMLINK_DIR &&
+             TYPEOF(VECTOR_ELT(targets, i)) == RAWSXP &&
+             ((kind != X_SYMLINK && kind != X_SYMLINK_DIR) ||
+              XLENGTH(VECTOR_ELT(targets, i)) > 0);
     }
     c.zc.status = ok ? ZUAR_OK : ZUAR_E_ARG;
     if (ok) {
@@ -954,7 +1059,9 @@ SEXP zuarchive_zip_extract(SEXP handle, SEXP root, SEXP index, SEXP names,
         c.index = index;
         c.names = names;
         c.rels = rels;
-        c.dirs = dirs;
+        c.kinds = kinds;
+        c.sources = sources;
+        c.targets = targets;
         c.zc.handle = handle;
         /* A memory handle's bytes, kept for the whole call. */
         raw = PROTECT(handle_raw(handle));
@@ -971,10 +1078,175 @@ SEXP zuarchive_zip_extract(SEXP handle, SEXP root, SEXP index, SEXP names,
     return out;
 }
 
+/* ---- Link targets (roadmap Stage 5) -----------------------------------
+ *
+ * list(status, reason, target, resolved) for each pair of members[[i]]
+ * (a cleaned member path) and targets[[i]] (its link target as stored),
+ * both lists of raw UTF-8 bytes: zuar_link_resolve()'s answer, the target
+ * in its plain form and the path it points to (UTF-8), NA where refused. */
+SEXP zuarchive_link_resolve(SEXP members, SEXP targets, SEXP windows)
+{
+    R_xlen_t n;
+    SEXP out, status, reason, target, resolved, nm;
+    int win;
+
+    if (TYPEOF(members) != VECSXP || TYPEOF(targets) != VECSXP ||
+        XLENGTH(members) != XLENGTH(targets) || TYPEOF(windows) != LGLSXP ||
+        XLENGTH(windows) != 1 || LOGICAL(windows)[0] == NA_LOGICAL) {
+        return R_NilValue;
+    }
+    win = LOGICAL(windows)[0];
+    n = XLENGTH(members);
+    out = PROTECT(Rf_allocVector(VECSXP, 4));
+    status = Rf_allocVector(INTSXP, n);
+    SET_VECTOR_ELT(out, 0, status);
+    reason = Rf_allocVector(INTSXP, n);
+    SET_VECTOR_ELT(out, 1, reason);
+    target = Rf_allocVector(STRSXP, n);
+    SET_VECTOR_ELT(out, 2, target);
+    resolved = Rf_allocVector(STRSXP, n);
+    SET_VECTOR_ELT(out, 3, resolved);
+    nm = PROTECT(Rf_allocVector(STRSXP, 4));
+    SET_STRING_ELT(nm, 0, Rf_mkChar("status"));
+    SET_STRING_ELT(nm, 1, Rf_mkChar("reason"));
+    SET_STRING_ELT(nm, 2, Rf_mkChar("target"));
+    SET_STRING_ELT(nm, 3, Rf_mkChar("resolved"));
+    Rf_setAttrib(out, R_NamesSymbol, nm);
+    for (R_xlen_t i = 0; i < n; i++) {
+        SEXP m = VECTOR_ELT(members, i), t = VECTOR_ELT(targets, i);
+        size_t mlen, tlen, rl = 0, sl = 0;
+        zuar_path_reason why = ZUAR_PATH_OK;
+        zuar_status st;
+        char *rbuf, *sbuf;
+
+        if (TYPEOF(m) != RAWSXP || TYPEOF(t) != RAWSXP ||
+            XLENGTH(m) > INT_MAX / 2 || XLENGTH(t) > INT_MAX / 2) {
+            INTEGER(status)[i] = ZUAR_E_ARG;
+            INTEGER(reason)[i] = ZUAR_PATH_OK;
+            SET_STRING_ELT(target, i, NA_STRING);
+            SET_STRING_ELT(resolved, i, NA_STRING);
+            continue;
+        }
+        mlen = (size_t)XLENGTH(m);
+        tlen = (size_t)XLENGTH(t);
+        /* R_alloc: freed by R when the call returns. */
+        rbuf = R_alloc(tlen + 1, 1);
+        sbuf = R_alloc(mlen + tlen + 2, 1);
+        st = zuar_link_resolve(mlen > 0 ? (const char *)RAW(m) : NULL, mlen,
+                               tlen > 0 ? (const char *)RAW(t) : NULL, tlen,
+                               win, rbuf, &rl, sbuf, &sl, &why);
+        INTEGER(status)[i] = st;
+        INTEGER(reason)[i] = why;
+        SET_STRING_ELT(target, i,
+                       st == ZUAR_OK ? Rf_mkCharLenCE(rbuf, (int)rl, CE_UTF8)
+                                     : NA_STRING);
+        SET_STRING_ELT(resolved, i,
+                       st == ZUAR_OK ? Rf_mkCharLenCE(sbuf, (int)sl, CE_UTF8)
+                                     : NA_STRING);
+    }
+    UNPROTECT(2);
+    return out;
+}
+
+/* ---- tar writing (roadmap Stage 5) -----------------------------------
+ *
+ * As zuarchive_zip_write(), over zuar_tarw: R writes to a temporary file
+ * beside the destination and renames it on success; the writer and the
+ * source file it holds are released by tar_write_cleanup() however the
+ * call ends. */
+
+typedef struct {
+    SEXP path, names, files, sizes, mtimes;
+    zuar_tarw *w;
+    zuar_status status;
+    R_xlen_t failed;
+} tar_write_call;
+
+static void tar_write_cleanup(void *data, Rboolean jump)
+{
+    tar_write_call *c = (tar_write_call *)data;
+    (void)jump;
+    zuar_tarw_close(c->w);
+    c->w = NULL;
+}
+
+static SEXP tar_write_body(void *data)
+{
+    tar_write_call *c = (tar_write_call *)data;
+    R_xlen_t n = XLENGTH(c->names);
+    const char *path = Rf_translateChar(STRING_ELT(c->path, 0));
+
+    c->status = zuar_tarw_open(&c->w, path, check_interrupt, NULL);
+    for (R_xlen_t i = 0; i < n && c->status == ZUAR_OK; i++) {
+        SEXP name = VECTOR_ELT(c->names, i);
+        const char *src = Rf_translateChar(STRING_ELT(c->files, i));
+        c->status = zuar_tarw_add(c->w, (const char *)RAW(name),
+                                  (size_t)XLENGTH(name), src,
+                                  (uint64_t)REAL(c->sizes)[i],
+                                  REAL(c->mtimes)[i]);
+        if (c->status != ZUAR_OK) {
+            c->failed = i + 1;
+        }
+    }
+    if (c->status == ZUAR_OK) {
+        c->status = zuar_tarw_finish(c->w);
+    }
+    return R_NilValue;
+}
+
+/* list(status, failed): the core's status and the 1-based member it failed
+ * on (0 for none or for the archive as a whole). R has checked every
+ * argument; this checks their shapes again. */
+SEXP zuarchive_tar_write(SEXP path, SEXP names, SEXP files, SEXP sizes,
+                         SEXP mtimes)
+{
+    tar_write_call c;
+    R_xlen_t n;
+    SEXP cont, out;
+
+    memset(&c, 0, sizeof c);
+    c.status = ZUAR_E_ARG;
+    n = TYPEOF(names) == VECSXP ? XLENGTH(names) : -1;
+    if (TYPEOF(path) == STRSXP && XLENGTH(path) == 1 &&
+        STRING_ELT(path, 0) != NA_STRING && n >= 0 &&
+        TYPEOF(files) == STRSXP && XLENGTH(files) == n &&
+        TYPEOF(sizes) == REALSXP && XLENGTH(sizes) == n &&
+        TYPEOF(mtimes) == REALSXP && XLENGTH(mtimes) == n) {
+        c.status = ZUAR_OK;
+        for (R_xlen_t i = 0; i < n; i++) {
+            SEXP name = VECTOR_ELT(names, i);
+            double s = REAL(sizes)[i];
+            if (TYPEOF(name) != RAWSXP || XLENGTH(name) == 0 ||
+                STRING_ELT(files, i) == NA_STRING || !(s >= 0) ||
+                s > 9007199254740992.0 || s != (double)(uint64_t)s) {
+                c.status = ZUAR_E_ARG;
+                break;
+            }
+        }
+    }
+    if (c.status == ZUAR_OK) {
+        c.path = path;
+        c.names = names;
+        c.files = files;
+        c.sizes = sizes;
+        c.mtimes = mtimes;
+        cont = PROTECT(R_MakeUnwindCont());
+        R_UnwindProtect(tar_write_body, &c, tar_write_cleanup, &c, cont);
+        UNPROTECT(1);
+    }
+    out = PROTECT(Rf_allocVector(VECSXP, 2));
+    SET_VECTOR_ELT(out, 0, Rf_ScalarInteger(c.status));
+    SET_VECTOR_ELT(out, 1, Rf_ScalarReal((double)c.failed));
+    UNPROTECT(1);
+    return out;
+}
+
 static const R_CallMethodDef call_methods[] = {
     {"zuarchive_path_clean", (DL_FUNC)&zuarchive_path_clean, 2},
     {"zuarchive_zip_write", (DL_FUNC)&zuarchive_zip_write, 6},
-    {"zuarchive_zip_extract", (DL_FUNC)&zuarchive_zip_extract, 6},
+    {"zuarchive_extract", (DL_FUNC)&zuarchive_extract, 8},
+    {"zuarchive_link_resolve", (DL_FUNC)&zuarchive_link_resolve, 3},
+    {"zuarchive_tar_write", (DL_FUNC)&zuarchive_tar_write, 5},
     {"zuarchive_zip_list", (DL_FUNC)&zuarchive_zip_list, 1},
     {"zuarchive_zip_read", (DL_FUNC)&zuarchive_zip_read, 2},
     {"zuarchive_zip_stream", (DL_FUNC)&zuarchive_zip_stream, 5},

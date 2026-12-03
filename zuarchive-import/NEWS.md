@@ -40,6 +40,27 @@
   `zuarchive_error_malformed`; a name with a NUL or `/`
   `zuarchive_error_path`. `archive_extract()` refuses Compound Files with
   `zuarchive_error_format` for now.
+* tar archives are read and written. `archive_list()`, `archive_read()`,
+  `archive_stream()` and `archive_extract()` take ustar, pax (extended
+  and global headers), GNU (long names, base-256 numbers), star and V7
+  archives, every header checked as Go's `archive/tar` checks it before
+  anything is read; `archive_list()`'s `type` gains `"hardlink"` and
+  `"other"`, and pax times keep their fraction of a second. GNU sparse
+  files are listed but not read, and devices and FIFOs are not read or
+  extracted (`zuarchive_error_format`); a compressed tar (`.tar.gz` and
+  the like) is refused with `zuarchive_error_format` for now.
+  `archive_write(format = "tar")` writes POSIX ustar, with a pax header
+  for a name over 100 bytes or not ASCII, reproducible to the byte.
+* `archive_extract()` gains `links = FALSE`. By default every symbolic
+  or hard link member, ZIP or tar, is refused with `zuarchive_error_path`.
+  With `links = TRUE` a symbolic link is written when its target stays
+  inside `exdir`, and a hard link is written as a copy of an earlier
+  member it names; targets that are absolute or climb out are refused
+  either way. On Windows a symbolic link the process may not create is
+  `zuarchive_error_path`, naming the missing privilege.
+* `archive_write()`'s `compression` now defaults to `NULL`, each
+  format's own: DEFLATE for ZIP, none for tar. `compression = "deflate"`
+  with `format = "tar"` is `zuarchive_error_format`.
 * miniz is linked statically from zukomp's `libzukomp.a` (`LinkingTo:
   zukomp (>= 0.2.0)`); zukomp is not loaded at run time. The ZIP writer
   needs zukomp's development version (`Remotes: pedrobtz/zukomp`), which

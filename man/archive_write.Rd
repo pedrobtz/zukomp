@@ -10,7 +10,7 @@ archive_write(
   format = "zip",
   names = basename(files),
   mtime = "fixed",
-  compression = "deflate"
+  compression = NULL
 )
 }
 \arguments{
@@ -21,34 +21,48 @@ there is replaced.}
 be a regular file; a directory is refused. May be empty, which writes
 an archive with no members.}
 
-\item{format}{\code{"zip"}. (\code{"tar"} comes in a later version.)}
+\item{format}{\code{"zip"} or \code{"tar"}.}
 
 \item{names}{The member names, one per file: a character vector as long
 as \code{files}. By default, the files' base names.}
 
 \item{mtime}{\code{"fixed"}, or the members' modification times: a \code{POSIXct}
 of length one (for every member) or as long as \code{files}, from
-1980-01-01 00:00:00 to 2107-12-31 23:59:58 UTC.}
+1980-01-01 00:00:00 to 2107-12-31 23:59:58 UTC for ZIP, or from
+1970-01-01 00:00:00 to 2242-03-16 12:56:31 UTC for tar.}
 
-\item{compression}{\code{"deflate"} or \code{"stored"}. Members of three bytes or
-fewer are always stored, as DEFLATE cannot shrink them.}
+\item{compression}{\code{NULL} for the format's default, or how members are
+stored. ZIP takes \code{"deflate"} (the default) or \code{"stored"}; members of
+three bytes or fewer are always stored, as DEFLATE cannot shrink them.
+tar takes \code{"stored"} (the default, as tar does not compress members).}
 }
 \value{
 \code{path}, invisibly.
 }
 \description{
-\code{archive_write()} writes files into a new ZIP archive, one member per
-file, in the order given. The same files, names, times and compression
-give the same bytes on every platform: the archive holds nothing about
-the machine that wrote it.
+\code{archive_write()} writes files into a new ZIP or tar archive, one member
+per file, in the order given. The same files, names, times and
+compression give the same bytes on every platform: the archive holds
+nothing about the machine that wrote it.
 }
 \details{
 \strong{Reproducible.} Members are written in the order of \code{files}, with the
-names given and no extra fields (no owner, permissions or host times),
-compressed at a fixed DEFLATE level, and dated by \code{mtime} alone. With
-\code{mtime = "fixed"} (the default) every member is dated 1980-01-01 00:00:00,
-the first time a ZIP member can carry, so writing the same files twice,
-anywhere, gives identical archives.
+names given and nothing about the host (no owner, permissions, host
+times or ZIP extra fields), compressed at a fixed DEFLATE level, and
+dated by \code{mtime} alone. With \code{mtime = "fixed"} (the default) every member
+is dated 1980-01-01 00:00:00 UTC, the first time a ZIP member can carry,
+in tar as in ZIP, so writing the same files twice, anywhere, gives
+identical archives.
+
+\strong{tar.} With \code{format = "tar"} each member is a POSIX ustar header
+(mode 0644, owner and group 0 with no names) and the file's bytes. A
+name longer than 100 bytes or not ASCII, and a file of 8 GiB or more, is
+written with a pax extended header before it, which every current tar
+reads; the ustar prefix field is never used. The archive ends with the
+two zero blocks tar requires and is not padded further. Times are whole
+seconds (a fraction is dropped) from 1970-01-01 00:00:00 to
+2242-03-16 12:56:31 UTC, the range of the ustar time field. Members are
+not compressed: compress the whole archive with another tool if needed.
 
 \strong{Times.} A ZIP member's time is the MS-DOS date and time, which has no
 time zone and a resolution of two seconds. zuarchive stores the UTC
@@ -79,11 +93,13 @@ Each refusal is an error of class \code{zuarchive_error} and a subclass:
 directory; \code{files} is not a character vector without \code{NA} or empty
 strings, or names a directory; \code{names} is not a character vector as
 long as \code{files}, or holds a name that is \code{NA}, empty, longer than 65535
-bytes, not a safe relative path in its plain form, or repeated.
+bytes (in either format), not a safe relative path in its plain form,
+or repeated.
 \item \code{zuarchive_error_not_found}: a file in \code{files} does not exist or cannot
 be read, or the directory \code{path} would go in does not exist.
 \item \code{zuarchive_error_format}: \code{format}, \code{mtime} or \code{compression} is not
-one of the values above; or a member cannot be represented in a ZIP
+one of the values above, or \code{compression} is one the format cannot use
+(\code{"deflate"} for tar); or a member cannot be represented in a ZIP
 archive as miniz writes one (a DEFLATE member of 4 GiB or more whose
 compressed bytes would start past the first 4 GiB of the archive, or
 incompressible data within a few hundred kilobytes under 4 GiB).
@@ -109,6 +125,12 @@ archive_write(out, file.path(src, c("hello.txt", "data.csv")),
   names = c("docs/hello.txt", "docs/data.csv"),
   mtime = file.mtime(file.path(src, c("hello.txt", "data.csv"))))
 archive_list(archive_open(out))
+
+# The same files as a tar archive:
+tar <- tempfile(fileext = ".tar")
+archive_write(tar, file.path(src, c("hello.txt", "data.csv")),
+  format = "tar")
+archive_list(archive_open(tar))
 }
 \seealso{
 \code{\link[=archive_extract]{archive_extract()}}, \code{\link[=archive_list]{archive_list()}}

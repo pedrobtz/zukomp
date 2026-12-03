@@ -87,6 +87,20 @@ archive_write(b, files, format = "zip", mtime = "fixed", compression = "deflate"
 identical(readBin(a, "raw", file.size(a)), readBin(b, "raw", file.size(b)))
 ```
 
+## tar works the same way
+
+`format = "tar"` writes a POSIX tar, and the same functions read it.
+Links in an archive are refused on extraction unless `links = TRUE`, and
+never point outside `exdir`.
+
+```{r}
+tarfile <- tempfile(fileext = ".tar")
+archive_write(tarfile, files, format = "tar", names = c("hello.txt", "data.csv"))
+t <- archive_open(tarfile)
+archive_list(t)[, c("name", "size", "type")]
+archive_read(t, "data.csv", as = "text")
+```
+
 ## Where next
 
 Every function is listed in the

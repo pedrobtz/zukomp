@@ -27,7 +27,7 @@ Authors:
 
 Other contributors:
 \itemize{
-  \item The Go Authors (ZIP test files in tests/testthat/fixtures/go) [copyright holder]
+  \item The Go Authors (ZIP and tar test files in tests/testthat/fixtures/go and tests/testthat/fixtures/go-tar) [copyright holder]
 }
 
 }

@@ -92,6 +92,7 @@ abort_status <- function(
   format = "zip"
 ) {
   cfb <- identical(format, "cfb")
+  tar <- identical(format, "tar")
   errors <- zuarchive_codes()
   errors <- errors[startsWith(names(errors), "ZUAR_E_")]
   name <- names(errors)[match(status, errors)]
@@ -166,6 +167,13 @@ abort_status <- function(
             "sector chain that loops or leaves the file, a directory tree ",
             "that is not a tree, or a size its sectors cannot hold)."
           )
+        } else if (tar) {
+          paste0(
+            ": it is malformed (a header whose checksum or numeric fields ",
+            "are wrong, a pax record that lies about its length, a member ",
+            "cut short by the end of the input, or a pax or GNU long-name ",
+            "record with no member after it)."
+          )
         } else {
           paste0(
             ": it is malformed (a truncated or ",
@@ -189,8 +197,36 @@ abort_status <- function(
       paste0(
         "Cannot read ",
         what,
-        ": it uses a compression method or feature ",
-        "zuarchive does not read (it reads stored and DEFLATE members)."
+        if (tar) {
+          paste0(
+            ": it is a sparse file, or a device, FIFO or other member that ",
+            "is not a file, directory or link, which zuarchive does not read."
+          )
+        } else {
+          paste0(
+            ": it uses a compression method or feature ",
+            "zuarchive does not read (it reads stored and DEFLATE members)."
+          )
+        }
+      )
+    ),
+    ZUAR_E_COMPRESSED = abort(
+      "format",
+      paste0(
+        "Cannot read ",
+        shown,
+        ": it is compressed (gzip, bzip2, xz, zstd, lz4 or compress), and ",
+        "this version reads uncompressed tar only. Decompress it first."
+      )
+    ),
+    ZUAR_E_PRIVILEGE = abort(
+      "path",
+      paste0(
+        "Cannot create the symbolic link ",
+        what,
+        ": this process may not create symbolic links (on Windows, that ",
+        "takes the SeCreateSymbolicLinkPrivilege privilege or Developer ",
+        "Mode). Extract with links = FALSE to refuse links instead."
       )
     ),
     ZUAR_E_CRC = abort(

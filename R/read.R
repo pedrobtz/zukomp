@@ -36,6 +36,19 @@
 #' bytes of the whole UTF-8 path. Every sector chain the listing needs is
 #' checked first.
 #'
+#' **tar** archives (ustar, pax, GNU and older formats; not compressed:
+#' a `.tar.gz` and the like are refused) have one row per member, in the
+#' order of the archive. Every header is read and checked first, as Go's
+#' `archive/tar` reads one, and every member's data must lie inside the
+#' input. A pax `path` record or a GNU long name gives the name; a name
+#' that is not well-formed UTF-8 is read as ISO 8859-1. `mtime` keeps the
+#' fraction of a second a pax record carries. Directories and links have
+#' size 0; a symbolic or hard link's target is not listed. A GNU sparse
+#' file is listed with its expanded size and method `"sparse"`, and is not
+#' read. Devices, FIFOs and other special members are of type `"other"`.
+#' Global pax headers are checked but are not members. The same limits
+#' apply, but `max_ratio`: `max_total` counts the members' sizes.
+#'
 #' @param z A handle from [archive_open()].
 #'
 #' @return A data frame with one row per member and the columns:
@@ -45,9 +58,12 @@
 #' * `compressed`: the compressed size in bytes.
 #' * `method`: the compression method: `"stored"`, `"deflate"`, or the name
 #'   of one zuarchive cannot read (`"deflate64"`, `"bzip2"`, `"lzma"`,
-#'   `"zstd"`, `"xz"`, `"ppmd"`, `"aes"`), or `"method <n>"` for any other.
+#'   `"zstd"`, `"xz"`, `"ppmd"`, `"aes"`), `"sparse"` for a GNU sparse tar
+#'   member, or `"method <n>"` for any other.
 #' * `mtime`: the modification time, a `POSIXct` in UTC.
-#' * `type`: `"file"`, `"directory"` or `"symlink"`.
+#' * `type`: `"file"`, `"directory"` or `"symlink"`; in a tar archive also
+#'   `"hardlink"`, and `"other"` for a device, a FIFO or another special
+#'   member.
 #' * `encrypted`: `TRUE` for a member encrypted with ZipCrypto, strong
 #'   encryption or WinZip AES.
 #'
@@ -60,13 +76,17 @@
 #'   truncated or inconsistent, or members overlap or point outside the
 #'   archive. For a Compound File: a bad header, a sector chain that loops
 #'   or leaves the file, a directory tree that reaches an entry twice, or
-#'   a stream declared larger than the file.
+#'   a stream declared larger than the file. For tar: a header whose
+#'   checksum or numbers are wrong, a pax record that lies about its
+#'   length, a member cut short by the end of the input, an end marker
+#'   followed by more headers, or a pax or GNU long-name record with no
+#'   member after it.
 #' * `zuarchive_error_encrypted`: the central directory itself is encrypted.
 #' * `zuarchive_error_format`: a feature zuarchive does not read, such as a
-#'   multi-disk archive; or a handle over a tar archive, which this version
-#'   cannot list yet.
-#' * `zuarchive_error_path`: a member name contains a NUL byte; in a
-#'   Compound File, a name that is empty or contains `/`.
+#'   multi-disk archive, or a compressed tar archive.
+#' * `zuarchive_error_path`: a member name contains a NUL byte (in a tar
+#'   archive, a pax path or link target with one); in a Compound File, a
+#'   name that is empty or contains `/`.
 #' * `zuarchive_error_not_found`: the handle's file has gone.
 #'
 #' `z` that is not a handle, or a handle that is not open, raises
@@ -80,11 +100,7 @@
 archive_list <- function(z) {
   call <- sys.call()
   fmt <- reader_handle(z, call = call)
-  res <- .Call(C_zuarchive_zip_list, z)
-  if (res[[1L]] != zuarchive_code("ZUAR_OK")) {
-    abort_status(res[[1L]], path = handle_path(z), call = call, format = fmt)
-  }
-  cols <- res[[2L]]
+  cols <- list_members(z, fmt, call = call)
   data.frame(
     name = cols$name,
     size = cols$size,
@@ -119,6 +135,10 @@ archive_list <- function(z) {
 #' of ASCII letters are one name, and reading either is refused. The
 #' stream's sector chain is checked whole before its first byte is read.
 #'
+#' In a tar archive, a directory or a link reads as `raw(0)`; a sparse
+#' file or an `"other"` member raises `zuarchive_error_format`. A name
+#' that more than one member carries is refused, as for ZIP.
+#'
 #' @param z A handle from [archive_open()].
 #' @param name The member's name: a single string, compared with the
 #'   members' names after conversion to UTF-8.
@@ -141,12 +161,11 @@ archive_list <- function(z) {
 #'   sector chain is broken or shorter than its size.
 #' * `zuarchive_error_encrypted`: the member is encrypted.
 #' * `zuarchive_error_format`: the member is compressed with a method other
-#'   than stored or DEFLATE (zstd among them), or, for `as = "text"`, is not
-#'   UTF-8 text; or `as` is neither `"raw"` nor `"text"`.
+#'   than stored or DEFLATE (zstd among them), is a sparse or special tar
+#'   member, or, for `as = "text"`, is not UTF-8 text; or `as` is neither
+#'   `"raw"` nor `"text"`.
 #' * `zuarchive_error_limit`: `max_member` or `max_ratio` is exceeded.
 #'
-#' `archive_read()` and `archive_stream()` read ZIP and Compound File
-#' handles; a tar handle raises `zuarchive_error_format`.
 #' * `zuarchive_error_path`: `name` is not a single non-empty string.
 #'
 #' The condition carries `member`, the name asked for.
@@ -206,7 +225,9 @@ archive_read <- function(z, name, as = "raw") {
 #' A Compound File stream is stored, not compressed, and has no CRC-32. Its
 #' whole sector chain is checked before the first chunk, so a broken
 #' stream raises an error with `delivered` 0 and `callback` is never
-#' called.
+#' called. A tar member is stored too, and its data was found whole when
+#' the archive was opened; a file that shrinks while it is read stops at
+#' the last whole chunk.
 #'
 #' An error raised by `callback` stops the stream and is passed on as it
 #' is; the archive is closed on the way out, so the handle can be read
@@ -261,10 +282,24 @@ archive_stream <- function(z, name, callback, chunk_size = 65536) {
   invisible(res[[3L]])
 }
 
+# The members as C lists them: the columns of archive_list(), plus `link`,
+# a tar link's target (NA for the other formats), which extraction uses.
+list_members <- function(z, fmt, call) {
+  res <- .Call(C_zuarchive_zip_list, z)
+  if (res[[1L]] != zuarchive_code("ZUAR_OK")) {
+    abort_status(res[[1L]], path = handle_path(z), call = call, format = fmt)
+  }
+  res[[2L]]
+}
+
 # The reader's entry check: z is a live handle over bytes that still detect
 # as at open, and the format is one of `formats`, those this version reads
-# (extraction reads ZIP only). Returns the format's name.
-reader_handle <- function(z, formats = c("zip", "cfb"), call = sys.call(-1L)) {
+# (extraction reads ZIP and tar). Returns the format's name.
+reader_handle <- function(
+  z,
+  formats = c("zip", "cfb", "tar"),
+  call = sys.call(-1L)
+) {
   if (!inherits(z, "zuarchive_handle")) {
     zuarchive_abort(
       NULL,
@@ -275,13 +310,15 @@ reader_handle <- function(z, formats = c("zip", "cfb"), call = sys.call(-1L)) {
   fmt <- format_name(handle_check(z, call = call))
   if (!fmt %in% formats) {
     shown <- c(zip = "ZIP", tar = "tar", cfb = "Compound File")
+    # Only extraction takes fewer formats than the readers.
+    extracting <- !"cfb" %in% formats
     zuarchive_abort(
       "format",
       sprintf(
         "%s %s archives is not supported yet: this version %s %s.",
-        if (identical(formats, "zip")) "Extracting" else "Reading",
+        if (extracting) "Extracting" else "Reading",
         shown[[fmt]],
-        if (identical(formats, "zip")) "extracts" else "reads",
+        if (extracting) "extracts" else "reads",
         paste(shown[formats], collapse = " and ")
       ),
       path = handle_path(z),
@@ -340,8 +377,10 @@ as_text <- function(bytes, name, path, call) {
   text
 }
 
-# APPNOTE.TXT 4.4.5: the compression methods by number.
+# APPNOTE.TXT 4.4.5: the compression methods by number; -1 is no ZIP
+# method but a tar sparse file, which zuarchive lists and does not read.
 method_names <- c(
+  "-1" = "sparse",
   "0" = "stored",
   "8" = "deflate",
   "9" = "deflate64",
@@ -362,8 +401,14 @@ method_name <- function(code) {
 
 type_name <- function(code) {
   codes <- zuarchive_codes()
-  c("file", "directory", "symlink")[match(
+  c("file", "directory", "symlink", "hardlink", "other")[match(
     code,
-    codes[c("ZUAR_TYPE_FILE", "ZUAR_TYPE_DIR", "ZUAR_TYPE_SYMLINK")]
+    codes[c(
+      "ZUAR_TYPE_FILE",
+      "ZUAR_TYPE_DIR",
+      "ZUAR_TYPE_SYMLINK",
+      "ZUAR_TYPE_HARDLINK",
+      "ZUAR_TYPE_OTHER"
+    )]
   )]
 }

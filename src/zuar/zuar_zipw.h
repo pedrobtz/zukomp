@@ -45,10 +45,6 @@
 
 typedef struct zuar_zipw zuar_zipw;
 
-/* Called every 8 MiB of source read, so an R caller can check for an
- * interrupt; it may leave by a jump. NULL for none. */
-typedef void (*zuar_tick)(void *ctx);
-
 /* The most bytes one member's data can take: size for stored, size plus
  * DEFLATE's worst-case growth (stored blocks, 5 bytes in 65535) with room
  * to spare for deflate. */

@@ -12,6 +12,7 @@
 #include <sys/types.h>
 
 #if defined(_WIN32)
+#include <windows.h>
 #include <direct.h>
 #define zuar_mkdir(p) _mkdir(p)
 #define zuar_lstat(p, s) stat((p), (s))
@@ -260,4 +261,200 @@ zuar_status zuar_fs_create(const char *path, FILE **out)
     }
     *out = f;
     return ZUAR_OK;
+}
+
+zuar_status zuar_link_resolve(const char *member, size_t mlen,
+                              const char *target, size_t tlen, int windows,
+                              char *rel_out, size_t *rel_len,
+                              char *resolved, size_t *res_len,
+                              zuar_path_reason *why)
+{
+    zuar_path_reason r = ZUAR_PATH_OK;
+    size_t up = 0, names = 0, depth = 0, keep, o = 0, ro = 0, i = 0;
+
+    if (why != NULL) {
+        *why = ZUAR_PATH_OK;
+    }
+    if ((member == NULL && mlen > 0) || (target == NULL && tlen > 0) ||
+        rel_out == NULL || rel_len == NULL || resolved == NULL ||
+        res_len == NULL || why == NULL) {
+        return ZUAR_E_ARG;
+    }
+    *rel_len = 0;
+    *res_len = 0;
+    rel_out[0] = '\0';
+    resolved[0] = '\0';
+    if (tlen == 0) {
+        r = ZUAR_PATH_EMPTY;
+    }
+    for (size_t k = 0; k < tlen && r == ZUAR_PATH_OK; k++) {
+        if (target[k] == '\0') {
+            r = ZUAR_PATH_NUL;
+        } else if (target[k] == '\\') {
+            r = ZUAR_PATH_BACKSLASH;
+        }
+    }
+    if (r == ZUAR_PATH_OK && target[0] == '/') {
+        r = ZUAR_PATH_ABSOLUTE;
+    }
+    for (size_t k = 0; k < tlen && r == ZUAR_PATH_OK; k++) {
+        if (target[k] == ':') {
+            r = ZUAR_PATH_COLON;
+        }
+    }
+    /* The link's directories: the components of member but its last. */
+    for (size_t k = 0; k < mlen; k++) {
+        if (member[k] == '/') {
+            depth++;
+        }
+    }
+    /* First pass: count the leading ".." and check the names. */
+    while (r == ZUAR_PATH_OK && i < tlen) {
+        size_t j = i;
+        while (j < tlen && target[j] != '/') {
+            j++;
+        }
+        if (j - i == 0 || (j - i == 1 && target[i] == '.')) {
+            /* dropped */
+        } else if (j - i == 2 && target[i] == '.' && target[i + 1] == '.') {
+            if (names > 0) {
+                r = ZUAR_PATH_DOTDOT;
+            } else {
+                up++;
+            }
+        } else if (windows &&
+                   (target[j - 1] == '.' || target[j - 1] == ' ')) {
+            r = ZUAR_PATH_TRAILING;
+        } else if (windows && reserved_name(target + i, j - i)) {
+            r = ZUAR_PATH_RESERVED;
+        } else {
+            names++;
+        }
+        i = j + 1;
+    }
+    if (r == ZUAR_PATH_OK && (up > depth || (up == depth && names == 0))) {
+        r = ZUAR_PATH_OUTSIDE;
+    }
+    if (r != ZUAR_PATH_OK) {
+        *why = r;
+        return ZUAR_E_PATH;
+    }
+    /* resolved: the link's first depth - up directories, then the names;
+     * rel_out: "../" up times, then the names. */
+    keep = depth - up;
+    for (size_t k = 0, seen = 0; k < mlen && seen < keep; k++) {
+        if (member[k] == '/') {
+            seen++;
+            if (seen == keep) {
+                break;
+            }
+        }
+        resolved[o++] = member[k];
+    }
+    for (size_t k = 0; k < up; k++) {
+        memcpy(rel_out + ro, "../", 3);
+        ro += 3;
+    }
+    i = 0;
+    while (i < tlen) {
+        size_t j = i;
+        while (j < tlen && target[j] != '/') {
+            j++;
+        }
+        if (!(j - i == 0 || (j - i == 1 && target[i] == '.') ||
+              (j - i == 2 && target[i] == '.' && target[i + 1] == '.'))) {
+            if (o > 0) {
+                resolved[o++] = '/';
+            }
+            memcpy(resolved + o, target + i, j - i);
+            o += j - i;
+            memcpy(rel_out + ro, target + i, j - i);
+            ro += j - i;
+            rel_out[ro++] = '/';
+        }
+        i = j + 1;
+    }
+    /* Drop the last "/" of rel_out ("../" alone stays ".."). */
+    if (ro > 0) {
+        ro--;
+    }
+    rel_out[ro] = '\0';
+    resolved[o] = '\0';
+    *rel_len = ro;
+    *res_len = o;
+    return ZUAR_OK;
+}
+
+zuar_status zuar_fs_symlink(const char *root, const char *rel, size_t len,
+                            const char *target, size_t tlen, int is_dir)
+{
+    char *p, *t;
+    zuar_status st = ZUAR_OK;
+
+    if (root == NULL || (rel == NULL && len > 0) ||
+        (target == NULL && tlen > 0)) {
+        return ZUAR_E_ARG;
+    }
+    p = zuar_path_join(root, rel, len);
+    t = malloc(tlen + 1);
+    if (p == NULL || t == NULL) {
+        free(p);
+        free(t);
+        return ZUAR_E_NOMEM;
+    }
+    if (tlen > 0) {
+        memcpy(t, target, tlen);
+    }
+    t[tlen] = '\0';
+#if defined(_WIN32)
+    {
+        /* 0x2, SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE: honoured in
+         * Developer Mode (Windows 10 1703 on); older systems refuse the
+         * flag, and are asked again without it. */
+        DWORD flags = is_dir ? 0x1 : 0x0, err;
+        for (size_t k = 0; k < tlen; k++) {
+            if (t[k] == '/') {
+                t[k] = '\\';
+            }
+        }
+        if (CreateSymbolicLinkA(p, t, flags | 0x2) == 0) {
+            err = GetLastError();
+            if (err == ERROR_INVALID_PARAMETER &&
+                CreateSymbolicLinkA(p, t, flags) != 0) {
+                err = 0;
+            } else if (err == ERROR_INVALID_PARAMETER) {
+                err = GetLastError();
+            }
+            if (err == ERROR_PRIVILEGE_NOT_HELD) {
+                st = ZUAR_E_PRIVILEGE;
+            } else if (err == ERROR_ALREADY_EXISTS ||
+                       err == ERROR_FILE_EXISTS ||
+                       err == ERROR_PATH_NOT_FOUND) {
+                st = ZUAR_E_EXISTS;
+            } else if (err == ERROR_NOT_ENOUGH_MEMORY) {
+                st = ZUAR_E_NOMEM;
+            } else if (err != 0) {
+                st = ZUAR_E_WRITE;
+            }
+        }
+    }
+#else
+    (void)is_dir;
+    errno = 0;
+    if (symlink(t, p) != 0) {
+        int e = errno;
+        if (e == EEXIST || e == ENOTDIR || e == ENOENT) {
+            st = ZUAR_E_EXISTS;
+        } else if (e == EPERM) {
+            st = ZUAR_E_PRIVILEGE;
+        } else if (e == ENOMEM) {
+            st = ZUAR_E_NOMEM;
+        } else {
+            st = ZUAR_E_WRITE;
+        }
+    }
+#endif
+    free(p);
+    free(t);
+    return st;
 }

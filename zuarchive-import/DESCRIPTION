@@ -4,7 +4,7 @@ Version: 0.0.0.9000
 Authors@R:
     c(person("Pedro", "Baltazar", , "pedrobtz@gmail.com", role = c("aut", "cre", "cph")),
       person("The Go Authors", role = "cph",
-             comment = "ZIP test files in tests/testthat/fixtures/go"))
+             comment = "ZIP and tar test files in tests/testthat/fixtures/go and tests/testthat/fixtures/go-tar"))
 Description: Reads and writes ZIP and tar archives, and reads Compound
     File Binary ('OLE2') files, member by member, from a path or from
     bytes held in memory. Every input is treated as hostile: entry counts,

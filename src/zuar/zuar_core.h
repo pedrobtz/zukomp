@@ -46,19 +46,34 @@ typedef enum {
     ZUAR_E_WRITE = 20,      /* an output file could not be created or written */
     ZUAR_E_PATH = 21,       /* a member path that is not safe to write */
     ZUAR_E_EXISTS = 22,     /* the extraction target exists already */
-    ZUAR_E_UNWRITABLE = 23  /* a member the ZIP writer cannot represent */
+    ZUAR_E_UNWRITABLE = 23, /* a member the ZIP writer cannot represent */
+    /* tar (zuar_tar.h, zuar_tarw.h, roadmap Stage 5). */
+    ZUAR_E_COMPRESSED = 24, /* the input starts with a compressor's magic
+                               number: a compressed tar, not read before
+                               the codecs come (roadmap Stage 6) */
+    ZUAR_E_PRIVILEGE = 25   /* a symbolic link the process may not create
+                               (Windows without the privilege) */
 } zuar_status;
 
-/* What a member is, for every reader (zuar_zip.h, zuar_cfb.h). */
+/* What a member is, for every reader (zuar_zip.h, zuar_cfb.h, zuar_tar.h).
+ * Hard links and the other kinds (devices, FIFOs, GNU dump directories,
+ * volume labels, unknown type flags) occur only in tar. */
 typedef enum {
     ZUAR_TYPE_FILE = 1,
     ZUAR_TYPE_DIR = 2,
-    ZUAR_TYPE_SYMLINK = 3
+    ZUAR_TYPE_SYMLINK = 3,
+    ZUAR_TYPE_HARDLINK = 4,
+    ZUAR_TYPE_OTHER = 5
 } zuar_entry_type;
 
 /* Receives n > 0 bytes of a member from a reader's stream. Returns 0 to go
  * on; anything else stops the stream with ZUAR_E_SINK. */
 typedef int (*zuar_sink)(void *ctx, const unsigned char *buf, size_t n);
+
+/* Called by the writers (zuar_zipw.h, zuar_tarw.h) every 8 MiB of source
+ * read, so an R caller can check for an interrupt; it may leave by a jump.
+ * NULL for none. */
+typedef void (*zuar_tick)(void *ctx);
 
 /* Bytes read from the start of an input to detect its format: one tar
  * header block, which holds the furthest magic number (ustar, offset 257). */

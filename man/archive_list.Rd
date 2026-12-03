@@ -17,9 +17,12 @@ A data frame with one row per member and the columns:
 \item \code{compressed}: the compressed size in bytes.
 \item \code{method}: the compression method: \code{"stored"}, \code{"deflate"}, or the name
 of one zuarchive cannot read (\code{"deflate64"}, \code{"bzip2"}, \code{"lzma"},
-\code{"zstd"}, \code{"xz"}, \code{"ppmd"}, \code{"aes"}), or \code{"method <n>"} for any other.
+\code{"zstd"}, \code{"xz"}, \code{"ppmd"}, \code{"aes"}), \code{"sparse"} for a GNU sparse tar
+member, or \code{"method <n>"} for any other.
 \item \code{mtime}: the modification time, a \code{POSIXct} in UTC.
-\item \code{type}: \code{"file"}, \code{"directory"} or \code{"symlink"}.
+\item \code{type}: \code{"file"}, \code{"directory"} or \code{"symlink"}; in a tar archive also
+\code{"hardlink"}, and \code{"other"} for a device, a FIFO or another special
+member.
 \item \code{encrypted}: \code{TRUE} for a member encrypted with ZipCrypto, strong
 encryption or WinZip AES.
 }
@@ -61,6 +64,19 @@ always \code{FALSE}: an encrypted Office document is ordinary streams to the
 container. The same limits apply, but \code{max_ratio}; \code{max_name} counts the
 bytes of the whole UTF-8 path. Every sector chain the listing needs is
 checked first.
+
+\strong{tar} archives (ustar, pax, GNU and older formats; not compressed:
+a \code{.tar.gz} and the like are refused) have one row per member, in the
+order of the archive. Every header is read and checked first, as Go's
+\code{archive/tar} reads one, and every member's data must lie inside the
+input. A pax \code{path} record or a GNU long name gives the name; a name
+that is not well-formed UTF-8 is read as ISO 8859-1. \code{mtime} keeps the
+fraction of a second a pax record carries. Directories and links have
+size 0; a symbolic or hard link's target is not listed. A GNU sparse
+file is listed with its expanded size and method \code{"sparse"}, and is not
+read. Devices, FIFOs and other special members are of type \code{"other"}.
+Global pax headers are checked but are not members. The same limits
+apply, but \code{max_ratio}: \code{max_total} counts the members' sizes.
 }
 \section{Conditions}{
 
@@ -72,13 +88,17 @@ field names it.
 truncated or inconsistent, or members overlap or point outside the
 archive. For a Compound File: a bad header, a sector chain that loops
 or leaves the file, a directory tree that reaches an entry twice, or
-a stream declared larger than the file.
+a stream declared larger than the file. For tar: a header whose
+checksum or numbers are wrong, a pax record that lies about its
+length, a member cut short by the end of the input, an end marker
+followed by more headers, or a pax or GNU long-name record with no
+member after it.
 \item \code{zuarchive_error_encrypted}: the central directory itself is encrypted.
 \item \code{zuarchive_error_format}: a feature zuarchive does not read, such as a
-multi-disk archive; or a handle over a tar archive, which this version
-cannot list yet.
-\item \code{zuarchive_error_path}: a member name contains a NUL byte; in a
-Compound File, a name that is empty or contains \code{/}.
+multi-disk archive, or a compressed tar archive.
+\item \code{zuarchive_error_path}: a member name contains a NUL byte (in a tar
+archive, a pax path or link target with one); in a Compound File, a
+name that is empty or contains \code{/}.
 \item \code{zuarchive_error_not_found}: the handle's file has gone.
 }
 

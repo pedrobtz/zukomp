@@ -7,6 +7,12 @@ tests/testthat/fixtures/go/
   Copyright 2009 The Go Authors.
   BSD-3-Clause; the full licence is tests/testthat/fixtures/go/LICENSE.
 
+tests/testthat/fixtures/go-tar/
+  tar archives from Go's archive/tar test data (src/archive/tar/testdata,
+  tag go1.25.0), used unmodified as a test corpus.
+  Copyright 2009 The Go Authors.
+  BSD-3-Clause; the full licence is tests/testthat/fixtures/go-tar/LICENSE.
+
 src/core/zuar_cfb.c, tests/testthat/fixtures/cfb/zuxlsx/
   The Compound File reader is adapted from zuxlsx's src/cfb.c, and the
   fixtures are copied unmodified from zuxlsx's tests/testthat/fixtures/ole2/,

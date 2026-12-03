@@ -160,7 +160,12 @@ dos_fields <- function(time) {
 # is skipped, unless ZUARCHIVE_SYSTEM_TOOLS is "required" (the coverage
 # job sets it, after installing the tools), where it fails instead.
 system_tool <- function(name) {
-  path <- switch(name, bsdtar = bsdtar_path(), Sys.which(name)[[1L]])
+  path <- switch(
+    name,
+    bsdtar = bsdtar_path(),
+    gnutar = gnutar_path(),
+    Sys.which(name)[[1L]]
+  )
   if (!nzchar(path)) {
     if (identical(Sys.getenv("ZUARCHIVE_SYSTEM_TOOLS"), "required")) {
       stop(sprintf("system tool `%s` is required here but not found", name))

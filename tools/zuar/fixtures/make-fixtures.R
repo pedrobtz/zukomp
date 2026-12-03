@@ -21,7 +21,11 @@ write_fixture <- function(bytes, name, dir = out) {
 
 # The tests' ZIP writer (le16(), le32(), crc32_bytes(), deflate_raw(),
 # zip_member(), zip_build()), checked against the zip package in
-# test-zipbuild.R.
+# test-zipbuild.R. deflate_raw() takes its streams from zuarchive's own
+# writer since 2026-12-03 (it used memCompress() before), so the installed
+# package is needed, and a DEFLATE fixture regenerated now differs byte for
+# byte from the committed one while holding the same data.
+library(zuarchive)
 source(file.path("tests", "testthat", "helper-zipbuild.R"))
 
 # zip-empty.zip: a ZIP archive with no members, which is its end of central
@@ -578,3 +582,166 @@ local({
 # (tests/testthat/fixtures/ole2/, MIT, same maintainer), as design section
 # 7 asks. Not regenerated here: two are made by msoffcrypto-tool with a
 # random salt. PROVENANCE says how each was made.
+
+# ---- tar (roadmap Stage 5) ------------------------------------------------
+
+# tar/: one tree of files written by the three reference tar writers, which
+# test-tar.R reads against utils::untar(). Needs GNU tar (gtar, or a tar
+# that is GNU's) and bsdtar on the machine that runs this; the archives are
+# committed, so the tests need neither. The tree: a directory, a text file,
+# 1500 seeded random bytes (past one block), an empty file, a name of 129
+# bytes (past ustar's 100), a non-ASCII name, a symbolic link to the text
+# file and a hard link to it. Everything dated 2026-12-02 00:00:00.5 UTC
+# (the half second shows in pax mtime records); the symbolic link keeps
+# 2026-12-02 00:00:00 UTC, set with touch -h.
+dir.create(file.path(out, "tar"), showWarnings = FALSE)
+local({
+  gnu <- Sys.which("gtar")[[1L]]
+  if (!nzchar(gnu)) {
+    gnu <- Sys.which("tar")[[1L]]
+    stopifnot(any(grepl("GNU tar", system2(gnu, "--version", stdout = TRUE))))
+  }
+  bsd <- Sys.which("bsdtar")[[1L]]
+  stopifnot(nzchar(bsd))
+  dest <- normalizePath(file.path(out, "tar"))
+  d <- tempfile("zuarchive-tar-")
+  dir.create(file.path(d, "tree", "sub"), recursive = TRUE)
+  old <- setwd(d)
+  on.exit({
+    setwd(old)
+    unlink(d, recursive = TRUE)
+  })
+  when <- as.POSIXct("2026-12-02 00:00:00", tz = "UTC") + 0.5
+  writeLines("zuarchive tar fixture", "tree/hello.txt")
+  set.seed(20261205)
+  writeBin(as.raw(sample.int(256, 1500, replace = TRUE) - 1L), "tree/data.bin")
+  file.create("tree/empty.txt")
+  long <- file.path("tree", "sub", paste0(strrep("n", 116), ".txt"))
+  writeLines("long", long)
+  writeLines("unicode", enc2native("tree/ünïcode.txt"))
+  file.symlink("hello.txt", "tree/link")
+  file.link("tree/hello.txt", "tree/hard.txt")
+  files <- c(list.files("tree", recursive = TRUE, full.names = TRUE), "tree/sub", "tree")
+  Sys.setFileTime(files[files != "tree/link"], when)
+  # The link's own time (Sys.setFileTime() follows links).
+  withr_tz <- Sys.getenv("TZ")
+  Sys.setenv(TZ = "UTC")
+  system2("touch", c("-h", "-t", "202612020000.00", "tree/link"))
+  Sys.setenv(TZ = withr_tz)
+
+  utils::tar("utils.tar", "tree", tar = "internal", compression = "none")
+  gnu_args <- c("--sort=name", "--owner=0", "--group=0", "--numeric-owner")
+  system2(gnu, c("--format=gnu", gnu_args, "-cf", "gnu.tar", "tree"))
+  system2(gnu, c("--format=pax", gnu_args, "-cf", "gnu-pax.tar", "tree"))
+  # COPYFILE_DISABLE and --no-mac-metadata: no AppleDouble "._" members
+  # for macOS's extended attributes.
+  system2(bsd, c("--uid", "0", "--gid", "0", "--uname", "''", "--gname", "''",
+    "--no-mac-metadata", "--no-xattrs", "-cf", "bsdtar.tar", "tree"),
+    env = "COPYFILE_DISABLE=1")
+  for (f in c("utils.tar", "gnu.tar", "gnu-pax.tar", "bsdtar.tar")) {
+    write_fixture(readBin(f, "raw", file.size(f)), f, dir = dest)
+  }
+})
+
+# The hostile tar archives, in hostile/: each built by
+# tests/testthat/helper-tarbuild.R, field by field, to break one rule of
+# the ustar or pax format, or of design section 6 for extraction.
+# test-hostile.R asserts the subclass each raises.
+source(file.path("tests", "testthat", "helper-tarbuild.R"))
+local({
+  good <- tar_entry("good.txt", "harmless\n")
+  hostile_tar <- function(bytes, name) {
+    write_fixture(bytes, name, dir = file.path(out, "hostile"))
+  }
+  # tar-checksum.tar: the header's checksum field is one too high.
+  h <- tar_header("a.txt", size = 4)
+  sum <- strtoi(rawToChar(h[149:154]), 8L) + 1L
+  h[149:154] <- charToRaw(sprintf("%06o", sum))
+  hostile_tar(c(good, h, tar_pad(charToRaw("bad\n")), tar_end()), "tar-checksum.tar")
+  # tar-size-text.tar: the size field holds "12345678x90", not octal.
+  hostile_tar(
+    tar_build(good, tar_header("a.txt", size = charToRaw("12345678x90")), tar_pad(raw(10))),
+    "tar-size-text.tar"
+  )
+  # tar-size-overflow.tar: a base-256 size of 2^64 - 1 (eleven 0xFF after
+  # the marker byte), past what 63 bits hold.
+  hostile_tar(
+    tar_build(good, tar_header("a.txt", size = as.raw(c(0x80, rep(0xff, 11))))),
+    "tar-size-overflow.tar"
+  )
+  # tar-size-negative.tar: a base-256 size of -1, all bytes 0xFF.
+  hostile_tar(
+    tar_build(good, tar_header("a.txt", size = as.raw(rep(0xff, 12)))),
+    "tar-size-negative.tar"
+  )
+  # tar-pax-length.tar: a pax record that says it is 99 bytes long and is
+  # 19 ("99 path=evil.txt\n" with its length lying).
+  hostile_tar(
+    tar_build(good, tar_pax(charToRaw("99 path=evil.txt\n")), tar_entry("a.txt", "x")),
+    "tar-pax-length.tar"
+  )
+  # tar-truncated.tar: the second member declares 2000 bytes and the input
+  # ends after 600 of them.
+  hostile_tar(
+    c(good, tar_header("big.bin", size = 2000), as.raw(rep(0x41, 600))),
+    "tar-truncated.tar"
+  )
+  # tar-longname-orphan.tar: a GNU long name record, then the end.
+  hostile_tar(tar_build(good, tar_gnu_long(strrep("x", 120))), "tar-longname-orphan.tar")
+  # tar-pax-traversal.tar: a pax path of "../zuarchive-evil.txt" over a
+  # harmless ustar name.
+  hostile_tar(
+    tar_build(good, tar_pax(list(path = "../zuarchive-evil.txt")), tar_entry("innocent.txt", "evil\n")),
+    "tar-pax-traversal.tar"
+  )
+  # tar-duplicate.tar: two members named a.txt.
+  hostile_tar(
+    tar_build(good, tar_entry("a.txt", "one\n"), tar_entry("a.txt", "two\n")),
+    "tar-duplicate.tar"
+  )
+  # tar-pax-nul-path.tar: a NUL inside a pax path.
+  hostile_tar(
+    tar_build(good, tar_pax(list(path = as.raw(c(0x61, 0x00, 0x62)))), tar_entry("a.txt", "x")),
+    "tar-pax-nul-path.tar"
+  )
+  # tar-symlink-out.tar: a symbolic link to "../zuarchive-evil.txt", out of
+  # the directory extracted into.
+  hostile_tar(
+    tar_build(good, tar_entry("link", type = "2", link = "../zuarchive-evil.txt")),
+    "tar-symlink-out.tar"
+  )
+  # tar-symlink-absolute.tar: a symbolic link to "/etc/passwd".
+  hostile_tar(
+    tar_build(good, tar_entry("link", type = "2", link = "/etc/passwd")),
+    "tar-symlink-absolute.tar"
+  )
+  # tar-symlink-through.tar: a link to ".", then a link through it and
+  # up: "up" -> "self/..", which climbs out once "self" is followed.
+  hostile_tar(
+    tar_build(
+      good,
+      tar_entry("self", type = "2", link = "."),
+      tar_entry("up", type = "2", link = "self/../zuarchive-evil.txt")
+    ),
+    "tar-symlink-through.tar"
+  )
+  # tar-hardlink-out.tar: a hard link to "/etc/passwd".
+  hostile_tar(
+    tar_build(good, tar_entry("hard", type = "1", link = "/etc/passwd")),
+    "tar-hardlink-out.tar"
+  )
+  # tar-zero-then-data.tar: one zero block, then a header: an end marker
+  # cut in half.
+  hostile_tar(c(good, raw(512), tar_entry("a.txt", "x"), tar_end()), "tar-zero-then-data.tar")
+})
+
+# tar-gzip.tar.gz: a tar compressed by R's gzip (memCompress), which this
+# version refuses as compressed rather than reading it as tar.
+local({
+  plain <- tar_build(tar_entry("hello.txt", "zuarchive fixture\n"))
+  gz <- tempfile(fileext = ".gz")
+  con <- gzfile(gz, "wb")
+  writeBin(plain, con)
+  close(con)
+  write_fixture(readBin(gz, "raw", file.size(gz)), "tar-gzip.tar.gz", dir = file.path(out, "hostile"))
+})

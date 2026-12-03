@@ -170,7 +170,12 @@ zuar_status zuar_archive_open_path(zuar_archive **out, const char *path,
                                    zuar_format format,
                                    const zuar_archive_limits *limits)
 {
-    if (path == NULL) {
+    /* The path is UTF-8 on every system (zuarchive.h); one that is not is
+     * refused before anything is opened, here rather than only where
+     * Windows would fail to convert it, so the contract is the same
+     * everywhere (design section 5, 2026-12-03). */
+    if (path == NULL ||
+        !zuar_utf8_valid((const unsigned char *)path, strlen(path))) {
         if (out != NULL) {
             *out = NULL;
         }

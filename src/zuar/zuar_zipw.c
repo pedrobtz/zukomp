@@ -10,6 +10,7 @@
 #endif
 
 #include "zuar_zipw.h"
+#include "zuar_fs.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -284,7 +285,7 @@ zuar_status zuar_zipw_open(zuar_zipw **out, const char *path, int zip64,
     w->tick = tick;
     w->tick_ctx = tick_ctx;
     errno = 0;
-    w->out = fopen(path, "wb");
+    w->out = zuar_fopen(path, "wb");
     if (w->out == NULL) {
         int nomem = errno == ENOMEM;
         free(w);
@@ -362,7 +363,7 @@ zuar_status zuar_zipw_add(zuar_zipw *w, const char *name, size_t name_len,
     w->name[name_len] = '\0';
 
     errno = 0;
-    w->src = fopen(src, "rb");
+    w->src = zuar_fopen(src, "rb");
     if (w->src == NULL) {
         return errno == ENOMEM ? ZUAR_E_NOMEM : ZUAR_E_OPEN;
     }

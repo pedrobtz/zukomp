@@ -100,4 +100,8 @@ zuar_status zuar_fs_mkdirs(const char *root, const char *rel, size_t len,
  * anything is there already, a symbolic link included. */
 zuar_status zuar_fs_create(const char *path, FILE **out);
 
+/* remove() under zuar_fs.h's path rule (UTF-16 on Windows, the bytes
+ * elsewhere): 0 on success, -1 with errno set. */
+int zuar_fs_remove(const char *path);
+
 #endif

@@ -156,3 +156,42 @@ test_that("a handle prints its format and source", {
   expect_output(print(archive_open(fixture("zip-empty.zip"))), "<zuarchive_handle: zip, .*zip-empty.zip>")
   expect_output(print(archive_open(read_bytes(fixture("cfb-header.cfb")))), "<zuarchive_handle: cfb, 512 bytes in memory>")
 })
+
+test_that("a path outside the Windows code page opens, reads, writes and extracts", {
+  # Design section 5 (2026-12-03): the core takes UTF-8 paths on Windows
+  # and opens them with the wide functions, so a name no single code page
+  # holds (Greek and CJK together) opens under R 4.1, whose native encoding
+  # there is the code page. Elsewhere the native bytes reach the C library
+  # unchanged. Such a name cannot be spelled in a locale that is not
+  # UTF-8 on other systems, so the test needs one there.
+  skip_if(
+    .Platform$OS.type != "windows" && !isTRUE(l10n_info()[["UTF-8"]]),
+    "a non-UTF-8 locale cannot name the file"
+  )
+  root <- withr::local_tempdir()
+  dir <- file.path(root, "\u76ee\u5f55-\u65e5\u672c")
+  dir.create(dir)
+  path <- file.path(dir, "\u03a9mega-\u65e5\u672c.zip")
+  expect_true(file.copy(fixture("zip-one.zip"), path))
+  want <- archive_read(archive_open(read_bytes(fixture("zip-one.zip"))), "hello.txt")
+
+  # The R reader, over a path handle, against the same bytes from memory.
+  z <- archive_open(path)
+  expect_identical(archive_format(z), "zip")
+  expect_identical(archive_list(z)$name, "hello.txt")
+  expect_identical(archive_read(z, "hello.txt"), want)
+  # The C interface, through the registered table, which takes UTF-8.
+  got <- capi(path, "hello.txt")
+  expect_identical(got$status, "ZUAR_OK")
+  expect_identical(got$bytes, want)
+
+  # Written to such a path, and extracted under such a directory.
+  out <- file.path(dir, "\u03a9-written-\u65e5\u672c.zip")
+  src <- file.path(dir, "\u03a9-source.txt")
+  writeBin(want, src)
+  archive_write(out, src, names = "hello.txt")
+  expect_identical(archive_read(archive_open(out), "hello.txt"), want)
+  exdir <- file.path(dir, "\u03a9-out-\u65e5\u672c")
+  archive_extract(archive_open(path), exdir)
+  expect_identical(read_bytes(file.path(exdir, "hello.txt")), want)
+})

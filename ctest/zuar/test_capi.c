@@ -705,6 +705,69 @@ static void test_pull(void)
     }
 }
 
+/* zuar_archive_open_path() takes UTF-8 on every system (zuarchive.h,
+ * design section 5, 2026-12-03). A name outside any one code page opens,
+ * and reads the fixture's bytes; a path that is not well-formed UTF-8 is
+ * ZUAR_E_ARG, refused before anything is opened, so the answer is the same
+ * whether or not such a file could exist. */
+static void test_utf8_paths(void)
+{
+    /* "ctest-Ωmega-日本.zip", spelled in UTF-8 bytes. */
+    static const char name[] =
+        "ctest-\xce\xa9mega-\xe6\x97\xa5\xe6\x9c\xac.zip";
+    static const char *const bad[] = {
+        "ctest-\xff.zip",          /* a byte UTF-8 never uses */
+        "ctest-\xc0\xaf.zip",      /* an overlong "/" */
+        "ctest-\xed\xa0\x80.zip",  /* a surrogate, U+D800 */
+        "ctest-\xe6\x97.zip",      /* a sequence cut short */
+        "ctest-\xf4\x90\x80\x80.zip" /* past U+10FFFF */
+    };
+    zuar_archive *a;
+    unsigned char *zip, *bytes = NULL;
+    size_t n, len = 0, i;
+    FILE *f;
+
+    zip = slurp(ZIP_ONE, &n);
+    CHECK(zip != NULL);
+#if defined(_WIN32)
+    f = _wfopen(L"ctest-\x03a9mega-\x65e5\x672c.zip", L"wb");
+#else
+    f = fopen(name, "wb");
+#endif
+    CHECK(f != NULL);
+    if (f != NULL && zip != NULL) {
+        CHECK(fwrite(zip, 1, n, f) == n);
+        fclose(f);
+        a = NULL;
+        CHECK(zuar_archive_open_path(&a, name, ZUAR_FORMAT_NONE, NULL) ==
+              ZUAR_OK);
+        CHECK(a != NULL && zuar_archive_read(a, 0, &bytes, &len) == ZUAR_OK);
+        CHECK(len == sizeof HELLO_ZIP - 1 &&
+              memcmp(bytes, HELLO_ZIP, len) == 0);
+        zuar_archive_free_bytes(bytes);
+        zuar_archive_close(&a);
+    }
+#if defined(_WIN32)
+    _wremove(L"ctest-\x03a9mega-\x65e5\x672c.zip");
+#else
+    remove(name);
+#endif
+    free(zip);
+
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        a = (zuar_archive *)&a; /* not NULL: open must clear it */
+        CHECK(zuar_archive_open_path(&a, bad[i], ZUAR_FORMAT_NONE, NULL) ==
+              ZUAR_E_ARG);
+        CHECK(a == NULL);
+    }
+    /* Well-formed but absent: the path was accepted, the file is not
+     * there. */
+    a = NULL;
+    CHECK(zuar_archive_open_path(&a, "ctest-\xce\xa9-absent.zip",
+                                 ZUAR_FORMAT_NONE, NULL) == ZUAR_E_OPEN);
+    CHECK(a == NULL);
+}
+
 int main(void)
 {
     test_table();
@@ -715,6 +778,7 @@ int main(void)
     test_argument_refusals();
     test_formats();
     test_pull();
+    test_utf8_paths();
     printf("zuar_capi_test: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

@@ -13,6 +13,7 @@
 #endif
 
 #include "zuar_tar.h"
+#include "zuar_fs.h"
 #include "zuar_codec.h"
 
 #include <errno.h>
@@ -1139,7 +1140,7 @@ zuar_status zuar_tar_open(zuar_tar **out, const unsigned char *mem,
     if (path != NULL) {
         zuar_off end;
         errno = 0;
-        t->file = fopen(path, "rb");
+        t->file = zuar_fopen(path, "rb");
         if (t->file == NULL) {
             int nomem = errno == ENOMEM;
             free(t);

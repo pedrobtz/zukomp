@@ -87,6 +87,11 @@
   has been handed over. Several members may be open at once, and closing
   the archive first leaves them safe to close. This is how a parser that
   suspends between pieces, such as zuxlsx's, reads a worksheet.
+* Paths are UTF-8 for the C interface on every system, and on Windows
+  zuarchive opens, creates and extracts through the wide-character
+  functions, so a path outside the system code page works under R 4.1 too.
+  `zuar_archive_open_path()` refuses a path that is not valid UTF-8 with
+  `ZUAR_E_ARG`.
 * miniz is linked statically from zukomp's `libzukomp.a` (`LinkingTo:
   zukomp (>= 0.2.0)`); zukomp is not loaded at run time. The ZIP writer
   and the gzip, zstd and lz4 codecs (`zukomp_static_api()`) need zukomp's

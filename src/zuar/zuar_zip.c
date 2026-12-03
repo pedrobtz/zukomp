@@ -13,6 +13,7 @@
 #endif
 
 #include "zuar_zip.h"
+#include "zuar_fs.h"
 #include "zuar_codec.h"
 
 #include <errno.h>
@@ -545,7 +546,7 @@ zuar_status zuar_zip_open(zuar_zip **out, const unsigned char *mem,
     if (path != NULL) {
         zuar_off end;
         errno = 0;
-        z->file = fopen(path, "rb");
+        z->file = zuar_fopen(path, "rb");
         if (z->file == NULL) {
             /* fopen() allocates; a failed allocation is not a missing
              * file. */

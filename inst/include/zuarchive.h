@@ -159,11 +159,14 @@ zuar_status zuar_archive_open_mem(zuar_archive **out,
                                   const zuar_archive_limits *limits);
 
 /* The same for the file at path, which is opened here and held open, with
-   its descriptor, until zuar_archive_close(). path is passed to fopen() as
-   it is, so it is in the native encoding: on Windows that is UTF-8 from R
-   4.2 and a code page before it, where a UTF-8 path with characters outside
-   the code page does not open. ZUAR_E_ARG for path NULL; ZUAR_E_OPEN when
-   it cannot be opened. */
+   its descriptor, until zuar_archive_close(). path is UTF-8, on every
+   system, not the native encoding: on Windows it is converted to UTF-16
+   and opened with _wfopen(), so a name outside the ANSI code page opens
+   (under R 4.1 too, whose native encoding there is that code page);
+   elsewhere its bytes go to fopen() unchanged, which in a UTF-8 locale is
+   the same name. ZUAR_E_ARG for path NULL or not well-formed UTF-8 (RFC
+   3629), refused before anything is opened; ZUAR_E_OPEN when it cannot be
+   opened. */
 zuar_status zuar_archive_open_path(zuar_archive **out, const char *path,
                                    zuar_format format,
                                    const zuar_archive_limits *limits);

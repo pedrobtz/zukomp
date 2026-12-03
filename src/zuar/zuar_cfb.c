@@ -24,6 +24,7 @@
 #endif
 
 #include "zuar_cfb.h"
+#include "zuar_fs.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -753,7 +754,7 @@ zuar_status zuar_cfb_open(zuar_cfb **out, const unsigned char *mem,
     if (path != NULL) {
         zuar_off end;
         errno = 0;
-        c->file = fopen(path, "rb");
+        c->file = zuar_fopen(path, "rb");
         if (c->file == NULL) {
             /* fopen() allocates; a failed allocation is not a missing
              * file. */

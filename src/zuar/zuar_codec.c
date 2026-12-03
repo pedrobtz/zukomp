@@ -9,6 +9,7 @@
 #endif
 
 #include "zuar_codec.h"
+#include "zuar_fs.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -368,7 +369,7 @@ zuar_status zuar_outer_head(zuar_outer outer, const unsigned char *mem,
     if (path != NULL) {
         zuar_off end;
         errno = 0;
-        in.file = fopen(path, "rb");
+        in.file = zuar_fopen(path, "rb");
         if (in.file == NULL) {
             return errno == ENOMEM ? ZUAR_E_NOMEM : ZUAR_E_OPEN;
         }

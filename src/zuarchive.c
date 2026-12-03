@@ -39,6 +39,31 @@
  * the test probes below go through it. */
 #include "../inst/include/zuarchive-r.h"
 
+/* A path string for the core, under core/zuar_fs.h's rule: UTF-8 on
+ * Windows, where the core opens it through the wide functions, so a name
+ * outside the code page opens (R 4.1's native encoding there is the code
+ * page); the native encoding elsewhere, the bytes R's own file functions
+ * hand the file system (design section 5, 2026-12-03). It may allocate on
+ * R's heap: call it before anything outside R's heap is held. */
+static const char *core_path(SEXP s)
+{
+#if defined(_WIN32)
+    return Rf_translateCharUTF8(s);
+#else
+    return Rf_translateChar(s);
+#endif
+}
+
+/* The same path back as an R string, marked as what core_path() made. */
+static SEXP core_path_sexp(const char *path)
+{
+#if defined(_WIN32)
+    return Rf_ScalarString(Rf_mkCharCE(path, CE_UTF8));
+#else
+    return Rf_mkString(path);
+#endif
+}
+
 static SEXP handle_tag(void)
 {
     return Rf_install("zuarchive_handle");
@@ -96,7 +121,7 @@ SEXP zuarchive_detect(SEXP x)
     }
     if (TYPEOF(x) == STRSXP && XLENGTH(x) == 1 &&
         STRING_ELT(x, 0) != NA_STRING) {
-        const char *path = Rf_translateChar(STRING_ELT(x, 0));
+        const char *path = core_path(STRING_ELT(x, 0));
         st = zuar_detect_input(NULL, 0, path, &f);
         return status_format(st, f);
     }
@@ -129,7 +154,7 @@ SEXP zuarchive_open(SEXP src, SEXP format, SEXP sniffed, SEXP limits)
         source = ZUAR_SRC_PATH;
         /* Translated before anything is allocated outside R's heap: it may
          * allocate, and an error there must not leak the handle. */
-        path = Rf_translateChar(STRING_ELT(src, 0));
+        path = core_path(STRING_ELT(src, 0));
     } else {
         return Rf_ScalarInteger(ZUAR_E_ARG);
     }
@@ -201,7 +226,7 @@ SEXP zuarchive_handle_info(SEXP x)
                    Rf_mkString(h->source == ZUAR_SRC_MEM ? "raw" : "path"));
     SET_VECTOR_ELT(out, 1, Rf_ScalarInteger(h->format));
     if (h->source == ZUAR_SRC_PATH) {
-        SET_VECTOR_ELT(out, 2, Rf_mkString(h->path));
+        SET_VECTOR_ELT(out, 2, core_path_sexp(h->path));
         SET_VECTOR_ELT(out, 3, Rf_ScalarReal(NA_REAL));
     } else {
         SEXP raw = R_ExternalPtrProtected(x);
@@ -769,7 +794,7 @@ static SEXP write_body(void *data)
     R_xlen_t n = XLENGTH(c->names);
     uint64_t *sizes;
     size_t *lens;
-    const char *path = Rf_translateChar(STRING_ELT(c->path, 0));
+    const char *path = core_path(STRING_ELT(c->path, 0));
 
     sizes = (uint64_t *)R_alloc(n > 0 ? (size_t)n : 1, sizeof(uint64_t));
     lens = (size_t *)R_alloc(n > 0 ? (size_t)n : 1, sizeof(size_t));
@@ -782,7 +807,7 @@ static SEXP write_body(void *data)
     c->status = zuar_zipw_open(&c->w, path, c->zip64, check_interrupt, NULL);
     for (R_xlen_t i = 0; i < n && c->status == ZUAR_OK; i++) {
         SEXP name = VECTOR_ELT(c->names, i);
-        const char *src = Rf_translateChar(STRING_ELT(c->files, i));
+        const char *src = core_path(STRING_ELT(c->files, i));
         c->status = zuar_zipw_add(c->w, (const char *)RAW(name),
                                   (size_t)XLENGTH(name), src, sizes[i],
                                   REAL(c->mtimes)[i], c->deflate);
@@ -882,7 +907,7 @@ static void extract_cleanup(void *data, Rboolean jump)
         fclose(c->file);
         c->file = NULL;
         if (c->file_path != NULL) {
-            remove(c->file_path);
+            zuar_fs_remove(c->file_path);
         }
     }
     free(c->file_path);
@@ -950,7 +975,7 @@ static zuar_status extract_one(extract_call *c, R_xlen_t i,
         st = ZUAR_E_WRITE;
     }
     if (st != ZUAR_OK) {
-        remove(c->file_path);
+        zuar_fs_remove(c->file_path);
     }
     free(c->file_path);
     c->file_path = NULL;
@@ -985,7 +1010,7 @@ static SEXP extract_body(void *data)
 {
     extract_call *c = (extract_call *)data;
     R_xlen_t n = XLENGTH(c->index);
-    const char *root = Rf_translateChar(STRING_ELT(c->root, 0));
+    const char *root = core_path(STRING_ELT(c->root, 0));
     zuar_status st;
 
     st = reader_open(&c->zc, EXTRACTS);
@@ -1182,12 +1207,12 @@ static SEXP tar_write_body(void *data)
 {
     tar_write_call *c = (tar_write_call *)data;
     R_xlen_t n = XLENGTH(c->names);
-    const char *path = Rf_translateChar(STRING_ELT(c->path, 0));
+    const char *path = core_path(STRING_ELT(c->path, 0));
 
     c->status = zuar_tarw_open(&c->w, path, check_interrupt, NULL);
     for (R_xlen_t i = 0; i < n && c->status == ZUAR_OK; i++) {
         SEXP name = VECTOR_ELT(c->names, i);
-        const char *src = Rf_translateChar(STRING_ELT(c->files, i));
+        const char *src = core_path(STRING_ELT(c->files, i));
         c->status = zuar_tarw_add(c->w, (const char *)RAW(name),
                                   (size_t)XLENGTH(name), src,
                                   (uint64_t)REAL(c->sizes)[i],
@@ -1401,7 +1426,7 @@ static zuar_status capi_open(capi_call *c)
                                 (size_t)XLENGTH(c->src), ZUAR_FORMAT_NONE,
                                 &c->limits);
     }
-    return c->api->open_path(&c->a, Rf_translateChar(STRING_ELT(c->src, 0)),
+    return c->api->open_path(&c->a, Rf_translateCharUTF8(STRING_ELT(c->src, 0)),
                              ZUAR_FORMAT_NONE, &c->limits);
 }
 

@@ -50,6 +50,21 @@ local({
 })
 write_fixture(readBin(file.path(src, "one.zip"), "raw", 1e4), "zip-one.zip")
 
+# zip-window.zip: one DEFLATE member, window.txt, 12000 lines "line
+# 000001" to "line 012000" (144000 bytes), written by the zip package as
+# zip-one.zip is. Larger than tinfl's 32 KiB window several times over, so
+# the pull reader's pieces cross the ring's end (roadmap Stage 8); a seed
+# of fuzz.yaml's ZIP corpus for the same reason.
+local({
+  old <- setwd(src)
+  on.exit(setwd(old))
+  writeLines(sprintf("line %06d", 1:12000), "window.txt")
+  Sys.setFileTime("window.txt", as.POSIXct("2026-12-03 00:00:00", tz = "UTC"))
+  zip::zip("window.zip", "window.txt", mode = "mirror")
+})
+write_fixture(readBin(file.path(src, "window.zip"), "raw", 1e6),
+              "zip-window.zip")
+
 # tar-ustar.tar: written by R's own tar writer, which writes POSIX ustar
 # ("ustar\0" and version "00" at offset 257).
 local({

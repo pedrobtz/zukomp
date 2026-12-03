@@ -37,9 +37,13 @@ jobs:
       # came with Stage 5's tar tests (2026-12-02), and ran past the
       # 10-minute budget in zip-write once Stage 7's C-interface tests came
       # (2026-12-03: 523 s before zip-write, test-capi.R 109 s of it). The
-      # cost scales about as 1/step, so 1200 brings it near 450 s. Step 100
+      # cost scales about as 1/step, so 1200 brings it near 450 s (it took
+      # 392 s on Stage 7's last run). Stage 8's pull-reader differential,
+      # test-pull.R, takes about twice test-capi.R's time under gctorture
+      # (154 s against 81 s locally at 1200, 2026-12-03), which would bring
+      # the run near the budget; 1600 brings it back near 450 s. Step 100
       # (schedule, dispatch) is unchanged.
-      quick-step: 1200
+      quick-step: 1600
       # Step 20 needed about 4 h 25 min at Stage 5 (2026-12-03: cancelled
       # at 240 minutes inside zip-write), so the sensitive run is step 100.
       # Step 100 took 59 minutes for the whole job after Stage 6

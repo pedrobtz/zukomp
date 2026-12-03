@@ -5,8 +5,9 @@
  * miniz finds and walks the central directory (end of central directory
  * record, ZIP64 records and extra fields). Everything after that is here:
  * the limits of design section 6, the bounds and overlap checks, member
- * names, types and times, and the inflate loop, which hands each piece of
- * output to the caller as it is produced and checks the CRC-32 itself.
+ * names, types and times, and the member decoder (stored, DEFLATE through
+ * tinfl, Zstandard through zukomp), which the caller pulls from or which
+ * pushes each piece to a sink, and which checks the CRC-32 itself.
  *
  * A zuar_zip owns every resource it uses (its memory, the open FILE* of a
  * path, the inflate buffers), so zuar_zip_close() releases everything
@@ -76,6 +77,26 @@ zuar_status zuar_zip_check(const zuar_zip *z, size_t index);
  * seen every byte. */
 zuar_status zuar_zip_stream(zuar_zip *z, size_t index, size_t chunk,
                             zuar_sink sink, void *ctx, uint64_t *delivered);
+
+/* A member read by pulling (design section 5, decided 2026-12-03 in
+ * Stage 8): zuar_zip_member_open() runs zuar_zip_check() and reads the
+ * local header; zuar_zip_member_read() then fills buf with cap bytes, or
+ * fewer only at the member's end, once the member is known whole (decoded
+ * to exactly its declared size). The call that finds nothing more
+ * compares the CRC-32: ZUAR_OK with *got 0, or ZUAR_E_CRC, so every byte
+ * has been handed over before ZUAR_E_CRC, as in zuar_zip_stream(). A
+ * failure hands over nothing from the failing call and is returned again
+ * by every later call; after the end, ZUAR_OK with *got 0 again. A member
+ * owns its decoder and buffers, so several may be open on one reader; each
+ * must be freed before zuar_zip_close(). zuar_zip_stream() is a loop over
+ * it. */
+typedef struct zuar_zip_member zuar_zip_member;
+
+zuar_status zuar_zip_member_open(zuar_zip *z, size_t index,
+                                 zuar_zip_member **out);
+zuar_status zuar_zip_member_read(zuar_zip_member *m, unsigned char *buf,
+                                 size_t cap, size_t *got);
+void zuar_zip_member_free(zuar_zip_member *m);
 
 /* mz_version() from the linked miniz, and MZ_VERSION from the miniz.h this
  * file was compiled against: the two must agree, or the declarations do

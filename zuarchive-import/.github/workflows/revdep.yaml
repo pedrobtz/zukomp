@@ -1,0 +1,50 @@
+# zuarchive's consumers built against this checkout (roadmap Stage 8,
+# design section 11 criterion 4): r-actions' revdep.yml installs each
+# repository in tools/revdep/consumers.txt with this zuarchive over the
+# one its Remotes bring, and runs its testthat suite. Today that is zuxlsx,
+# which links libzuarchive.a and libzukomp.a.
+on:
+  # Only when what a consumer compiles or links changes: the public header,
+  # the core that libzuarchive.a archives, the build that makes and installs
+  # it, the consumer list and this file (the r-actions README's example; a
+  # consumer job has no documentation gate of its own, the paths are it).
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths:
+      - inst/include/**
+      - src/core/**
+      - src/Makevars.in
+      - src/install.libs.R
+      - configure
+      - configure.win
+      - DESCRIPTION
+      - tools/revdep/**
+      - .github/workflows/revdep.yaml
+  # Weekly: a consumer whose own branch moved on can break against
+  # zuarchive with no pull request here.
+  schedule:
+    - cron: "17 15 * * 6"
+  workflow_dispatch:
+
+name: revdep
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  revdep:
+    # The CI labels (shared ci rules): ci:docs, ci:minimal and
+    # skip-ci:revdep skip it on a pull request, full-ci never does.
+    if: >-
+      github.event_name != 'pull_request'
+      || contains(github.event.pull_request.labels.*.name, 'full-ci')
+      || !(contains(github.event.pull_request.labels.*.name, 'ci:docs')
+        || contains(github.event.pull_request.labels.*.name, 'ci:minimal')
+        || contains(github.event.pull_request.labels.*.name, 'skip-ci:revdep'))
+    uses: pedrobtz/r-actions/.github/workflows/revdep.yml@v1
+    permissions:
+      contents: read

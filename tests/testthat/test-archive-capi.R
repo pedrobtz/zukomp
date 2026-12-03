@@ -155,7 +155,7 @@ test_that("max_member binds the C interface at limit - 1, limit and limit + 1", 
       capi(bytes, case[[2]], mode = mode, chunk = 4096,
            limits = archive_limits(max_member = n))$status
     }
-    for (mode in c("read", "stream")) {
+    for (mode in c("read", "stream", "pull")) {
       expect_identical(at(size - 1, mode), "ZUAR_E_LIMIT_MEMBER",
                        info = c(case[[1]], mode))
       expect_identical(at(size, mode), "ZUAR_OK", info = c(case[[1]], mode))

@@ -1,0 +1,8 @@
+# Packages that link libzuarchive.a, checked against this checkout by
+# .github/workflows/revdep.yaml (r-actions revdep.yml): a GitHub
+# repository, then the ref to test.
+#
+# zuxlsx's zuarchive-backend branch (roadmap Stage 8) reads ZIP and
+# Compound Files through zuarchive; its pull request stays open until
+# zuarchive is on CRAN, then this line moves to zuxlsx's default branch.
+pedrobtz/zuxlsx zuarchive-backend

@@ -264,7 +264,7 @@ archive_extract <- function(x, exdir, members = NULL, links = FALSE) {
   out <- .Call(
     C_zuarchive_extract,
     z,
-    enc2native(dir),
+    dir,
     as.integer(take - 1L),
     lapply(names, function(n) charToRaw(enc2utf8(n))),
     lapply(rel, charToRaw),

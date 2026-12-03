@@ -181,7 +181,10 @@ archive_source <- function(x, call = sys.call(-1L)) {
       path = NA_character_, call = call
     )
   }
-  path <- enc2native(normalizePath(path.expand(x), mustWork = FALSE))
+  # Not enc2native(): on Windows under R 4.1 a name outside the code page
+  # would not survive it. The C glue hands the core UTF-8 there, the
+  # native encoding elsewhere (design section 5, 2026-12-03).
+  path <- normalizePath(path.expand(x), mustWork = FALSE)
   if (dir.exists(path)) {
     zuarchive_abort(
       "path",

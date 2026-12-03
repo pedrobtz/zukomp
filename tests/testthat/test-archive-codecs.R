@@ -290,3 +290,20 @@ test_that("a method 93 member that decodes past, or short of, its declared size 
   # stored.
   expect_error(archive_read(archive_open(hostile("zstd.zip")), "data.bin"), class = "zuarchive_error_malformed")
 })
+
+test_that("zstd frames that claim a large window around nothing are an empty tar, as zstd -d reads them", {
+  # fuzz/zstd-window-*.tar.zst, found by tools/fuzz/tar.c on #36: two
+  # empty frames, the first claiming a 40 MiB window. libzstd's default
+  # ceiling (2^27) admits it and zstd -d writes nothing; the reader agrees,
+  # under a max_total far below the window too, since nothing is decoded.
+  # Nothing decoded holds no ustar magic, so the format is given.
+  f <- fixture("fuzz/zstd-window-3f7e9df6.tar.zst")
+  for (limits in list(archive_limits(), archive_limits(max_total = 1))) {
+    z <- archive_open(f, format = "tar", limits = limits)
+    expect_identical(nrow(archive_list(z)), 0L)
+  }
+  exe <- system_tool("zstd")
+  out <- withr::local_tempfile()
+  expect_identical(system2(exe, c("-d", "-q", "-c", shQuote(f)), stdout = out), 0L)
+  expect_identical(file.size(out), 0)
+})

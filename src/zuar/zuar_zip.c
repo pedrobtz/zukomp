@@ -13,6 +13,7 @@
 #endif
 
 #include "zuar_zip.h"
+#include "zuar_fs.h"
 #include "zuar_codec.h"
 
 #include <errno.h>
@@ -62,15 +63,12 @@ struct zuar_zip {
     zuar_limits limits;
     size_t n;
     zuar_zip_entry *entries;
-    /* The stream's buffers, kept here so zuar_zip_close() frees them
-     * whether or not a stream returned. */
-    tinfl_decompressor *inflator;
-    unsigned char *inbuf;   /* IO_BUF bytes */
-    unsigned char *dict;    /* TINFL_LZ_DICT_SIZE bytes */
-    unsigned char *chunk;   /* chunk_cap bytes */
+    /* The push stream's buffer and member, kept here so zuar_zip_close()
+     * frees them whether or not a stream returned (a sink that leaves by
+     * a jump leaves them here). */
+    unsigned char *chunk; /* chunk_cap bytes */
     size_t chunk_cap;
-    zuar_dstream *dstream;  /* a method 93 member's decoder, while it reads:
-                               a sink that leaves by a jump leaves it here */
+    zuar_zip_member *push;
 };
 
 static uint32_t le16(const unsigned char *p)
@@ -548,7 +546,7 @@ zuar_status zuar_zip_open(zuar_zip **out, const unsigned char *mem,
     if (path != NULL) {
         zuar_off end;
         errno = 0;
-        z->file = fopen(path, "rb");
+        z->file = zuar_fopen(path, "rb");
         if (z->file == NULL) {
             /* fopen() allocates; a failed allocation is not a missing
              * file. */
@@ -592,13 +590,10 @@ void zuar_zip_close(zuar_zip *z)
         }
         free(z->entries);
     }
-    zuar_dstream_free(z->dstream);
+    zuar_zip_member_free(z->push);
     if (z->file != NULL) {
         fclose(z->file);
     }
-    free(z->inflator);
-    free(z->inbuf);
-    free(z->dict);
     free(z->chunk);
     free(z);
 }
@@ -665,142 +660,36 @@ zuar_status zuar_zip_check(const zuar_zip *z, size_t index)
     return ZUAR_OK;
 }
 
-/* ---- stream ----------------------------------------------------------- */
+/* ---- members: the pull reader ------------------------------------------ */
 
-/* The pieces handed to the sink. With a chunk, every piece but the last
- * is exactly chunk bytes, and the last, short one is handed over by
- * out_flush() only once the member is known to be whole. The buffer holds
- * cap bytes: chunk, or the member's declared size when that is smaller,
- * in which case it never fills to a whole chunk and holds the member until
- * out_flush(). */
-typedef struct {
-    zuar_sink sink;
-    void *ctx;
-    unsigned char *buf; /* NULL when each piece goes straight to the sink */
-    size_t chunk, cap, len;
-    uint64_t delivered;
-} out_queue;
-
-static zuar_status out_put(out_queue *q, const unsigned char *p, size_t n)
-{
-    if (q->buf == NULL) {
-        if (n > 0 && q->sink(q->ctx, p, n) != 0) {
-            return ZUAR_E_SINK;
-        }
-        q->delivered += n;
-        return ZUAR_OK;
-    }
-    while (n > 0) {
-        size_t k = q->cap - q->len < n ? q->cap - q->len : n;
-        if (k == 0) {
-            /* More than the declared size: the callers refuse that before
-             * it gets here, but never write past the buffer. */
-            return ZUAR_E_MALFORMED;
-        }
-        memcpy(q->buf + q->len, p, k);
-        q->len += k;
-        p += k;
-        n -= k;
-        if (q->len == q->chunk) {
-            if (q->sink(q->ctx, q->buf, q->len) != 0) {
-                return ZUAR_E_SINK;
-            }
-            q->delivered += q->len;
-            q->len = 0;
-        }
-    }
-    return ZUAR_OK;
-}
-
-static int out_flush(out_queue *q)
-{
-    if (q->buf != NULL && q->len > 0) {
-        if (q->sink(q->ctx, q->buf, q->len) != 0) {
-            return 1;
-        }
-        q->delivered += q->len;
-        q->len = 0;
-    }
-    return 0;
-}
-
-static zuar_status copy_stored(zuar_zip *z, uint64_t ofs, uint64_t n,
-                               out_queue *q, uint32_t *crc, uint64_t *total)
-{
-    while (n > 0) {
-        size_t k = n < IO_BUF ? (size_t)n : IO_BUF;
-        if (read_at(z, ofs, z->inbuf, k) != k) {
-            return short_read(z);
-        }
-        zuar_status st;
-        *crc = (uint32_t)mz_crc32(*crc, z->inbuf, k);
-        *total += k;
-        if ((st = out_put(q, z->inbuf, k)) != ZUAR_OK) {
-            return st;
-        }
-        ofs += k;
-        n -= k;
-    }
-    return ZUAR_OK;
-}
-
-/* Raw DEFLATE (RFC 1951) through tinfl, into a TINFL_LZ_DICT_SIZE ring
- * buffer, each piece of output passed on before the ring wraps over it.
- * Output past the declared size is refused before it is passed on. */
-static zuar_status inflate_member(zuar_zip *z, uint64_t ofs, uint64_t n,
-                                  uint64_t size, out_queue *q, uint32_t *crc,
-                                  uint64_t *total)
-{
-    size_t in_avail = 0, in_pos = 0, dict_pos = 0;
-
-    tinfl_init(z->inflator);
-    for (;;) {
-        size_t in_n, out_n;
-        tinfl_status status;
-
-        if (in_avail == 0 && n > 0) {
-            size_t k = n < IO_BUF ? (size_t)n : IO_BUF;
-            if (read_at(z, ofs, z->inbuf, k) != k) {
-                return short_read(z);
-            }
-            ofs += k;
-            n -= k;
-            in_avail = k;
-            in_pos = 0;
-        }
-        in_n = in_avail;
-        out_n = TINFL_LZ_DICT_SIZE - dict_pos;
-        status = tinfl_decompress(z->inflator, z->inbuf + in_pos, &in_n,
-                                  z->dict, z->dict + dict_pos, &out_n,
-                                  n > 0 ? TINFL_FLAG_HAS_MORE_INPUT : 0);
-        in_pos += in_n;
-        in_avail -= in_n;
-        if (out_n > 0) {
-            zuar_status st;
-            if (out_n > size - *total) {
-                return ZUAR_E_MALFORMED;
-            }
-            *crc = (uint32_t)mz_crc32(*crc, z->dict + dict_pos, out_n);
-            *total += out_n;
-            if ((st = out_put(q, z->dict + dict_pos, out_n)) != ZUAR_OK) {
-                return st;
-            }
-            dict_pos = (dict_pos + out_n) & (TINFL_LZ_DICT_SIZE - 1);
-        }
-        if (status == TINFL_STATUS_DONE) {
-            return ZUAR_OK;
-        }
-        /* Corrupt data, or input that ran out before the final block
-         * (TINFL_STATUS_FAILED_CANNOT_MAKE_PROGRESS once nothing more is
-         * coming). */
-        if (status < 0) {
-            return ZUAR_E_MALFORMED;
-        }
-        if (in_n == 0 && out_n == 0 && in_avail == 0 && n == 0) {
-            return ZUAR_E_MALFORMED;
-        }
-    }
-}
+/* One member being read, its decoder's state kept between calls, so the
+ * caller pulls bytes when it wants them (xlsxio suspends Expat after each
+ * row and asks for more later). The push stream below is a loop over it:
+ * one decoder, two ways in. Every buffer is the member's own, so several
+ * members of one archive may be open and read in turn. */
+struct zuar_zip_member {
+    zuar_zip *z;
+    size_t index;
+    uint64_t ofs;      /* the next compressed byte */
+    uint64_t left;     /* compressed bytes not yet read */
+    uint64_t total;    /* bytes decoded */
+    uint32_t crc;      /* CRC-32 of those bytes */
+    int decoded;       /* the decoder has ended */
+    int at_end;        /* ended and every byte handed over: verdict known */
+    int ended;         /* the verdict has been returned */
+    zuar_status err;   /* a failure, returned again by every later call */
+    zuar_status broken; /* DEFLATE failed after yielding the pending bytes */
+    zuar_status verdict;
+    /* DEFLATE: tinfl into a TINFL_LZ_DICT_SIZE ring; output not yet
+     * handed over is dict[pend_ofs, pend_ofs + pend_len). */
+    tinfl_decompressor *inflator;
+    unsigned char *inbuf; /* IO_BUF bytes of compressed input */
+    size_t in_pos, in_avail;
+    unsigned char *dict;
+    size_t dict_pos, pend_ofs, pend_len;
+    /* Zstandard (method 93), through zukomp. */
+    zuar_dstream *ds;
+};
 
 /* zuar_read_fn over the archive, for the zstd decoder. */
 static zuar_status zip_input(void *ctx, uint64_t ofs, unsigned char *dst,
@@ -810,97 +699,31 @@ static zuar_status zip_input(void *ctx, uint64_t ofs, unsigned char *dst,
     return read_at(z, ofs, dst, n) == n ? ZUAR_OK : short_read(z);
 }
 
-/* Zstandard (APPNOTE.TXT 4.4.5 method 93; RFC 8878) through zukomp: one or
- * more frames filling the member's compressed bytes exactly. The decoder
- * stops one byte past the declared size, which is refused before it is
- * passed on, as for DEFLATE. */
-static zuar_status zstd_member(zuar_zip *z, uint64_t ofs, uint64_t n,
-                               uint64_t size, out_queue *q, uint32_t *crc,
-                               uint64_t *total)
+void zuar_zip_member_free(zuar_zip_member *m)
 {
-    zuar_dstream_bounds bounds;
-    zuar_dstream *d = NULL;
-    zuar_status st;
-
-    bounds.cap = size;
-    bounds.cap_status = ZUAR_E_MALFORMED;
-    bounds.max_ratio = 0;
-    /* A cap of 0 is none: the check against the size below covers an
-     * empty member. */
-    st = zuar_dstream_new(&d, ZUAR_CODEC_ZIP_ZSTD, zip_input, z, ofs, n,
-                          &bounds);
-    if (st != ZUAR_OK) {
-        return st;
+    if (m == NULL) {
+        return;
     }
-    z->dstream = d;
-    for (;;) {
-        size_t got;
-        st = zuar_dstream_read(d, z->dict, TINFL_LZ_DICT_SIZE, &got);
-        if (st != ZUAR_OK) {
-            break;
-        }
-        if (got > size - *total) {
-            st = ZUAR_E_MALFORMED;
-            break;
-        }
-        if (got > 0) {
-            *crc = (uint32_t)mz_crc32(*crc, z->dict, got);
-            *total += got;
-            if ((st = out_put(q, z->dict, got)) != ZUAR_OK) {
-                break;
-            }
-        }
-        if (got < TINFL_LZ_DICT_SIZE) {
-            break;
-        }
-    }
-    z->dstream = NULL;
-    zuar_dstream_free(d);
-    /* A frame's own content checksum that fails is corrupt data: _crc
-     * stays the ZIP's CRC-32, which is checked after every byte has been
-     * handed over, and the failing frame's last bytes never are. */
-    return st == ZUAR_E_CRC ? ZUAR_E_MALFORMED : st;
+    zuar_dstream_free(m->ds);
+    free(m->inflator);
+    free(m->inbuf);
+    free(m->dict);
+    free(m);
 }
 
-static zuar_status stream_buffers(zuar_zip *z, size_t cap)
-{
-    if (z->inbuf == NULL && (z->inbuf = malloc(IO_BUF)) == NULL) {
-        return ZUAR_E_NOMEM;
-    }
-    if (z->dict == NULL &&
-        (z->dict = malloc(TINFL_LZ_DICT_SIZE)) == NULL) {
-        return ZUAR_E_NOMEM;
-    }
-    if (z->inflator == NULL &&
-        (z->inflator = malloc(sizeof *z->inflator)) == NULL) {
-        return ZUAR_E_NOMEM;
-    }
-    if (cap > z->chunk_cap) {
-        unsigned char *p = malloc(cap);
-        if (p == NULL) {
-            return ZUAR_E_NOMEM;
-        }
-        free(z->chunk);
-        z->chunk = p;
-        z->chunk_cap = cap;
-    }
-    return ZUAR_OK;
-}
-
-zuar_status zuar_zip_stream(zuar_zip *z, size_t index, size_t chunk,
-                            zuar_sink sink, void *ctx, uint64_t *delivered)
+zuar_status zuar_zip_member_open(zuar_zip *z, size_t index,
+                                 zuar_zip_member **out)
 {
     unsigned char local[LOCAL_SIZE];
     const zuar_zip_entry *e;
-    out_queue q;
-    uint64_t data_ofs, total = 0;
-    uint32_t crc = 0;
+    zuar_zip_member *m;
+    uint64_t data_ofs;
     zuar_status st;
 
-    if (delivered != NULL) {
-        *delivered = 0;
+    if (out != NULL) {
+        *out = NULL;
     }
-    if (z == NULL || sink == NULL || delivered == NULL || index >= z->n) {
+    if (z == NULL || out == NULL || index >= z->n) {
         return ZUAR_E_ARG;
     }
     st = zuar_zip_check(z, index);
@@ -923,44 +746,317 @@ zuar_status zuar_zip_stream(zuar_zip *z, size_t index, size_t chunk,
         return ZUAR_E_MALFORMED;
     }
 
-    memset(&q, 0, sizeof q);
-    q.sink = sink;
-    q.ctx = ctx;
-    if (chunk > 0) {
-        q.chunk = chunk;
-        q.cap = (uint64_t)chunk < e->size ? chunk : (size_t)e->size;
-        if (q.cap == 0) {
-            q.cap = 1;
+    m = calloc(1, sizeof *m);
+    if (m == NULL) {
+        return ZUAR_E_NOMEM;
+    }
+    m->z = z;
+    m->index = index;
+    m->ofs = data_ofs;
+    m->left = e->compressed;
+    if (e->method == METHOD_DEFLATE) {
+        m->inflator = malloc(sizeof *m->inflator);
+        m->inbuf = malloc(IO_BUF);
+        m->dict = malloc(TINFL_LZ_DICT_SIZE);
+        if (m->inflator == NULL || m->inbuf == NULL || m->dict == NULL) {
+            zuar_zip_member_free(m);
+            return ZUAR_E_NOMEM;
+        }
+        tinfl_init(m->inflator);
+    } else if (e->method == METHOD_ZSTD) {
+        /* The decoder stops one byte past the declared size, which is
+         * refused before it is handed over, as for DEFLATE. A cap of 0 is
+         * none: the check against the size at the end covers an empty
+         * member. */
+        zuar_dstream_bounds bounds;
+        /* Decoded a window at a time into dict, whatever the caller's
+         * piece size (see step()). */
+        m->dict = malloc(TINFL_LZ_DICT_SIZE);
+        if (m->dict == NULL) {
+            zuar_zip_member_free(m);
+            return ZUAR_E_NOMEM;
+        }
+        bounds.cap = e->size;
+        bounds.cap_status = ZUAR_E_MALFORMED;
+        bounds.max_ratio = 0;
+        st = zuar_dstream_new(&m->ds, ZUAR_CODEC_ZIP_ZSTD, zip_input, z,
+                              data_ofs, e->compressed, &bounds);
+        if (st != ZUAR_OK) {
+            zuar_zip_member_free(m);
+            return st;
         }
     }
-    st = stream_buffers(z, q.cap);
-    if (st == ZUAR_OK) {
-        q.buf = chunk > 0 ? z->chunk : NULL;
-        if (e->method == METHOD_STORED) {
-            st = copy_stored(z, data_ofs, e->compressed, &q, &crc, &total);
-        } else if (e->method == METHOD_ZSTD) {
-            st = zstd_member(z, data_ofs, e->compressed, e->size, &q, &crc,
-                             &total);
+    *out = m;
+    return ZUAR_OK;
+}
+
+/* Bytes the decoder produced, before they are kept: output past the
+ * declared size is refused before any of it is handed over. */
+static zuar_status take(zuar_zip_member *m, const unsigned char *p, size_t n)
+{
+    if (n > m->z->entries[m->index].size - m->total) {
+        return ZUAR_E_MALFORMED;
+    }
+    m->crc = (uint32_t)mz_crc32(m->crc, p, n);
+    m->total += n;
+    return ZUAR_OK;
+}
+
+/* One step of the decoder. Stored and Zstandard write into dst[0..cap)
+ * and set *k; DEFLATE leaves its output pending in the ring (*k 0). */
+static zuar_status step(zuar_zip_member *m, unsigned char *dst, size_t cap,
+                        size_t *k)
+{
+    zuar_zip *z = m->z;
+    uint16_t method = z->entries[m->index].method;
+    zuar_status st;
+
+    *k = 0;
+    if (method == METHOD_STORED) {
+        size_t n = m->left < IO_BUF ? (size_t)m->left : IO_BUF;
+        if (n > cap) {
+            n = cap;
+        }
+        if (n > 0) {
+            if (read_at(z, m->ofs, dst, n) != n) {
+                return short_read(z);
+            }
+            if ((st = take(m, dst, n)) != ZUAR_OK) {
+                return st;
+            }
+            m->ofs += n;
+            m->left -= n;
+        }
+        m->decoded = m->left == 0;
+        *k = n;
+        return ZUAR_OK;
+    }
+    if (method == METHOD_ZSTD) {
+        /* A window of TINFL_LZ_DICT_SIZE bytes at a time into dict, handed
+         * out from there (pend), never the caller's piece size: the
+         * decoder's failing call discards what it wrote, so decoding in
+         * the caller's pieces would hand over more of a damaged member in
+         * small pieces than in large ones. In windows, what is handed over
+         * before a failure is the same whatever the pieces (design section
+         * 5's chunking rule), as zuar_zip_stream() did before the pull
+         * reader. Found by tools/fuzz/zip.c (fuzz/zstd-cut-*.zip). */
+        size_t got;
+        (void)dst;
+        (void)cap;
+        st = zuar_dstream_read(m->ds, m->dict, TINFL_LZ_DICT_SIZE, &got);
+        /* A frame's own content checksum that fails is corrupt data: _crc
+         * stays the ZIP's CRC-32, checked after every byte has been handed
+         * over. */
+        if (st != ZUAR_OK) {
+            return st == ZUAR_E_CRC ? ZUAR_E_MALFORMED : st;
+        }
+        if ((st = take(m, m->dict, got)) != ZUAR_OK) {
+            return st;
+        }
+        m->pend_ofs = 0;
+        m->pend_len = got;
+        m->decoded = got < TINFL_LZ_DICT_SIZE;
+        return ZUAR_OK;
+    }
+    /* Raw DEFLATE (RFC 1951) through tinfl. */
+    if (m->broken != ZUAR_OK) {
+        return m->broken;
+    }
+    {
+        size_t in_n, out_n;
+        tinfl_status status;
+
+        if (m->in_avail == 0 && m->left > 0) {
+            size_t n = m->left < IO_BUF ? (size_t)m->left : IO_BUF;
+            if (read_at(z, m->ofs, m->inbuf, n) != n) {
+                return short_read(z);
+            }
+            m->ofs += n;
+            m->left -= n;
+            m->in_avail = n;
+            m->in_pos = 0;
+        }
+        in_n = m->in_avail;
+        out_n = TINFL_LZ_DICT_SIZE - m->dict_pos;
+        status = tinfl_decompress(m->inflator, m->inbuf + m->in_pos, &in_n,
+                                  m->dict, m->dict + m->dict_pos, &out_n,
+                                  m->left > 0 ? TINFL_FLAG_HAS_MORE_INPUT
+                                              : 0);
+        m->in_pos += in_n;
+        m->in_avail -= in_n;
+        if (out_n > 0) {
+            if ((st = take(m, m->dict + m->dict_pos, out_n)) != ZUAR_OK) {
+                return st;
+            }
+            m->pend_ofs = m->dict_pos;
+            m->pend_len = out_n;
+            m->dict_pos = (m->dict_pos + out_n) & (TINFL_LZ_DICT_SIZE - 1);
+        }
+        if (status == TINFL_STATUS_DONE) {
+            m->decoded = 1;
+            return ZUAR_OK;
+        }
+        /* Corrupt data, or input that ran out before the final block
+         * (TINFL_STATUS_FAILED_CANNOT_MAKE_PROGRESS once nothing more is
+         * coming). The output of this step, good bytes before the damage,
+         * is still handed over first, as the push stream always did: the
+         * failure waits for the next step. */
+        if (status < 0 ||
+            (in_n == 0 && out_n == 0 && m->in_avail == 0 && m->left == 0)) {
+            m->broken = ZUAR_E_MALFORMED;
+        }
+        return ZUAR_OK;
+    }
+}
+
+/* The pull: with fill, cap bytes unless the member ends first; without,
+ * the first bytes the decoder yields (the push stream's chunk 0). A short
+ * read with fill comes only once the member is known whole (decoded, and
+ * exactly its declared size). The CRC-32 is compared once every byte has
+ * been handed over, on the call that then finds nothing more: it returns
+ * ZUAR_OK with *got 0, or ZUAR_E_CRC. A failure discards the bytes of the
+ * failing call (*got 0) and is returned again by every later call. */
+static zuar_status pull(zuar_zip_member *m, unsigned char *buf, size_t cap,
+                        size_t *got, int fill)
+{
+    size_t n = 0, k;
+    zuar_status st = ZUAR_OK;
+
+    *got = 0;
+    if (m->err != ZUAR_OK) {
+        return m->err;
+    }
+    if (m->ended) {
+        return ZUAR_OK;
+    }
+    while (n < cap && !m->at_end) {
+        if (m->pend_len > 0) {
+            k = m->pend_len < cap - n ? m->pend_len : cap - n;
+            memcpy(buf + n, m->dict + m->pend_ofs, k);
+            m->pend_ofs += k;
+            m->pend_len -= k;
+            n += k;
+        } else if (m->decoded) {
+            if (m->total != m->z->entries[m->index].size) {
+                st = ZUAR_E_MALFORMED;
+                break;
+            }
+            m->at_end = 1;
+            m->verdict = m->crc == m->z->entries[m->index].crc ? ZUAR_OK
+                                                                : ZUAR_E_CRC;
+            break;
         } else {
-            st = inflate_member(z, data_ofs, e->compressed, e->size, &q,
-                                &crc, &total);
+            if ((st = step(m, buf + n, cap - n, &k)) != ZUAR_OK) {
+                break;
+            }
+            n += k;
+        }
+        if (!fill && n > 0) {
+            break;
         }
     }
-    /* A member that ends short of its declared size, or is refused once
-     * it reaches it, is refused before the last, short chunk is handed
-     * over: only a complete member ends in a short chunk. A member smaller
-     * than the chunk is all one short chunk, held until here. */
-    if (st == ZUAR_OK && total != e->size) {
-        st = ZUAR_E_MALFORMED;
+    if (st != ZUAR_OK) {
+        m->err = st;
+        return st;
     }
-    if (st == ZUAR_OK && out_flush(&q)) {
-        st = ZUAR_E_SINK;
+    if (n == 0 && m->at_end) {
+        m->ended = 1;
+        m->err = m->verdict;
+        return m->verdict;
     }
-    *delivered = q.delivered;
+    *got = n;
+    return ZUAR_OK;
+}
+
+zuar_status zuar_zip_member_read(zuar_zip_member *m, unsigned char *buf,
+                                 size_t cap, size_t *got)
+{
+    if (got != NULL) {
+        *got = 0;
+    }
+    if (m == NULL || buf == NULL || cap == 0 || got == NULL) {
+        return ZUAR_E_ARG;
+    }
+    return pull(m, buf, cap, got, 1);
+}
+
+/* ---- stream ----------------------------------------------------------- */
+
+zuar_status zuar_zip_stream(zuar_zip *z, size_t index, size_t chunk,
+                            zuar_sink sink, void *ctx, uint64_t *delivered)
+{
+    zuar_zip_member *m;
+    uint64_t size;
+    size_t cap;
+    zuar_status st;
+
+    if (delivered != NULL) {
+        *delivered = 0;
+    }
+    if (z == NULL || sink == NULL || delivered == NULL || index >= z->n) {
+        return ZUAR_E_ARG;
+    }
+    /* A member a sink left by a jump is freed here or at close. */
+    zuar_zip_member_free(z->push);
+    z->push = NULL;
+    st = zuar_zip_member_open(z, index, &m);
     if (st != ZUAR_OK) {
         return st;
     }
-    return crc == e->crc ? ZUAR_OK : ZUAR_E_CRC;
+    z->push = m;
+    size = z->entries[index].size;
+    /* Pieces of exactly chunk bytes, or of the reader's choosing (as the
+     * decoder yields them) when chunk is 0. A member smaller than the
+     * chunk is one short piece. */
+    cap = chunk == 0 ? IO_BUF
+          : (uint64_t)chunk < size ? chunk
+          : size > 0 ? (size_t)size : 1;
+    if (cap > z->chunk_cap) {
+        unsigned char *p = malloc(cap);
+        if (p == NULL) {
+            st = ZUAR_E_NOMEM;
+            goto done;
+        }
+        free(z->chunk);
+        z->chunk = p;
+        z->chunk_cap = cap;
+    }
+    for (;;) {
+        size_t got;
+        st = pull(m, z->chunk, cap, &got, chunk > 0);
+        if (st != ZUAR_OK || got == 0) {
+            break;
+        }
+        if (chunk > 0 && got < chunk) {
+            /* The last, short piece is handed over only once the member
+             * is whole: a CRC-32 that fails still hands it over, as every
+             * byte is handed over before ZUAR_E_CRC. */
+            unsigned char one[1];
+            size_t more;
+            st = pull(m, one, 1, &more, 1);
+            if (st == ZUAR_OK && more > 0) {
+                st = ZUAR_E_MALFORMED; /* pull() refuses this first */
+            }
+            if (st != ZUAR_OK && st != ZUAR_E_CRC) {
+                break;
+            }
+            if (sink(ctx, z->chunk, got) != 0) {
+                st = ZUAR_E_SINK;
+                break;
+            }
+            *delivered += got;
+            break;
+        }
+        if (sink(ctx, z->chunk, got) != 0) {
+            st = ZUAR_E_SINK;
+            break;
+        }
+        *delivered += got;
+    }
+done:
+    z->push = NULL;
+    zuar_zip_member_free(m);
+    return st;
 }
 
 const char *zuar_zip_miniz_version(void)

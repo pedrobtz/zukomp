@@ -288,7 +288,15 @@ static int is_compressed(const uint8_t *data, size_t size)
 /* zukomp's decoder for codec over the whole input in one buffer, members
  * and frames concatenated and nothing after, into *out: 1 when it decodes
  * whole within cap bytes. Not zuar_codec.c's stepping: one call per
- * output buffer, the input given at once with ZU_FINISH. */
+ * output buffer, the input given at once with ZU_FINISH.
+ *
+ * With no max_output, as the reader's decoder has none (zuar_codec.c):
+ * the cap is the buffer's, checked here. zukomp's max_output also lowers
+ * the zstd window it accepts to about that size (8 MiB at least), where
+ * the reader, like zstd -d, accepts libzstd's default of 128 MiB, so
+ * a frame claiming a 40 MiB window around no content decoded here as
+ * refused and there as an empty tar (fuzz/zstd-window-*.tar.zst, found
+ * on #36): the oracle, not the reader, was stricter than zstd. */
 static int decode_whole(zuar_outer outer, const uint8_t *data, size_t size,
                         size_t cap, unsigned char **out, size_t *out_n)
 {
@@ -308,7 +316,7 @@ static int decode_whole(zuar_outer outer, const uint8_t *data, size_t size,
               : outer == ZUAR_OUTER_ZSTD ? ZU_CODEC_ZSTD
                                          : ZU_CODEC_LZ4_FRAME;
     o.flags = ZU_DEC_CONCAT_MEMBERS | ZU_DEC_REJECT_TRAILING;
-    o.max_output = (uint64_t)cap + 1;
+    o.max_output = 0;
     if (api->decoder_new(&d, &o) != ZU_OK) {
         free(buf);
         return 0;
@@ -320,8 +328,9 @@ static int decode_whole(zuar_outer outer, const uint8_t *data, size_t size,
     b.dst_size = cap + 1;
     do {
         st = api->decoder_process(d, &b, ZU_FINISH);
-    } while (st == ZU_OK || st == ZU_NEED_OUTPUT ||
-             (st == ZU_NEED_INPUT && b.src_pos < b.src_size));
+    } while (b.dst_pos < b.dst_size &&
+             (st == ZU_OK || st == ZU_NEED_OUTPUT ||
+              (st == ZU_NEED_INPUT && b.src_pos < b.src_size)));
     api->decoder_free(d);
     if (st != ZU_STREAM_END || b.dst_pos > cap) {
         free(buf);

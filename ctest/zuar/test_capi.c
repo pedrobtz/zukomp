@@ -6,6 +6,7 @@
  * here, from tests/testthat/fixtures/PROVENANCE). Exit status 0 when every
  * check passes. Run from ctest/ (make -C ctest), so the fixtures are at
  * ../tests/testthat/fixtures. */
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,6 +30,12 @@ static int checks = 0;
 #define ZIP_ONE FIXTURES "zip-one.zip" /* hello.txt, HELLO_ZIP */
 #define CFB_V3 FIXTURES "cfb/v3-tree.cfb"
 #define TAR_USTAR FIXTURES "tar-ustar.tar" /* hello.txt, as ZIP_ONE */
+#define ZIP_WINDOW FIXTURES "zip-window.zip" /* window.txt, 144000 */
+#define ZIP_BAD_CRC FIXTURES "hostile/bad-crc.zip"        /* a.txt, 26 */
+#define ZIP_CUT FIXTURES "hostile/truncated-deflate.zip"  /* cut.txt */
+#define ZIP_ZSTD FIXTURES "codecs/zstd.zip" /* text.txt 8100, random.bin */
+#define ZIP_ZSTD_STORED FIXTURES "codecs/zstd-stored.zip" /* the same */
+#define TAR_GZ FIXTURES "codecs/gnu.tar.gz" /* tree/data.bin 1500 */
 
 static const char HELLO_ZIP[] = "zuarchive fixture\n";
 
@@ -423,6 +430,344 @@ static void test_formats(void)
     zuar_archive_close(&a);
 }
 
+/* ---- the pull reader (roadmap Stage 8) --------------------------------- */
+
+/* Pulls member index of a whole in pieces of cap, into out (out_cap
+ * bytes): the status that ended it, the bytes in *len, and the reads that
+ * returned fewer than cap bytes but more than 0 before the last one in
+ * *ragged. */
+static zuar_status pull_all(zuar_archive *a, size_t index, size_t cap,
+                            unsigned char *out, size_t out_cap, size_t *len,
+                            int *ragged)
+{
+    zuar_member *m = NULL;
+    unsigned char *piece;
+    zuar_status st;
+    int short_seen = 0;
+
+    *len = 0;
+    *ragged = 0;
+    st = zuar_archive_member_open(a, index, &m);
+    if (st != ZUAR_OK) {
+        CHECK(m == NULL);
+        return st;
+    }
+    piece = malloc(cap);
+    CHECK(piece != NULL);
+    if (piece == NULL) {
+        zuar_member_close(&m);
+        return ZUAR_E_NOMEM;
+    }
+    for (;;) {
+        size_t got = 99;
+        st = zuar_member_read(m, piece, cap, &got);
+        if (st != ZUAR_OK) {
+            CHECK(got == 0);
+            break;
+        }
+        CHECK(got <= cap);
+        if (got == 0) {
+            break;
+        }
+        if (short_seen) {
+            *ragged = 1;
+        }
+        if (got < cap) {
+            short_seen = 1;
+        }
+        if (got > out_cap - *len) {
+            st = ZUAR_E_ARG;
+            break;
+        }
+        memcpy(out + *len, piece, got);
+        *len += got;
+    }
+    free(piece);
+    zuar_member_close(&m);
+    CHECK(m == NULL);
+    return st;
+}
+
+static zuar_status open_file(zuar_archive **a, const char *path,
+                             unsigned char **bytes)
+{
+    size_t n = 0;
+    *bytes = slurp(path, &n);
+    CHECK(*bytes != NULL);
+    return zuar_archive_open_mem(a, *bytes, n, ZUAR_FORMAT_NONE, NULL);
+}
+
+/* Every member of a, pulled in each cap, gives zuar_archive_read()'s bytes
+ * and status. */
+static void check_pull_equals_read(const char *path)
+{
+    static const size_t caps[] = {1, 7, 4096, 65536};
+    static unsigned char got[1 << 20];
+    zuar_archive *a = NULL;
+    unsigned char *bytes = NULL;
+    size_t count = 0, i, k;
+
+    CHECK(open_file(&a, path, &bytes) == ZUAR_OK);
+    CHECK(zuar_archive_count(a, &count) == ZUAR_OK && count > 0);
+    for (i = 0; i < count; i++) {
+        unsigned char *want = NULL;
+        size_t want_len = 0;
+        zuar_status w = zuar_archive_read(a, i, &want, &want_len);
+        for (k = 0; k < sizeof caps / sizeof caps[0] + 1; k++) {
+            size_t cap = k < sizeof caps / sizeof caps[0]
+                             ? caps[k]
+                             : (want_len > 0 ? want_len : 1);
+            size_t len = 0;
+            int ragged = 0;
+            zuar_status p = pull_all(a, i, cap, got, sizeof got, &len,
+                                     &ragged);
+            CHECK(p == w);
+            CHECK(!ragged);
+            if (w == ZUAR_OK) {
+                CHECK(len == want_len);
+                CHECK(len == 0 || memcmp(got, want, len) == 0);
+            }
+        }
+        zuar_archive_free_bytes(want);
+    }
+    zuar_archive_close(&a);
+    free(bytes);
+}
+
+static void test_pull(void)
+{
+    zuar_archive *a = NULL, *b = NULL;
+    zuar_member *m = NULL, *m2 = NULL, *alias;
+    unsigned char *bytes = NULL, *bytes2 = NULL, *want = NULL;
+    unsigned char buf[8192], one[1];
+    size_t got = 0, len = 0, index = 0, i;
+    int ragged = 0;
+    unsigned char all[16384];
+
+    check_pull_equals_read(ZIP_ONE);
+    check_pull_equals_read(ZIP_WINDOW);
+    check_pull_equals_read(ZIP_ZSTD);
+    check_pull_equals_read(ZIP_ZSTD_STORED);
+    check_pull_equals_read(TAR_USTAR);
+    check_pull_equals_read(TAR_GZ);
+    check_pull_equals_read(CFB_V3);
+
+    /* Refusals before a member exists. */
+    CHECK(zuar_archive_member_open(NULL, 0, &m) == ZUAR_E_CLOSED);
+    CHECK(m == NULL);
+    CHECK(open_file(&a, ZIP_ONE, &bytes) == ZUAR_OK);
+    CHECK(zuar_archive_member_open(a, 0, NULL) == ZUAR_E_ARG);
+    CHECK(zuar_archive_member_open(a, 1, &m) == ZUAR_E_ARG);
+    CHECK(m == NULL);
+    CHECK(zuar_member_read(NULL, buf, 1, &got) == ZUAR_E_CLOSED);
+
+    /* A member read to its end, then past it: ZUAR_OK with 0, again. */
+    CHECK(zuar_archive_member_open(a, 0, &m) == ZUAR_OK && m != NULL);
+    CHECK(zuar_member_read(m, NULL, 1, &got) == ZUAR_E_ARG);
+    CHECK(zuar_member_read(m, buf, 0, &got) == ZUAR_E_ARG && got == 0);
+    CHECK(zuar_member_read(m, buf, 1, NULL) == ZUAR_E_ARG);
+    CHECK(zuar_member_read(m, buf, 10, &got) == ZUAR_OK && got == 10);
+    CHECK(memcmp(buf, HELLO_ZIP, 10) == 0);
+    CHECK(zuar_member_read(m, buf, 10, &got) == ZUAR_OK && got == 8);
+    CHECK(memcmp(buf, HELLO_ZIP + 10, 8) == 0);
+    for (i = 0; i < 3; i++) {
+        got = 99;
+        CHECK(zuar_member_read(m, buf, 10, &got) == ZUAR_OK && got == 0);
+    }
+    /* Close sets it NULL; twice is a no-op; a read through it is
+     * ZUAR_E_CLOSED. */
+    zuar_member_close(&m);
+    CHECK(m == NULL);
+    zuar_member_close(&m);
+    zuar_member_close(NULL);
+    CHECK(zuar_member_read(m, buf, 1, &got) == ZUAR_E_CLOSED);
+
+    /* Two members of one archive at once, read in turn, and the archive's
+     * own readers between them. */
+    CHECK(zuar_archive_member_open(a, 0, &m) == ZUAR_OK);
+    CHECK(zuar_archive_member_open(a, 0, &m2) == ZUAR_OK);
+    CHECK(zuar_member_read(m, buf, 3, &got) == ZUAR_OK && got == 3);
+    CHECK(zuar_archive_read(a, 0, &want, &len) == ZUAR_OK && len == 18);
+    zuar_archive_free_bytes(want);
+    CHECK(zuar_member_read(m2, buf + 3, 18, &got) == ZUAR_OK && got == 18);
+    CHECK(memcmp(buf + 3, HELLO_ZIP, 18) == 0);
+    CHECK(zuar_member_read(m, buf, 18, &got) == ZUAR_OK && got == 15);
+    CHECK(memcmp(buf, HELLO_ZIP + 3, 15) == 0);
+    zuar_member_close(&m2);
+
+    /* The archive closed under an open member: the member's reads are
+     * ZUAR_E_CLOSED, and it is still closed (and freed) by its own close. */
+    alias = m;
+    zuar_archive_close(&a);
+    CHECK(zuar_member_read(m, buf, 1, &got) == ZUAR_E_CLOSED && got == 0);
+    CHECK(m == alias);
+    zuar_member_close(&m);
+    CHECK(m == NULL);
+    free(bytes);
+
+    /* Members of two archives, and one of them closed first. */
+    CHECK(open_file(&a, ZIP_ZSTD, &bytes) == ZUAR_OK);
+    CHECK(open_file(&b, ZIP_ZSTD_STORED, &bytes2) == ZUAR_OK);
+    CHECK(zuar_archive_member_open(a, 0, &m) == ZUAR_OK);
+    CHECK(zuar_archive_member_open(b, 0, &m2) == ZUAR_OK);
+    CHECK(zuar_member_read(m, buf, 100, &got) == ZUAR_OK && got == 100);
+    CHECK(zuar_member_read(m2, all, 100, &got) == ZUAR_OK && got == 100);
+    CHECK(memcmp(buf, all, 100) == 0);
+    zuar_archive_close(&b);
+    CHECK(zuar_member_read(m2, all, 100, &got) == ZUAR_E_CLOSED);
+    CHECK(zuar_member_read(m, buf, 8000, &got) == ZUAR_OK && got == 8000);
+    CHECK(zuar_member_read(m, buf, 8000, &got) == ZUAR_OK && got == 0);
+    zuar_member_close(&m2);
+    zuar_member_close(&m);
+    zuar_archive_close(&a);
+    free(bytes);
+    free(bytes2);
+
+    /* A CRC-32 that fails: every byte is handed over first, by reads that
+     * return ZUAR_OK, then the call that finds no more is ZUAR_E_CRC, as
+     * is every call after it. */
+    CHECK(open_file(&a, ZIP_BAD_CRC, &bytes) == ZUAR_OK);
+    CHECK(zuar_archive_member_open(a, 0, &m) == ZUAR_OK);
+    CHECK(zuar_member_read(m, buf, 20, &got) == ZUAR_OK && got == 20);
+    CHECK(zuar_member_read(m, buf, 20, &got) == ZUAR_OK && got == 6);
+    CHECK(zuar_member_read(m, buf, 20, &got) == ZUAR_E_CRC && got == 0);
+    CHECK(zuar_member_read(m, buf, 20, &got) == ZUAR_E_CRC && got == 0);
+    zuar_member_close(&m);
+    /* One read of exactly the member: its bytes, then ZUAR_E_CRC. */
+    CHECK(zuar_archive_member_open(a, 0, &m) == ZUAR_OK);
+    CHECK(zuar_member_read(m, buf, 26, &got) == ZUAR_OK && got == 26);
+    CHECK(zuar_member_read(m, one, 1, &got) == ZUAR_E_CRC);
+    zuar_member_close(&m);
+    CHECK(pull_all(a, 0, 7, all, sizeof all, &len, &ragged) == ZUAR_E_CRC);
+    CHECK(len == 26);
+    zuar_archive_close(&a);
+    free(bytes);
+
+    /* A DEFLATE stream cut short: the whole pieces before the damage, then
+     * ZUAR_E_MALFORMED with nothing from the failing call, every time. */
+    CHECK(open_file(&a, ZIP_CUT, &bytes) == ZUAR_OK);
+    CHECK(zuar_archive_find(a, "cut.txt", 7, &index) == ZUAR_OK);
+    CHECK(pull_all(a, index, 7, all, sizeof all, &len, &ragged) ==
+          ZUAR_E_MALFORMED);
+    CHECK(len % 7 == 0 && len < 1120);
+    /* Its good bytes come first: byte by byte, some (the push stream's
+     * chunk 1 hands them over too). */
+    CHECK(pull_all(a, index, 1, all, sizeof all, &len, &ragged) ==
+          ZUAR_E_MALFORMED);
+    CHECK(len > 0);
+    CHECK(zuar_archive_member_open(a, index, &m) == ZUAR_OK);
+    CHECK(zuar_member_read(m, buf, sizeof buf, &got) == ZUAR_E_MALFORMED);
+    CHECK(got == 0);
+    CHECK(zuar_member_read(m, buf, 1, &got) == ZUAR_E_MALFORMED);
+    zuar_member_close(&m);
+    zuar_archive_close(&a);
+    free(bytes);
+
+    /* A limit refuses at open, with the status zuar_archive_read() has. */
+    {
+        zuar_archive_limits lim;
+        lim.struct_size = (uint32_t)sizeof lim;
+        CHECK(zuar_archive_limits_default(&lim) == ZUAR_OK);
+        bytes = slurp(ZIP_ONE, &len);
+        lim.max_member = 17;
+        CHECK(zuar_archive_open_mem(&a, bytes, len, ZUAR_FORMAT_NONE,
+                                    &lim) == ZUAR_OK);
+        CHECK(zuar_archive_member_open(a, 0, &m) == ZUAR_E_LIMIT_MEMBER);
+        CHECK(m == NULL);
+        zuar_archive_close(&a);
+        lim.max_member = 18;
+        CHECK(zuar_archive_open_mem(&a, bytes, len, ZUAR_FORMAT_NONE,
+                                    &lim) == ZUAR_OK);
+        CHECK(zuar_archive_member_open(a, 0, &m) == ZUAR_OK);
+        zuar_member_close(&m);
+        zuar_archive_close(&a);
+        free(bytes);
+    }
+
+    /* A Compound File storage and a tar directory are members of none. */
+    CHECK(zuar_archive_open_path(&a, CFB_V3, ZUAR_FORMAT_NONE, NULL) ==
+          ZUAR_OK);
+    CHECK(zuar_archive_find(a, "Root Entry/d1", 13, &index) == ZUAR_OK);
+    CHECK(zuar_archive_member_open(a, index, &m) == ZUAR_OK);
+    CHECK(zuar_member_read(m, buf, 1, &got) == ZUAR_OK && got == 0);
+    zuar_member_close(&m);
+    zuar_archive_close(&a);
+
+    /* The table carries the three. */
+    {
+        const zuarchive_api_v1 *t = zuarchive_static_api();
+        CHECK(t->member_open == zuar_archive_member_open);
+        CHECK(t->member_read == zuar_member_read);
+        CHECK(t->member_close == zuar_member_close);
+        CHECK(t->struct_size >=
+              offsetof(zuarchive_api_v1, member_close) +
+                  sizeof t->member_close);
+    }
+}
+
+/* zuar_archive_open_path() takes UTF-8 on every system (zuarchive.h,
+ * design section 5, 2026-12-03). A name outside any one code page opens,
+ * and reads the fixture's bytes; a path that is not well-formed UTF-8 is
+ * ZUAR_E_ARG, refused before anything is opened, so the answer is the same
+ * whether or not such a file could exist. */
+static void test_utf8_paths(void)
+{
+    /* "ctest-Ωmega-日本.zip", spelled in UTF-8 bytes. */
+    static const char name[] =
+        "ctest-\xce\xa9mega-\xe6\x97\xa5\xe6\x9c\xac.zip";
+    static const char *const bad[] = {
+        "ctest-\xff.zip",          /* a byte UTF-8 never uses */
+        "ctest-\xc0\xaf.zip",      /* an overlong "/" */
+        "ctest-\xed\xa0\x80.zip",  /* a surrogate, U+D800 */
+        "ctest-\xe6\x97.zip",      /* a sequence cut short */
+        "ctest-\xf4\x90\x80\x80.zip" /* past U+10FFFF */
+    };
+    zuar_archive *a;
+    unsigned char *zip, *bytes = NULL;
+    size_t n, len = 0, i;
+    FILE *f;
+
+    zip = slurp(ZIP_ONE, &n);
+    CHECK(zip != NULL);
+#if defined(_WIN32)
+    f = _wfopen(L"ctest-\x03a9mega-\x65e5\x672c.zip", L"wb");
+#else
+    f = fopen(name, "wb");
+#endif
+    CHECK(f != NULL);
+    if (f != NULL && zip != NULL) {
+        CHECK(fwrite(zip, 1, n, f) == n);
+        fclose(f);
+        a = NULL;
+        CHECK(zuar_archive_open_path(&a, name, ZUAR_FORMAT_NONE, NULL) ==
+              ZUAR_OK);
+        CHECK(a != NULL && zuar_archive_read(a, 0, &bytes, &len) == ZUAR_OK);
+        CHECK(len == sizeof HELLO_ZIP - 1 &&
+              memcmp(bytes, HELLO_ZIP, len) == 0);
+        zuar_archive_free_bytes(bytes);
+        zuar_archive_close(&a);
+    }
+#if defined(_WIN32)
+    _wremove(L"ctest-\x03a9mega-\x65e5\x672c.zip");
+#else
+    remove(name);
+#endif
+    free(zip);
+
+    for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        a = (zuar_archive *)&a; /* not NULL: open must clear it */
+        CHECK(zuar_archive_open_path(&a, bad[i], ZUAR_FORMAT_NONE, NULL) ==
+              ZUAR_E_ARG);
+        CHECK(a == NULL);
+    }
+    /* Well-formed but absent: the path was accepted, the file is not
+     * there. */
+    a = NULL;
+    CHECK(zuar_archive_open_path(&a, "ctest-\xce\xa9-absent.zip",
+                                 ZUAR_FORMAT_NONE, NULL) == ZUAR_E_OPEN);
+    CHECK(a == NULL);
+}
+
 int main(void)
 {
     test_table();
@@ -432,6 +777,8 @@ int main(void)
     test_lifecycle();
     test_argument_refusals();
     test_formats();
+    test_pull();
+    test_utf8_paths();
     printf("zuar_capi_test: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

@@ -32,11 +32,11 @@ INCLUDE = ../inst/include
 
 all: run
 
-$(BIN): $(SRCS) $(INCLUDE)/zuarchive.h $(CORE)/zuar_cfb.h $(CORE)/zuar_codec.h $(CORE)/zuar_core.h $(CORE)/zuar_path.h \
+$(BIN): $(SRCS) $(INCLUDE)/zuarchive.h $(CORE)/zuar_cfb.h $(CORE)/zuar_codec.h $(CORE)/zuar_core.h $(CORE)/zuar_fs.h $(CORE)/zuar_path.h \
   $(CORE)/zuar_tar.h $(CORE)/zuar_tarw.h $(CORE)/zuar_zip.h $(CORE)/zuar_zipw.h
 	$(CC) $(WARN) $(CFLAGS) $(MINIZ_DEFS) -I$(CORE) -I'$(ZUKOMP)/include' -o $(BIN) $(SRCS) '$(ZUKOMP)/lib/libzukomp.a' -lm
 
-$(API_BIN): $(API_SRCS) $(INCLUDE)/zuarchive.h $(CORE)/zuar_core.h
+$(API_BIN): $(API_SRCS) $(INCLUDE)/zuarchive.h $(CORE)/zuar_core.h $(CORE)/zuar_fs.h
 	$(CC) $(WARN) $(CFLAGS) $(MINIZ_DEFS) -I$(INCLUDE) -I'$(ZUKOMP)/include' -o $(API_BIN) $(API_SRCS) '$(ZUKOMP)/lib/libzukomp.a' -lm
 
 # Run from here: test_capi.c reads ../tests/testthat/fixtures.

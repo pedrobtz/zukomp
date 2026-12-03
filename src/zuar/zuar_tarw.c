@@ -2,6 +2,7 @@
  * "ustar Interchange Format" and "pax Interchange Format" (pax extended
  * header records "%d %s=%s\n"). */
 #include "zuar_tarw.h"
+#include "zuar_fs.h"
 
 #include <errno.h>
 #include <math.h>
@@ -205,7 +206,7 @@ zuar_status zuar_tarw_open(zuar_tarw **out, const char *path,
         return ZUAR_E_NOMEM;
     }
     errno = 0;
-    w->out = fopen(path, "wb");
+    w->out = zuar_fopen(path, "wb");
     if (w->out == NULL) {
         int nomem = errno == ENOMEM;
         zuar_tarw_close(w);
@@ -237,7 +238,7 @@ zuar_status zuar_tarw_add(zuar_tarw *w, const char *name, size_t name_len,
         return st;
     }
     errno = 0;
-    w->src = fopen(src, "rb");
+    w->src = zuar_fopen(src, "rb");
     if (w->src == NULL) {
         return errno == ENOMEM ? ZUAR_E_NOMEM : ZUAR_E_OPEN;
     }

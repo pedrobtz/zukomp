@@ -4,6 +4,7 @@
 #endif
 
 #include "zuar_path.h"
+#include "zuar_fs.h"
 
 #include <errno.h>
 #include <stdlib.h>
@@ -11,20 +12,78 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+#ifndef S_ISDIR
+#define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
+#endif
+
+/* The file system calls, under zuar_fs.h's rule: UTF-16 through the wide
+ * functions on Windows, the bytes unchanged elsewhere. Each returns 0 or
+ * -1 with errno set, as the call it stands for. */
 #if defined(_WIN32)
-#include <windows.h>
 #include <direct.h>
-#define zuar_mkdir(p) _mkdir(p)
-#define zuar_lstat(p, s) stat((p), (s))
+
+static int zuar_mkdir(const char *p)
+{
+    wchar_t *w = zuar_wide_path(p);
+    int r, e;
+    if (w == NULL) {
+        return -1;
+    }
+    r = _wmkdir(w);
+    e = errno;
+    free(w);
+    errno = e;
+    return r;
+}
+
+/* 1 when p is a directory, 0 when it is something else or nothing. No
+ * lstat() on Windows: a junction or directory link is followed. */
+static int zuar_is_dir(const char *p)
+{
+    struct _stat64 sb;
+    wchar_t *w = zuar_wide_path(p);
+    int r;
+    if (w == NULL) {
+        return 0;
+    }
+    r = _wstat64(w, &sb) == 0 && (sb.st_mode & _S_IFMT) == _S_IFDIR;
+    free(w);
+    return r;
+}
+
+int zuar_fs_remove(const char *path)
+{
+    wchar_t *w = zuar_wide_path(path);
+    int r, e;
+    if (w == NULL) {
+        return -1;
+    }
+    r = _wremove(w);
+    e = errno;
+    free(w);
+    errno = e;
+    return r;
+}
 #else
 #include <fcntl.h>
 #include <unistd.h>
-#define zuar_mkdir(p) mkdir((p), 0777)
-#define zuar_lstat(p, s) lstat((p), (s))
-#endif
 
-#ifndef S_ISDIR
-#define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
+static int zuar_mkdir(const char *p)
+{
+    return mkdir(p, 0777);
+}
+
+/* lstat(): a symbolic link to a directory is not a directory here. */
+static int zuar_is_dir(const char *p)
+{
+    struct stat sb;
+    return lstat(p, &sb) == 0 && S_ISDIR(sb.st_mode);
+}
+
+int zuar_fs_remove(const char *path)
+{
+    return remove(path);
+}
 #endif
 
 static int ascii_lower(int c)
@@ -182,7 +241,6 @@ zuar_status zuar_fs_mkdirs(const char *root, const char *rel, size_t len,
     /* Each prefix of rel that ends before a "/" (and rel itself when last
      * is 1) is a directory to create. */
     for (size_t k = 0; k <= len && st == ZUAR_OK; k++) {
-        struct stat sb;
         if (!(k == len ? last : rel[k] == '/') || k == 0) {
             continue;
         }
@@ -194,7 +252,7 @@ zuar_status zuar_fs_mkdirs(const char *root, const char *rel, size_t len,
                 /* An existing directory is used; anything else, a
                  * symbolic link to a directory included (it could point
                  * outside root), is refused. */
-                if (zuar_lstat(p, &sb) != 0 || !S_ISDIR(sb.st_mode)) {
+                if (!zuar_is_dir(p)) {
                     st = ZUAR_E_EXISTS;
                 }
             } else if (e == ENOMEM) {
@@ -229,7 +287,7 @@ zuar_status zuar_fs_create(const char *path, FILE **out)
     errno = 0;
 #if defined(_WIN32)
     /* "x": C11's exclusive creation, which the UCRT supports. */
-    f = fopen(path, "wbx");
+    f = zuar_fopen(path, "wbx");
 #else
     {
         /* O_EXCL with O_CREAT also refuses a symbolic link, dangling or
@@ -417,25 +475,33 @@ zuar_status zuar_fs_symlink(const char *root, const char *rel, size_t len,
                 t[k] = '\\';
             }
         }
-        if (CreateSymbolicLinkA(p, t, flags | 0x2) == 0) {
+        wchar_t *wp = zuar_wide_path(p), *wt = zuar_wide_path(t);
+        if (wp == NULL || wt == NULL) {
+            err = errno == ENOMEM ? ERROR_NOT_ENOUGH_MEMORY
+                                  : ERROR_NO_UNICODE_TRANSLATION;
+        } else if (CreateSymbolicLinkW(wp, wt, flags | 0x2) != 0) {
+            err = 0;
+        } else {
             err = GetLastError();
             if (err == ERROR_INVALID_PARAMETER &&
-                CreateSymbolicLinkA(p, t, flags) != 0) {
+                CreateSymbolicLinkW(wp, wt, flags) != 0) {
                 err = 0;
             } else if (err == ERROR_INVALID_PARAMETER) {
                 err = GetLastError();
             }
-            if (err == ERROR_PRIVILEGE_NOT_HELD) {
-                st = ZUAR_E_PRIVILEGE;
-            } else if (err == ERROR_ALREADY_EXISTS ||
-                       err == ERROR_FILE_EXISTS ||
-                       err == ERROR_PATH_NOT_FOUND) {
-                st = ZUAR_E_EXISTS;
-            } else if (err == ERROR_NOT_ENOUGH_MEMORY) {
-                st = ZUAR_E_NOMEM;
-            } else if (err != 0) {
-                st = ZUAR_E_WRITE;
-            }
+        }
+        free(wp);
+        free(wt);
+        if (err == ERROR_PRIVILEGE_NOT_HELD) {
+            st = ZUAR_E_PRIVILEGE;
+        } else if (err == ERROR_ALREADY_EXISTS ||
+                   err == ERROR_FILE_EXISTS ||
+                   err == ERROR_PATH_NOT_FOUND) {
+            st = ZUAR_E_EXISTS;
+        } else if (err == ERROR_NOT_ENOUGH_MEMORY) {
+            st = ZUAR_E_NOMEM;
+        } else if (err != 0) {
+            st = ZUAR_E_WRITE;
         }
     }
 #else

@@ -1,6 +1,7 @@
 /* See zuar_core.h. No R headers: this file builds into ctest/ as it is. */
 #include "zuar_core.h"
 #include "zuar_codec.h"
+#include "zuar_fs.h"
 
 #include <errno.h>
 #include <math.h>
@@ -117,7 +118,7 @@ zuar_status zuar_read_head(const char *path, unsigned char *buf, size_t cap,
         return ZUAR_E_ARG;
     }
     errno = 0;
-    f = fopen(path, "rb");
+    f = zuar_fopen(path, "rb");
     if (f == NULL) {
         /* fopen() allocates; a failed allocation is not a missing file. */
         return errno == ENOMEM ? ZUAR_E_NOMEM : ZUAR_E_OPEN;

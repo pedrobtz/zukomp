@@ -1,0 +1,102 @@
+/* The one rule for every path the core opens, creates or makes (design
+ * section 5, decided 2026-12-03 by the maintainer). No R headers.
+ *
+ * On Windows a path is UTF-8: it is converted to UTF-16 and given to the
+ * wide functions (_wfopen() here; _wmkdir(), _wstat64(), _wremove() and
+ * CreateSymbolicLinkW() in zuar_path.c), so a name outside the ANSI code
+ * page opens, as miniz opened it. A path that is not well-formed UTF-8 is
+ * not opened (errno EILSEQ): converting it would name some other file.
+ *
+ * Elsewhere the bytes go to the C library unchanged. A file name there is
+ * bytes, and the caller passes the ones the file system uses: R's glue the
+ * native encoding, as R's own file functions do; zuarchive.h's caller
+ * UTF-8, which zuar_archive_open_path() checks.
+ *
+ * Static inline functions in a header rather than a source file, so the
+ * fuzz harnesses, which compile one reader's source each, need nothing
+ * more on their command line. */
+#ifndef ZUAR_FS_H
+#define ZUAR_FS_H
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <wchar.h>
+
+#ifndef EILSEQ
+#define EILSEQ 42
+#endif
+
+/* path, UTF-8, as a malloc'd NUL-terminated UTF-16 string; NULL with errno
+ * EILSEQ when path is not well-formed UTF-8, ENOMEM out of memory and
+ * EINVAL for NULL. */
+static inline wchar_t *zuar_wide_path(const char *path)
+{
+    int n;
+    wchar_t *w;
+
+    if (path == NULL) {
+        errno = EINVAL;
+        return NULL;
+    }
+    /* MB_ERR_INVALID_CHARS: an ill-formed sequence fails the conversion
+     * rather than becoming U+FFFD. */
+    n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (n <= 0) {
+        errno = EILSEQ;
+        return NULL;
+    }
+    w = (wchar_t *)malloc((size_t)n * sizeof(wchar_t));
+    if (w == NULL) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, w, n) !=
+        n) {
+        free(w);
+        errno = EILSEQ;
+        return NULL;
+    }
+    return w;
+}
+
+/* fopen() under the rule above: NULL with errno set on failure. */
+static inline FILE *zuar_fopen(const char *path, const char *mode)
+{
+    wchar_t *wp, *wm;
+    FILE *f;
+    int e;
+
+    wp = zuar_wide_path(path);
+    if (wp == NULL) {
+        return NULL;
+    }
+    wm = zuar_wide_path(mode);
+    if (wm == NULL) {
+        e = errno;
+        free(wp);
+        errno = e;
+        return NULL;
+    }
+    errno = 0;
+    f = _wfopen(wp, wm);
+    e = errno;
+    free(wp);
+    free(wm);
+    errno = e;
+    return f;
+}
+#else
+static inline FILE *zuar_fopen(const char *path, const char *mode)
+{
+    return fopen(path, mode);
+}
+#endif
+
+#endif

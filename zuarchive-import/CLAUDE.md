@@ -31,7 +31,7 @@ RFC 0076. It outranks this file: `CLAUDE.md` orients, the design decides.
 
 ## Current state
 
-As of 2026-12-03, Stages 0 to 7 of
+As of 2026-12-03, Stages 0 to 8 of
 [`.agents/roadmap.md`](.agents/roadmap.md) are built:
 
 - the handle: `archive_open()`, `archive_format()`, `archive_limits()` and
@@ -53,16 +53,26 @@ As of 2026-12-03, Stages 0 to 7 of
 - the C interface: `inst/include/zuarchive.h` (`zuar_archive_*()` and the
   `zuarchive_api_v1` table), `libzuarchive.a` installed under
   `lib${R_ARCH}`, and the `zuarchive_get_api` callable that
-  `zuarchive-r.h` resolves (Stage 7, design §5 and §7).
+  `zuarchive-r.h` resolves (Stage 7, design §5 and §7);
+- zuxlsx on zuarchive: a pull reader in the C interface
+  (`zuar_archive_member_open()`, `zuar_member_read()`,
+  `zuar_member_close()`, appended to `zuarchive_api_v1`), over a resumable
+  ZIP member decoder that `zuar_zip_stream()` now loops over; zuxlsx's
+  `zuarchive-backend` branch reads ZIP and Compound Files through it, and
+  `revdep.yaml` checks that branch against this checkout (Stage 8, design
+  §5).
 
-Not built yet: zuxlsx on zuarchive (Stage 8). The roadmap takes it on to
-v0.1.0.
+Not built yet: Stages 9 to 12 (assurance, full CI, readiness, review),
+which take it on to v0.1.0.
 
 ## Versions and dependents
 
 `v0.1.0` issue: created by `pkg-roadmap`. Sibling packages that will depend
 on this one before CRAN does: `zuxlsx` (links `libzuarchive.a` for ZIP and
-CFB, design §9 stage 7); later `anydoc`, `zufmi`, `zuxbrl`, `zak` and
+CFB, pulling worksheet members through `zuar_member_read()`; its branch
+`zuarchive-backend` and draft pull request stay open until zuarchive is
+on CRAN, and `tools/revdep/consumers.txt` names that branch until then);
+later `anydoc`, `zufmi`, `zuxbrl`, `zak` and
 `dastash`. `zukomp` stops shipping the miniz archive APIs only after `zuxlsx`
 has moved on CRAN.
 
@@ -161,6 +171,11 @@ See [`.agents/design.md`](.agents/design.md) §4.
   (`MINIZ_NO_ZLIB_COMPATIBLE_NAMES`), or the declarations will not match
   it. An exported `mz_` symbol from `zuarchive.so`, or from a consumer
   linking `libzuarchive.a`, can bind to another package's miniz.
+- **One path rule in the core** (`src/core/zuar_fs.h`, design §5): open,
+  create, make and remove through `zuar_fopen()` and `zuar_path.c`'s
+  helpers, never `fopen()` or `mkdir()` directly. On Windows a path is
+  UTF-8 and goes through the wide functions; elsewhere the bytes go
+  unchanged. The R glue passes paths through `core_path()`.
 - **Extraction never writes outside `exdir`.** `..`, absolute paths, drive
   letters, NUL bytes, backslash separators, and links pointing out are
   refused (design §6).
@@ -231,8 +246,14 @@ write-token callers pinned to the commit of `v1.48.1`):
 - `platforms.yaml`: `platforms.yml`, one job each on macOS, Windows and
   Ubuntu running `tools/ci/platform.sh` (today `tools/check-linking.sh`,
   the C interface's linking test), at both profiles.
+- `revdep.yaml`: `revdep.yml`, building each consumer in
+  `tools/revdep/consumers.txt` (today zuxlsx's `zuarchive-backend`) against
+  this checkout and running its suite; on pull requests that touch what a
+  consumer compiles or links (`inst/include/`, `src/core/`, the build,
+  `DESCRIPTION`), honouring the CI labels, weekly (Saturday 15:17 UTC) and
+  on dispatch.
 - `cran-release.yaml`: `cran-release.yml`.
 - `pkgdown.yaml`: the scaffold's own site build.
 
 The weekly slot is Saturday 15:00 UTC (R-CMD-check :07, native-checks :27,
-platforms :37, coverage :47, assurance :57).
+revdep :17, platforms :37, coverage :47, assurance :57).

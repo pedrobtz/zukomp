@@ -24,6 +24,22 @@ struct zuar_archive {
     zuar_zip *zip; /* exactly one of the three is set */
     zuar_cfb *cfb;
     zuar_tar *tar;
+    zuar_member *members; /* the members open on it, a list */
+};
+
+/* A member being pulled (zuar_archive_member_open()). A ZIP member keeps
+ * the decoder's state (zuar_zip_member); a tar member is a position in
+ * its data, read where it lies; a Compound File stream is read whole at
+ * open, its chain checked first, and handed out from that copy. a is NULL
+ * once the archive has been closed under it. */
+struct zuar_member {
+    zuar_archive *a;
+    zuar_member *prev, *next;
+    zuar_zip_member *zip;
+    size_t index;
+    uint64_t pos, size;   /* tar and Compound File: bytes handed, all */
+    unsigned char *whole; /* Compound File: the stream */
+    zuar_status err;      /* a failure, returned again */
 };
 
 /* The defaults of archive_limits() in R/limits.R; test-capi.R holds the
@@ -154,7 +170,12 @@ zuar_status zuar_archive_open_path(zuar_archive **out, const char *path,
                                    zuar_format format,
                                    const zuar_archive_limits *limits)
 {
-    if (path == NULL) {
+    /* The path is UTF-8 on every system (zuarchive.h); one that is not is
+     * refused before anything is opened, here rather than only where
+     * Windows would fail to convert it, so the contract is the same
+     * everywhere (design section 5, 2026-12-03). */
+    if (path == NULL ||
+        !zuar_utf8_valid((const unsigned char *)path, strlen(path))) {
         if (out != NULL) {
             *out = NULL;
         }
@@ -163,10 +184,37 @@ zuar_status zuar_archive_open_path(zuar_archive **out, const char *path,
     return archive_open(out, NULL, 0, path, format, limits);
 }
 
+/* What a member holds of its archive's reader, freed while the reader
+ * is still there. */
+static void member_detach(zuar_member *m)
+{
+    zuar_zip_member_free(m->zip);
+    m->zip = NULL;
+    free(m->whole);
+    m->whole = NULL;
+    if (m->a != NULL) {
+        if (m->prev != NULL) {
+            m->prev->next = m->next;
+        } else {
+            m->a->members = m->next;
+        }
+        if (m->next != NULL) {
+            m->next->prev = m->prev;
+        }
+    }
+    m->a = NULL;
+    m->prev = m->next = NULL;
+}
+
 void zuar_archive_close(zuar_archive **a)
 {
     if (a == NULL || *a == NULL) {
         return;
+    }
+    /* Members still open lose their archive: every later read of them is
+     * ZUAR_E_CLOSED, and zuar_member_close() frees what is left. */
+    while ((*a)->members != NULL) {
+        member_detach((*a)->members);
     }
     zuar_zip_close((*a)->zip);
     zuar_cfb_close((*a)->cfb);
@@ -416,6 +464,107 @@ zuar_status zuar_archive_cfb_stream(zuar_archive *a, const char *name,
     return zuar_archive_read(a, index, out, out_len);
 }
 
+/* ---- members: the pull reader ------------------------------------------ */
+
+zuar_status zuar_archive_member_open(zuar_archive *a, size_t index,
+                                     zuar_member **out)
+{
+    zuar_member *m;
+    zuar_status st;
+
+    if (out != NULL) {
+        *out = NULL;
+    }
+    if (a == NULL) {
+        return ZUAR_E_CLOSED;
+    }
+    if (out == NULL || index >= archive_count(a)) {
+        return ZUAR_E_ARG;
+    }
+    st = member_check(a, index);
+    if (st != ZUAR_OK) {
+        return st;
+    }
+    m = calloc(1, sizeof *m);
+    if (m == NULL) {
+        return ZUAR_E_NOMEM;
+    }
+    m->index = index;
+    if (a->zip != NULL) {
+        st = zuar_zip_member_open(a->zip, index, &m->zip);
+    } else if (a->cfb != NULL) {
+        size_t len = 0;
+        st = zuar_archive_read(a, index, &m->whole, &len);
+        m->size = len;
+    } else {
+        m->size = member_size(a, index);
+    }
+    if (st != ZUAR_OK) {
+        free(m);
+        return st;
+    }
+    m->a = a;
+    m->next = a->members;
+    if (a->members != NULL) {
+        a->members->prev = m;
+    }
+    a->members = m;
+    *out = m;
+    return ZUAR_OK;
+}
+
+zuar_status zuar_member_read(zuar_member *m, unsigned char *buf, size_t cap,
+                             size_t *got)
+{
+    size_t n;
+    zuar_status st = ZUAR_OK;
+
+    if (got != NULL) {
+        *got = 0;
+    }
+    if (m == NULL || m->a == NULL) {
+        return ZUAR_E_CLOSED;
+    }
+    if (buf == NULL || cap == 0 || got == NULL) {
+        return ZUAR_E_ARG;
+    }
+    if (m->err != ZUAR_OK) {
+        return m->err;
+    }
+    if (m->zip != NULL) {
+        st = zuar_zip_member_read(m->zip, buf, cap, got);
+    } else {
+        n = m->size - m->pos < (uint64_t)cap ? (size_t)(m->size - m->pos)
+                                             : cap;
+        if (n > 0) {
+            if (m->whole != NULL) {
+                memcpy(buf, m->whole + m->pos, n);
+            } else {
+                st = zuar_tar_member_data(m->a->tar, m->index, m->pos, buf,
+                                          n);
+            }
+        }
+        if (st == ZUAR_OK) {
+            m->pos += n;
+            *got = n;
+        }
+    }
+    if (st != ZUAR_OK) {
+        m->err = st;
+    }
+    return st;
+}
+
+void zuar_member_close(zuar_member **m)
+{
+    if (m == NULL || *m == NULL) {
+        return;
+    }
+    member_detach(*m);
+    free(*m);
+    *m = NULL;
+}
+
 void zuar_archive_free_bytes(void *p)
 {
     free(p);
@@ -472,7 +621,10 @@ static const zuarchive_api_v1 api_v1 = {
     zuar_archive_stream,
     zuar_archive_cfb_stream,
     zuar_archive_free_bytes,
-    zuar_status_string};
+    zuar_status_string,
+    zuar_archive_member_open,
+    zuar_member_read,
+    zuar_member_close};
 
 const zuarchive_api_v1 *zuarchive_static_api(void)
 {

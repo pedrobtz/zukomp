@@ -468,6 +468,84 @@ name, read whole, read by chunk, close; plus `cfb_stream()`.
 - Threads: no function calls R, prints, aborts or jumps; one archive per
   thread at a time.
 
+*Decided 2026-12-03 (Stage 8, maintainer), a pull reader:* zuxlsx's
+xlsxio suspends Expat after each row and pulls the next bytes of a member
+only when its caller asks for the next row, so it needs a member it reads
+from, a piece at a time; `zuar_archive_stream()` pushes a whole member
+into a sink in one call and cannot serve that. Of the options put to the
+maintainer (a pull reader here; zuxlsx keeping miniz's archive API for
+ZIP; reading each member whole), the maintainer chose the pull reader.
+
+- `zuar_archive_member_open(a, index, &m)`, `zuar_member_read(m, buf, cap,
+  &got)` and `zuar_member_close(&m)`, appended to `zuarchive_api_v1`
+  (`member_open`, `member_read`, `member_close`) without a version bump;
+  `zuarchive_api()` in `zuarchive-r.h` already accepts a table at least as
+  large as it knows.
+- Open runs the member's checks as `zuar_archive_read()` runs them, with
+  the same statuses. A read fills `buf` with `cap` bytes, or fewer only at
+  the end once the member is known whole (decoded to exactly its declared
+  size). `got` 0 with `ZUAR_OK` is the end, and so is every read after it.
+- What a caller has received before a failure: a ZIP member's CRC-32 is
+  compared on the read that finds no more bytes, which returns `ZUAR_OK`
+  with 0 or `ZUAR_E_CRC`, so on `ZUAR_E_CRC` every byte has been handed
+  over, as the push stream hands its sink every byte first. Any other
+  failure hands over nothing from the failing read, and is sticky. A
+  DEFLATE stream that breaks after producing output hands over the whole
+  pieces before the damage, then fails: the same bytes the push stream
+  delivers at the same chunk.
+- The ZIP member decoder (stored, DEFLATE through tinfl, Zstandard
+  through zukomp's table) became resumable state in `zuar_zip_member`;
+  `zuar_zip_stream()` is now a loop over it, so the two cannot drift.
+  Zstandard decodes in 32 KiB windows whatever the caller's pieces, since
+  the decoder's failing call discards what it wrote: what is handed over
+  before a failure then does not depend on the piece size (found by
+  `tools/fuzz/zip.c` on #36, `fuzz/zstd-cut-*.zip`).
+  Every limit is enforced on open, as before, and `max_ratio` and the
+  declared size bound the decoder as before.
+- tar: a member is read where it lies, by position; in a compressed tar
+  through the archive's one decoder, which an earlier position rewinds.
+  Compound File: the stream is read whole at open, its chain checked as
+  `zuar_archive_read()` checks it, then handed out in pieces, so it costs
+  its size in memory; Compound Files are small, and their consumers read
+  streams whole anyway.
+- Lifecycle: several members, of one archive or several, may be open at
+  once, each with its own state, interleaved with `zuar_archive_read()`.
+  `zuar_member_close()` sets the pointer to `NULL`; a second close is a
+  no-op and a read through it `ZUAR_E_CLOSED`. Closing the archive first
+  detaches its open members (it keeps a list), frees what they hold of
+  it, and their reads become `ZUAR_E_CLOSED`; each member is still closed
+  by its owner.
+- Names: zuarchive keeps comparing names byte for byte (§5 above). OPC's
+  case-insensitive part names and a Compound File's ASCII-folded stream
+  names are the consumer's to resolve, over `zuar_archive_entry_at()`;
+  zuxlsx does both.
+
+*Decided 2026-12-03 (Stage 8, maintainer), paths are UTF-8 on Windows:*
+`zuar_archive_open_path()` takes a UTF-8 path on every system. On Windows
+the core converts it with `MultiByteToWideChar(CP_UTF8,
+MB_ERR_INVALID_CHARS, ...)` and opens it with `_wfopen()`, as miniz did;
+elsewhere it hands the bytes to `fopen()`. The reason: under R 4.1 on
+Windows the native encoding is the ANSI code page, so a narrow `fopen()`
+cannot open a name outside it, which zuxlsx could open while miniz opened
+its workbooks.
+
+- One rule for every path the core touches (`src/core/zuar_fs.h`): the
+  readers, the detection read, both writers and their sources, and
+  extraction's `_wmkdir()`, `_wstat64()`, `_wremove()` and
+  `CreateSymbolicLinkW()` in `zuar_path.c`. The core stays R-free.
+- The C interface refuses a path that is not well-formed UTF-8 (RFC 3629)
+  with `ZUAR_E_ARG` before opening anything, on every system, so the
+  contract does not depend on where the conversion would fail. Inside the
+  core, an ill-formed path on Windows fails to open (`errno` `EILSEQ`,
+  so `ZUAR_E_OPEN`, or `ZUAR_E_WRITE` when creating).
+- The R glue hands the core `Rf_translateCharUTF8()` on Windows and
+  `Rf_translateChar()` (native) elsewhere, and `archive_open()` and
+  `archive_extract()` no longer call `enc2native()`, which loses such a
+  name on R 4.1 for Windows. Native rather than UTF-8 on other systems: a
+  file name there is bytes, and in a locale that is not UTF-8 the file
+  system's are the native ones, which is what R's own file functions
+  pass. A C consumer passes UTF-8, which is the same in a UTF-8 locale.
+
 ## 6. Hostile input
 
 Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
@@ -684,6 +762,7 @@ Oracles, chosen per boundary on 2026-12-02 when the roadmap was written:
 | Outer codecs | system `gzip`, `zstd`, `lz4` output read to the plain tar's members | system tools in CI |
 | ZIP method 93 | the stored twin of the same members; the frames `zstd` wrote | system `zstd` |
 | C API | a fixture package linking `libzuarchive.a` gets `archive_read()`'s bytes | none |
+| C API, pull | every fixture member pulled in pieces of 1, 7, 4096, 65536 bytes and whole equals `archive_read()` or gives its refusal class; what a refused member hands over equals the push stream's at the same chunk (2026-12-03, Stage 8) | none |
 <!-- markdownlint-enable MD013 -->
 
 The Info-ZIP corpus is used only if its licence allows redistribution.
@@ -748,6 +827,11 @@ differs, and why:
   than `zufuzz`; its oracle is as above plus: what is delivered matches the declared size and CRC
   computed independently, never exceeds the declared size, and two
   chunkings agree.
+  *Decided 2026-12-03 (Stage 8):* and the pull reader, at piece sizes
+  taken from the input, returns the push stream's status, hands over a
+  prefix of the push stream's bytes (all of them on success and on
+  `ZUAR_E_CRC`), returns a short piece only at the end, and repeats its
+  status after the end.
   *Decided 2026-12-02 (Stage 4):* `tools/fuzz/cfb.c`, a second job of
   the same workflow, whose oracle is: every status from the set the
   reader may return; each path well-formed UTF-8 starting with the root

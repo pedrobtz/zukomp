@@ -11,11 +11,12 @@ capi_status <- function(code) {
   names(codes)[match(code, codes)]
 }
 
-# mode: "read" (zuar_archive_read), "stream" (zuar_archive_stream with
+# mode: "read" (zuar_archive_read), "pull" (zuar_member_read in pieces
+# of chunk), "stream" (zuar_archive_stream with
 # chunk), "cfb" (zuar_archive_cfb_stream, name below the root), "list".
 capi <- function(src, name = "", mode = "read", chunk = 0,
                  limits = archive_limits()) {
-  modes <- c(read = 0L, stream = 1L, cfb = 2L, list = 3L)
+  modes <- c(read = 0L, stream = 1L, cfb = 2L, list = 3L, pull = 4L)
   out <- .Call(
     C_zuarchive_capi_read,
     src,
@@ -60,4 +61,10 @@ capi_fixtures <- function() {
   }))
   files <- files[!dir.exists(files) & basename(files) != "PROVENANCE"]
   files[file.size(files) <= 4 * 1024^2]
+}
+
+# The piece sizes test-pull.R pulls a member of size bytes in: a byte, an
+# odd size, a page, more than tinfl's window, and the whole member.
+pull_chunks <- function(size) {
+  unique(c(1, 7, 4096, 65536, max(size, 1)))
 }

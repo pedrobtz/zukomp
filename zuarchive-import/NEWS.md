@@ -80,6 +80,18 @@
   `lib${R_ARCH}/libzuarchive.a` and then zukomp's `libzukomp.a` with
   `LinkingTo: zuarchive` and no `Imports`, or reach the same functions
   through `zuarchive_api()` (`zuarchive-r.h`) with `Imports: zuarchive`.
+* The C interface also reads a member by pulling: `zuar_archive_member_open()`,
+  then `zuar_member_read()` for as many bytes as the caller wants at a
+  time, then `zuar_member_close()`. The bytes are `zuar_archive_read()`'s,
+  in any piece size; a ZIP member's CRC-32 is compared after its last byte
+  has been handed over. Several members may be open at once, and closing
+  the archive first leaves them safe to close. This is how a parser that
+  suspends between pieces, such as zuxlsx's, reads a worksheet.
+* Paths are UTF-8 for the C interface on every system, and on Windows
+  zuarchive opens, creates and extracts through the wide-character
+  functions, so a path outside the system code page works under R 4.1 too.
+  `zuar_archive_open_path()` refuses a path that is not valid UTF-8 with
+  `ZUAR_E_ARG`.
 * miniz is linked statically from zukomp's `libzukomp.a` (`LinkingTo:
   zukomp (>= 0.2.0)`); zukomp is not loaded at run time. The ZIP writer
   and the gzip, zstd and lz4 codecs (`zukomp_static_api()`) need zukomp's

@@ -29,7 +29,13 @@
  *     differs;
  *   - the two chunkings deliver the same bytes and end with the same
  *     status, and the fixed chunking hands over pieces of exactly that
- *     size but the last.
+ *     size but the last;
+ *   - the pull reader (zuar_zip_member_*, roadmap Stage 8), asked for
+ *     pieces of sizes taken from the input's own bytes, ends with the
+ *     push stream's status; on ZUAR_OK and ZUAR_E_CRC it hands over the
+ *     push stream's bytes exactly, otherwise a prefix of them; a piece
+ *     is short only at the end, and a call after the end or a failure
+ *     returns the same again with nothing.
  *
  * A broken property calls __builtin_trap(), which libFuzzer reports as a
  * crash with the input that caused it.
@@ -162,6 +168,72 @@ static zuar_status stream(zuar_zip *z, size_t i, size_t chunk, tally *t,
     return s;
 }
 
+/* The input, for the pull reader's piece sizes. */
+static const uint8_t *fuzz_data;
+static size_t fuzz_size;
+
+/* Pulls member i in pieces whose sizes come from the input, and checks
+ * it against the push stream's status s1 and bytes keep[0..kept). */
+static void check_pull(zuar_zip *z, size_t i, zuar_status s1,
+                       const unsigned char *keep, uint64_t kept)
+{
+    const zuar_zip_entry *e = zuar_zip_entry_at(z, i);
+    zuar_zip_member *m = NULL;
+    unsigned char *buf;
+    uint64_t n = 0;
+    size_t k = 0, got;
+    int short_seen = 0;
+    zuar_status s;
+
+    s = zuar_zip_member_open(z, i, &m);
+    REQUIRE(known_status(s));
+    if (s != ZUAR_OK) {
+        /* The push stream opens the member the same way. */
+        REQUIRE(m == NULL && s == s1 && kept == 0);
+        return;
+    }
+    buf = (unsigned char *)malloc(1u << 16);
+    if (buf == NULL) {
+        zuar_zip_member_free(m);
+        return;
+    }
+    for (;;) {
+        /* 1 to 256 bytes, or, for an odd byte, up to 255 * 256 + 1. */
+        size_t b = fuzz_size > 0 ? fuzz_data[k++ % fuzz_size] : 0;
+        size_t cap = 1 + ((b & 1u) ? b * 256u : b);
+        got = 999;
+        s = zuar_zip_member_read(m, buf, cap, &got);
+        REQUIRE(known_status(s));
+        if (s != ZUAR_OK) {
+            REQUIRE(got == 0);
+            break;
+        }
+        REQUIRE(got <= cap);
+        if (got == 0) {
+            break;
+        }
+        REQUIRE(!short_seen);
+        short_seen = got < cap;
+        REQUIRE(n + got <= e->size);
+        REQUIRE(n + got <= kept || s1 != ZUAR_OK);
+        if (n + got <= kept) {
+            REQUIRE(memcmp(buf, keep + n, got) == 0);
+        }
+        n += got;
+    }
+    REQUIRE(s == s1);
+    if (s == ZUAR_OK || s == ZUAR_E_CRC) {
+        REQUIRE(n == e->size && n == kept);
+    } else {
+        REQUIRE(n <= kept);
+    }
+    /* After the end or a failure: the same again, with nothing. */
+    got = 999;
+    REQUIRE(zuar_zip_member_read(m, buf, 1, &got) == s && got == 0);
+    free(buf);
+    zuar_zip_member_free(m);
+}
+
 static void check_member(zuar_zip *z, size_t i)
 {
     const zuar_zip_entry *e = zuar_zip_entry_at(z, i);
@@ -203,6 +275,7 @@ static void check_member(zuar_zip *z, size_t i)
         REQUIRE(crc_update(0xFFFFFFFFu, keep, (size_t)b.n) ==
                 (b.crc ^ 0xFFFFFFFFu));
     }
+    check_pull(z, i, s1, keep, a.n);
     free(keep);
 }
 
@@ -250,6 +323,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     zuar_zip *z = NULL;
     zuar_status s = zuar_zip_open(&z, data, size, NULL, &LIMITS);
 
+    fuzz_data = data;
+    fuzz_size = size;
     REQUIRE(known_status(s) && s != ZUAR_E_CRC);
     REQUIRE((s == ZUAR_OK) == (z != NULL));
     if (z != NULL) {

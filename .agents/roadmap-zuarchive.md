@@ -890,6 +890,23 @@ here rather than issues of their own.
 - Dispatch gctorture at step 100 on the branch and fix what it finds, with
   any open `gctorture` issue.
 
+**Done (2026-12-03).** The full set dispatched on `main` (375f18d) found
+one failure: valgrind was cancelled at its 60-minute limit inside the
+test step (run 47116660690; 44 minutes at Stage 7, 47 at Stage 8). The
+cost was not the C: profiled locally, 98% of `test-pull.R`'s time was
+testthat's own per-expectation work (waldo's comparison set-up, a
+temporary directory and a locale change per expectation), and five
+loops of differential tests made 12,000 of the suite's 18,000
+expectations. Those loops (`test-pull.R`, `test-capi.R`, `test-cfb.R`'s
+size classes, `test-zip-read.R`'s truncations) now gather a record per
+member, piece size or cut and compare them in one expectation per
+fixture, member or stream: the same comparisons, every one of them
+seen failing with the record that differs named, and the suite's
+expectations down to about 6,000 and its local time by half. Nothing
+is skipped under valgrind that was not before, and valgrind keeps its
+60-minute limit. The same cost was most of gctorture's time, so step
+100 gains as much.
+
 **Tests.**
 
 - Each fix carries the test that would have caught it.

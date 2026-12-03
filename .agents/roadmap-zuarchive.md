@@ -21,7 +21,7 @@ one sub-issue per stage;
 | 5 | [tar read and write](#stage-5--tar-read-and-write) | full | [#7](https://github.com/pedrobtz/zuarchive/issues/7) | [#31](https://github.com/pedrobtz/zuarchive/pull/31) | 2026-12-02 |
 | 6 | [Codecs from zukomp](#stage-6--codecs-from-zukomp) | quick | [#8](https://github.com/pedrobtz/zuarchive/issues/8) | [#32](https://github.com/pedrobtz/zuarchive/pull/32) | 2026-12-03 |
 | 7 | [C API and static archive](#stage-7--c-api-and-static-archive) | full | [#9](https://github.com/pedrobtz/zuarchive/issues/9) | [#34](https://github.com/pedrobtz/zuarchive/pull/34) | 2026-12-03 |
-| 8 | [zuxlsx on zuarchive](#stage-8--zuxlsx-on-zuarchive) | quick | [#10](https://github.com/pedrobtz/zuarchive/issues/10) | | |
+| 8 | [zuxlsx on zuarchive](#stage-8--zuxlsx-on-zuarchive) | full | [#10](https://github.com/pedrobtz/zuarchive/issues/10) | [#36](https://github.com/pedrobtz/zuarchive/pull/36) | 2026-12-03 |
 | 9 | [Assurance](#stage-9--assurance) | quick | [#11](https://github.com/pedrobtz/zuarchive/issues/11) | | |
 | 10 | [Full CI](#stage-10--full-ci) | full | [#12](https://github.com/pedrobtz/zuarchive/issues/12) | | |
 | 11 | [v0.1.0 readiness](#stage-11--v010-readiness) | full | [#13](https://github.com/pedrobtz/zuarchive/issues/13) | | |
@@ -729,7 +729,11 @@ request:
 **Issue.** [#10](https://github.com/pedrobtz/zuarchive/issues/10), sub-issue of
 [v0.1.0](https://github.com/pedrobtz/zuarchive/issues/1).
 
-**CI.** `quick`.
+**CI.** `full — a resumable decoder of untrusted input and a new
+C-interface object: sanitizers, valgrind, fuzz, platform legs.` Changed
+from `quick` on 2026-12-03, when the stage grew by the pull reader: the
+ZIP member decoder became state that outlives a call, and a C consumer
+holds a new object across calls (design §5, 2026-12-03).
 
 **Goal.** A `zuxlsx` branch links `libzuarchive.a` for ZIP and CFB and
 passes its own suite, proving the C API on its first real consumer.
@@ -740,19 +744,77 @@ passes its own suite, proving the C API on its first real consumer.
   `libzuarchive.a`, with a pull request there left open until zuarchive is
   on CRAN.
 - A `revdep.yaml` caller in zuarchive that checks that branch.
+- *Added 2026-12-03 (maintainer):* a pull reader in the C interface,
+  `zuar_archive_member_open()`, `zuar_member_read()` and
+  `zuar_member_close()`, appended to `zuarchive_api_v1`. zuxlsx's xlsxio
+  suspends Expat after each row and pulls the next bytes when asked, which
+  the push stream cannot serve (design §5). The ZIP member decoder
+  (stored, DEFLATE, Zstandard) becomes resumable state and
+  `zuar_zip_stream()` a loop over it; tar is read by position, a Compound
+  File stream whole at open and then in pieces.
 
 **Tests.**
 
 - Consumer: `zuxlsx`'s whole suite on that branch, against this
   repository's head, in `revdep.yaml`.
+- Pull equals read: every member of every fixture, pulled in pieces of 1,
+  7, 4096, 65536 bytes and whole, gives `archive_read()`'s bytes, every
+  piece but the last full, or `archive_read()`'s refusal class, in
+  `test-pull.R`; the same over ZIP, tar, compressed tar and Compound File
+  members with no R, in `ctest/test_capi.c`.
+- Delivered before a refusal: a bad CRC-32 (every byte, then
+  `ZUAR_E_CRC`), a DEFLATE stream cut short and a damaged Zstandard
+  payload hand over by pulling what `zuar_archive_stream()` hands its sink
+  at the same chunk, in `test-pull.R` and `ctest/test_capi.c`.
+- A DEFLATE member larger than tinfl's 32 KiB window, at pieces that
+  cross it and do not divide it, against the bytes written, in
+  `test-pull.R` and `ctest/test_capi.c` (`zip-window.zip`).
+- Limits through the pull path at limit − 1, limit and limit + 1:
+  `max_member` for every format (`test-capi.R`), `max_ratio` and
+  `max_total` (`test-pull.R`), `max_member` from C (`ctest/test_capi.c`).
+- Lifecycle, in `ctest/test_capi.c`: read after the end, read after
+  close, close twice, two members of one archive open at once and
+  interleaved with `zuar_archive_read()`, members of two archives, the
+  archive closed while a member is open, a refused open leaving `NULL`,
+  the table's three new entries.
+- Fuzz: `tools/fuzz/zip.c`'s oracle adds that the pull reader, at piece
+  sizes from the input, agrees with the push stream (status, a prefix of
+  its bytes, all of them on success, short pieces only at the end).
 
 **Exit criteria.**
 
 - `revdep.yaml` green against the `zuxlsx` branch.
-- `R CMD check` passes on the quick profile.
+- Every `**Tests.**` line exists, compares against its oracle and was seen
+  to fail.
+- Full-profile run green on the pull request.
 
 **Design.** [§3](design.md#3-position-in-the-zu-family),
+[§5](design.md#5-public-api-proposed) the pull reader,
 [§11](design.md#11-acceptance-criteria-for-v010) criterion 4.
+
+**Done (2026-12-03).** As written, with the pull reader the maintainer
+chose when zuxlsx's xlsxio could not be served by the push stream. zuxlsx's
+branch is `zuarchive-backend`, with a draft pull request
+([zuxlsx#133](https://github.com/pedrobtz/zuxlsx/pull/133)) that stays
+open until zuarchive is on CRAN. Recorded:
+
+- The gctorture wide step went from 1200 to 1600: `test-pull.R` takes
+  about twice `test-capi.R`'s time under gctorture (154 s against 81 s
+  locally at 1200), and Stage 7's last run already took 392 s of the
+  10-minute budget. No test is skipped under gctorture.
+- `revdep.yaml` runs on pull requests that touch what a consumer compiles
+  or links, weekly (Saturday 15:17 UTC) and on dispatch, and honours the
+  CI labels.
+- zuarchive keeps comparing names byte for byte; zuxlsx resolves OPC part
+  names and Compound File stream names case-insensitively itself, over
+  `zuar_archive_entry_at()`. One behaviour of zuxlsx changes: a Compound
+  File whose root sibling ids loop, which zuxlsx's `cfb.c` read around, is
+  malformed in zuarchive ([MS-CFB] 2.6.4 requires a red-black tree), and
+  zuarchive's check was not loosened.
+- `zuar_archive_open_path()` takes a native-encoding path (`fopen()`), so
+  on Windows before R 4.2 zuxlsx no longer opens a workbook whose UTF-8
+  path falls outside the code page; recorded in zuxlsx's NEWS, and in
+  `zuarchive.h`.
 
 ## Stage 9 — Assurance
 

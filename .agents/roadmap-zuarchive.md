@@ -904,9 +904,14 @@ fixture, member or stream: the same comparisons, every one of them
 seen failing with the record that differs named, and the suite's
 expectations down to about 6,000 and its local time by half. Nothing
 is skipped under valgrind that was not before, and valgrind keeps its
-60-minute limit. Step-100 gctorture on the same commit was green
+60-minute limit: its check step took 34 minutes on #45 (fe1125f). Step-100 gctorture on the same commit was green
 (run 47116686370) but took 113 of its job's 150 minutes; the same
 per-expectation cost was most of that time, so it gains as much.
+
+The roadmap's `nosuggests` and `nold` had never run: both are off by
+default in `r-cmd-check.yml`, so the full profile skipped them. They are
+on now, and `tests/testthat.R` skips the suite when testthat or withr is
+missing, as CRAN's NOSUGGESTS flavor needs.
 
 **Tests.**
 

@@ -22,7 +22,7 @@ one sub-issue per stage;
 | 6 | [Codecs from zukomp](#stage-6--codecs-from-zukomp) | quick | [#8](https://github.com/pedrobtz/zuarchive/issues/8) | [#32](https://github.com/pedrobtz/zuarchive/pull/32) | 2026-12-03 |
 | 7 | [C API and static archive](#stage-7--c-api-and-static-archive) | full | [#9](https://github.com/pedrobtz/zuarchive/issues/9) | [#34](https://github.com/pedrobtz/zuarchive/pull/34) | 2026-12-03 |
 | 8 | [zuxlsx on zuarchive](#stage-8--zuxlsx-on-zuarchive) | full | [#10](https://github.com/pedrobtz/zuarchive/issues/10) | [#36](https://github.com/pedrobtz/zuarchive/pull/36) | 2026-12-03 |
-| 9 | [Assurance](#stage-9--assurance) | quick | [#11](https://github.com/pedrobtz/zuarchive/issues/11) | [#44](https://github.com/pedrobtz/zuarchive/pull/44) | 2026-12-03 |
+| 9 | [Assurance](#stage-9--assurance) | quick | [#11](https://github.com/pedrobtz/zuarchive/issues/11) | none: pushed to `main` (375f18d), see [#11](https://github.com/pedrobtz/zuarchive/issues/11) | 2026-12-03 |
 | 10 | [Full CI](#stage-10--full-ci) | full | [#12](https://github.com/pedrobtz/zuarchive/issues/12) | | |
 | 11 | [v0.1.0 readiness](#stage-11--v010-readiness) | full | [#13](https://github.com/pedrobtz/zuarchive/issues/13) | | |
 | 12 | [Review](#stage-12--review) | full | [#14](https://github.com/pedrobtz/zuarchive/issues/14) | | |

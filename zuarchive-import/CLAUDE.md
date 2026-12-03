@@ -84,6 +84,7 @@ The shared commands, plus:
 R CMD INSTALL . && Rscript tools/ci-run-tests.R      # the suite as CI runs it
 ZUARCHIVE_TEST_SEED=<n> Rscript tools/ci-run-tests.R # replay a shuffled order
 make -C ctest                                        # the R-free core's C tests
+make -C ctest mutation                               # both C suites in one binary, as mutation.yaml builds it
 sh tools/check-symbols.sh src/zuarchive.so src/*.o src/core/*.o  # exports, banned symbols
 sh tools/check-symbols.sh --archive src/libzuarchive.a  # the archive's prefixes, no R
 sh tools/check-linking.sh                            # a consumer links libzuarchive.a (every OS in CI)
@@ -252,8 +253,16 @@ write-token callers pinned to the commit of `v1.48.1`):
   consumer compiles or links (`inst/include/`, `src/core/`, the build,
   `DESCRIPTION`), honouring the CI labels, weekly (Saturday 15:17 UTC) and
   on dispatch.
+- `mutation.yaml`: `mutation.yml` (Mull) over all of `src/core/`, against
+  `ctest/mutation-build/zuar_mutation` (`make -C ctest mutation`, both C
+  suites in one binary, `ctest/mutation_main.c`), zukomp installed from
+  source at fuzz.yaml's commit; weekly, on dispatch, and on pull requests
+  that touch `ctest/Makefile`, `ctest/mutation_main.c` or the workflow.
+  About 2100 mutants in under ten minutes. Reported, never gated: the
+  survivors are read, and the R suite is the oracle for most of them
+  (#43).
 - `cran-release.yaml`: `cran-release.yml`.
 - `pkgdown.yaml`: the scaffold's own site build.
 
-The weekly slot is Saturday 15:00 UTC (R-CMD-check :07, native-checks :27,
-revdep :17, platforms :37, coverage :47, assurance :57).
+The weekly slot is Saturday 15:00 UTC (R-CMD-check :07, mutation :12,
+native-checks :27, revdep :17, platforms :37, coverage :47, assurance :57).

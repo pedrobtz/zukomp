@@ -22,7 +22,7 @@ one sub-issue per stage;
 | 6 | [Codecs from zukomp](#stage-6--codecs-from-zukomp) | quick | [#8](https://github.com/pedrobtz/zuarchive/issues/8) | [#32](https://github.com/pedrobtz/zuarchive/pull/32) | 2026-12-03 |
 | 7 | [C API and static archive](#stage-7--c-api-and-static-archive) | full | [#9](https://github.com/pedrobtz/zuarchive/issues/9) | [#34](https://github.com/pedrobtz/zuarchive/pull/34) | 2026-12-03 |
 | 8 | [zuxlsx on zuarchive](#stage-8--zuxlsx-on-zuarchive) | full | [#10](https://github.com/pedrobtz/zuarchive/issues/10) | [#36](https://github.com/pedrobtz/zuarchive/pull/36) | 2026-12-03 |
-| 9 | [Assurance](#stage-9--assurance) | quick | [#11](https://github.com/pedrobtz/zuarchive/issues/11) | | |
+| 9 | [Assurance](#stage-9--assurance) | quick | [#11](https://github.com/pedrobtz/zuarchive/issues/11) | [#44](https://github.com/pedrobtz/zuarchive/pull/44) | 2026-12-03 |
 | 10 | [Full CI](#stage-10--full-ci) | full | [#12](https://github.com/pedrobtz/zuarchive/issues/12) | | |
 | 11 | [v0.1.0 readiness](#stage-11--v010-readiness) | full | [#13](https://github.com/pedrobtz/zuarchive/issues/13) | | |
 | 12 | [Review](#stage-12--review) | full | [#14](https://github.com/pedrobtz/zuarchive/issues/14) | | |
@@ -849,6 +849,18 @@ open until zuarchive is on CRAN. Recorded:
 - Read the mutation survivors, the fuzz-reach gap lists and the native
   coverage gaps; file the ones that show a missing oracle as issues.
 
+**Done (2026-12-03).** `mutation.yaml` mutates all nine files of
+`src/core/` against one binary running both C suites (`make -C ctest
+mutation`): 2143 mutants in about seven minutes. The native coverage and
+fuzz-reach lists, read against the C suite's own coverage, gave four
+missing oracles, each fixed here with its test (#37, #38, #39, #40). The
+I/O failure paths (#41), the writers' interrupt tick (#42) and the
+mutation survivors' triage (#43) are under "After 0.1.0". #28, a macOS
+crash under allocation failure, is in zukomp's miniz
+([pedrobtz/zukomp#180](https://github.com/pedrobtz/zukomp/issues/180)).
+Deviation: the stage planned no new tests; the four small gaps got theirs
+here rather than issues of their own.
+
 **Tests.**
 
 - None new by design: each survivor or gap that needs a test becomes an
@@ -958,6 +970,23 @@ is left.
   zuarchive. Waits on zuarchive being on CRAN.
 - [§1.3](design.md#13-the-admission-test): `anydoc`, `zufmi`, `zuxbrl`,
   `zak` and `dastash` as consumers. Their own roadmaps.
+- [§7](design.md#7-testing-and-validation), from Stage 9:
+  - [#41](https://github.com/pedrobtz/zuarchive/issues/41), read and write
+    failures of the C library injected on the path routes. Needs a
+    fault-injection harness; the paths already return an error class
+    whatever the cause.
+  - [#42](https://github.com/pedrobtz/zuarchive/issues/42), interrupting
+    a long write. Needs a seam into the writers' tick; the unwind it
+    would test is the one `archive_stream()`'s callbacks exercise.
+  - [#43](https://github.com/pedrobtz/zuarchive/issues/43), the C suite's
+    mutation survivors judged against the R suite's oracles. A C replay
+    of the fixtures' expectations, so the report reads; the behaviour is
+    checked by the R suite already.
+  - [#28](https://github.com/pedrobtz/zuarchive/issues/28), miniz's
+    `mktime()` crashing on macOS when an allocation inside it fails. The
+    call is in `libzukomp.a`; fixed there
+    ([pedrobtz/zukomp#180](https://github.com/pedrobtz/zukomp/issues/180)),
+    zuarchive takes it by raising `LinkingTo: zukomp (>= …)`.
 
 ## Prerequisites in other repositories
 

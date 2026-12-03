@@ -41,9 +41,10 @@ doubles, in the order of the arguments.
 }
 \description{
 Every reader treats its input as hostile. \code{archive_limits()} collects the
-bounds it enforces, for \code{\link[=archive_open]{archive_open()}} to attach to a handle. Stage 1
-of the roadmap validates the values; the readers that enforce them arrive
-with ZIP, tar and Compound File reading.
+bounds it enforces, for \code{\link[=archive_open]{archive_open()}} to attach to a handle; the
+readers (\code{\link[=archive_list]{archive_list()}}, \code{\link[=archive_read]{archive_read()}}, \code{\link[=archive_stream]{archive_stream()}} and
+\code{\link[=archive_extract]{archive_extract()}}) check every member against them before handing over
+its bytes.
 }
 \section{Conditions}{
 

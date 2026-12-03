@@ -1,6 +1,6 @@
 Package: zuarchive
 Title: Read and Write ZIP and Tar Archives, and Read Compound Files
-Version: 0.0.0.9000
+Version: 0.1.0
 Authors@R:
     c(person("Pedro", "Baltazar", , "pedrobtz@gmail.com", role = c("aut", "cre", "cph")),
       person("The Go Authors", role = "cph",
@@ -21,6 +21,7 @@ BugReports: https://github.com/pedrobtz/zuarchive/issues
 Depends:
     R (>= 4.1)
 Encoding: UTF-8
+Language: en-GB
 Roxygen: list(markdown = TRUE)
 LinkingTo:
     zukomp (>= 0.2.0)

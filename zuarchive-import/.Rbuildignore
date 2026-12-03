@@ -26,3 +26,4 @@
 ^tools/check-linking\.(sh|R)$
 ^\.check-linking$
 ^tools/revdep$
+^README\.Rmd$

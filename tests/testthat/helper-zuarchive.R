@@ -120,3 +120,46 @@ limits_in_c <- function(limits) {
 under_valgrind <- function() {
   grepl("vgpreload", Sys.getenv("LD_PRELOAD"), fixed = TRUE)
 }
+
+# The C compiler R builds packages with, as a command and its arguments.
+r_cc <- function() {
+  strsplit(
+    trimws(system2(
+      file.path(R.home("bin"), "R"),
+      c("CMD", "config", "CC"),
+      stdout = TRUE
+    )),
+    " "
+  )[[1]]
+}
+
+# libzuarchive.a (roadmap Stage 7): the installed one, under lib${R_ARCH},
+# or the one the build left in the source tree; "" when neither exists.
+zuarchive_archive_path <- function() {
+  arch <- .Platform$r_arch
+  lib <- if (nzchar(arch)) file.path("lib", arch) else "lib"
+  installed <- system.file(lib, "libzuarchive.a", package = "zuarchive")
+  if (nzchar(installed)) {
+    return(installed)
+  }
+  root <- source_root()
+  built <- if (nzchar(root)) file.path(root, "src", "libzuarchive.a") else ""
+  if (nzchar(built) && file.exists(built)) built else ""
+}
+
+# Compiles `code` with every warning an error, as C99 -pedantic unless
+# `strict` is FALSE. Returns the compiler's output, with its exit status as
+# the "status" attribute.
+compile_probe <- function(code, flags = character(), strict = TRUE) {
+  cc <- r_cc()
+  dir <- withr::local_tempdir(.local_envir = parent.frame())
+  src <- file.path(dir, "probe.c")
+  writeLines(code, src)
+  suppressWarnings(system2(
+    cc[[1]],
+    c(cc[-1], if (strict) c("-std=c99", "-pedantic"), "-Wall", "-Wextra",
+      "-Werror", "-fsyntax-only", flags, shQuote(src)),
+    stdout = TRUE,
+    stderr = TRUE
+  ))
+}

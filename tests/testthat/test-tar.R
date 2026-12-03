@@ -326,6 +326,47 @@ test_that("pax and GNU records apply to the next member only, the last of each k
   expect_error(archive_list(archive_open(orphan, format = "tar")), class = "zuarchive_error_malformed")
 })
 
+test_that("an empty pax value keeps the header's own field, as Go's mergePAX does (#39)", {
+  # Go keeps its records in a map, so a later record of a key replaces an
+  # earlier one, and an empty value then leaves the ustar field in place.
+  b <- tar_build(
+    tar_pax(list(size = "3", size = "", mtime = "12", mtime = "")),
+    tar_entry("a", "x", mtime = 7),
+    tar_pax(list(size = "", mtime = "")),
+    tar_entry("b", "yz", mtime = 9)
+  )
+  z <- archive_open(b, format = "tar")
+  got <- archive_list(z)
+  expect_identical(got$name, c("a", "b"))
+  expect_identical(as.numeric(got$size), c(1, 2))
+  expect_identical(as.numeric(got$mtime), c(7, 9))
+  expect_identical(archive_read(z, "a"), charToRaw("x"))
+  expect_identical(archive_read(z, "b"), charToRaw("yz"))
+})
+
+test_that("a pax uid or gid that is not a number, and a negative size, are malformed (#39)", {
+  # Go: strconv.ParseInt on uid and gid, and handleRegularFile's nb < 0.
+  ok <- tar_build(tar_pax(list(uid = "12", gid = "-3")), tar_entry("a", "x"))
+  expect_identical(archive_list(archive_open(ok, format = "tar"))$name, "a")
+  bad <- list(
+    uid = tar_build(tar_pax(list(uid = "1x")), tar_entry("a", "x")),
+    gid = tar_build(tar_pax(list(gid = " 2")), tar_entry("a", "x")),
+    pax_size = tar_build(tar_pax(list(size = "-1")), tar_entry("a", "x")),
+    # base-256 -1 in the ustar size field
+    size = tar_build(tar_entry("a", "x", size = as.raw(rep(0xff, 12))))
+  )
+  for (case in names(bad)) {
+    expect_error(
+      archive_list(archive_open(bad[[case]], format = "tar")),
+      class = "zuarchive_error_malformed",
+      info = case
+    )
+  }
+  # A directory's size is not read, negative or not (isHeaderOnlyType).
+  dir <- tar_build(tar_entry("d/", type = "5", size = as.raw(rep(0xff, 12))))
+  expect_identical(archive_list(archive_open(dir, format = "tar"))$type, "directory")
+})
+
 test_that("a duplicate name lists twice and reads as malformed", {
   z <- archive_open(fixture("hostile/tar-duplicate.tar"))
   expect_identical(archive_list(z)$name, c("good.txt", "a.txt", "a.txt"))

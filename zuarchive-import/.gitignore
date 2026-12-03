@@ -59,3 +59,4 @@ ctest/zuar_ctest
 *.dSYM
 ctest/zuar_capi_test
 /.check-linking/
+ctest/mutation-build/

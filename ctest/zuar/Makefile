@@ -3,6 +3,7 @@
 #
 #   make -C ctest            # build and run
 #   make -C ctest CC=clang CFLAGS='-fsanitize=address,undefined -g'
+#   make -C ctest mutation   # the one binary mutation.yaml runs (below)
 #
 # tools/fuzz/zip.c, cfb.c and tar.c build the same core under
 # libFuzzer.
@@ -44,7 +45,49 @@ run: $(BIN) $(API_BIN)
 	$(BIN)
 	$(API_BIN)
 
+# The mutation build (roadmap Stage 9, .github/workflows/mutation.yaml):
+# both suites in one binary, zuar_mutation, through mutation_main.c, so
+# Mull judges each mutant against all the C tests at once. Mull re-parses
+# every file from its recorded command line, and a command that compiles
+# several files cannot be re-parsed (r-actions mutation.yml), so here each
+# source is compiled by a command of its own into $(MUT_DIR) and linked
+# separately. The directory is emptied first: objects from a plain build
+# would give Mull an uninstrumented binary that reports no mutants. The
+# fixtures' absolute path goes to test_capi.c, because the binary runs in a
+# private directory, not in ctest/. Warnings are not errors here: this
+# build is Mull's clang at -O0, not a warnings gate (the plain build is).
+MUT_DIR = mutation-build
+MUT_BIN = $(MUT_DIR)/zuar_mutation
+MUT_CORE = zuar_api zuar_cfb zuar_codec zuar_core zuar_path zuar_tar \
+  zuar_tarw zuar_zip zuar_zipw
+MUT_OBJS = $(MUT_CORE:%=$(MUT_DIR)/%.o) $(MUT_DIR)/test_core.o \
+  $(MUT_DIR)/test_capi.o $(MUT_DIR)/mutation_main.o
+MUT_CFLAGS = $(filter-out -Werror,$(WARN)) $(CFLAGS) $(MINIZ_DEFS) -I'$(ZUKOMP)/include'
+
+mutation:
+	rm -rf $(MUT_DIR)
+	mkdir -p $(MUT_DIR)
+	$(MAKE) $(MUT_BIN)
+
+$(MUT_BIN): $(MUT_OBJS)
+	$(CC) $(CFLAGS) -o $@ $(MUT_OBJS) '$(ZUKOMP)/lib/libzukomp.a' -lm
+
+$(MUT_DIR)/%.o: $(CORE)/%.c
+	$(CC) $(MUT_CFLAGS) -I$(CORE) -c $< -o $@
+
+$(MUT_DIR)/test_core.o: test_core.c
+	$(CC) $(MUT_CFLAGS) -I$(CORE) -Dmain=zuar_test_core_main -c test_core.c -o $@
+
+$(MUT_DIR)/test_capi.o: test_capi.c
+	$(CC) $(MUT_CFLAGS) -I$(INCLUDE) -Dmain=zuar_test_capi_main \
+	  -DZUAR_FIXTURES='"$(CURDIR)/../tests/testthat/fixtures/"' \
+	  -c test_capi.c -o $@
+
+$(MUT_DIR)/mutation_main.o: mutation_main.c
+	$(CC) $(MUT_CFLAGS) -c mutation_main.c -o $@
+
 clean:
 	rm -f $(BIN) $(API_BIN)
+	rm -rf $(MUT_DIR)
 
-.PHONY: all run clean
+.PHONY: all run mutation clean

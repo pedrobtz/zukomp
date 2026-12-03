@@ -5,7 +5,8 @@
  * effect, and the bytes of fixtures whose members are known (written out
  * here, from tests/testthat/fixtures/PROVENANCE). Exit status 0 when every
  * check passes. Run from ctest/ (make -C ctest), so the fixtures are at
- * ../tests/testthat/fixtures. */
+ * ../tests/testthat/fixtures; the mutation build (ctest/mutation_main.c)
+ * runs elsewhere and passes their absolute path as ZUAR_FIXTURES. */
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,7 +27,11 @@ static int checks = 0;
         }                                                                    \
     } while (0)
 
+#if defined(ZUAR_FIXTURES)
+#define FIXTURES ZUAR_FIXTURES
+#else
 #define FIXTURES "../tests/testthat/fixtures/"
+#endif
 #define ZIP_ONE FIXTURES "zip-one.zip" /* hello.txt, HELLO_ZIP */
 #define CFB_V3 FIXTURES "cfb/v3-tree.cfb"
 #define TAR_USTAR FIXTURES "tar-ustar.tar" /* hello.txt, as ZIP_ONE */

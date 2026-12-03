@@ -18,25 +18,31 @@ test_that("pulling every member in any piece size gives archive_read()'s bytes o
     fmt <- archive_format(z)
     if (is.na(fmt)) fmt <- "zip"
     bytes <- read_bytes(f)
+    # One expectation per fixture, over a record per member and piece size:
+    # the same comparisons, without testthat's per-expectation cost, which
+    # was most of the suite's time under valgrind (#12).
+    got_f <- want_f <- list()
     for (name in unique(lst$name[nzchar(lst$name)])) {
       want <- r_read(z, name)
       size <- if (is.character(want)) 1 else length(want)
       for (chunk in pull_chunks(size)) {
-        info <- c(f, name, chunk)
+        key <- paste(name, chunk)
         got <- capi(bytes, name, mode = "pull", chunk = chunk)
         if (is.character(want)) {
-          expect_identical(capi_class(got$status, fmt), want, info = info)
+          got_f[[key]] <- capi_class(got$status, fmt)
+          want_f[[key]] <- want
           next
         }
-        expect_identical(got$status, "ZUAR_OK", info = info)
-        expect_identical(got$bytes, want, info = info)
         # Every piece but the last is exactly the size asked for.
-        expect_identical(got$chunks, as.double(ceiling(length(want) / chunk)),
-                         info = info)
-        expect_false(got$ragged, info = info)
+        got_f[[key]] <- got[c("status", "bytes", "chunks", "ragged")]
+        want_f[[key]] <- list(
+          status = "ZUAR_OK", bytes = want,
+          chunks = as.double(ceiling(length(want) / chunk)), ragged = FALSE
+        )
       }
       checked <- checked + 1L
     }
+    expect_identical(got_f, want_f, info = f)
   }
   expect_gt(checked, 200L)
 })
@@ -160,19 +166,32 @@ test_that("a refused member hands over the same bytes however it is chunked", {
       if (identical(whole$status, "ZUAR_E_CRC")) {
         next
       }
+      got_m <- want_m <- list()
       for (chunk in c(1, 7, 100)) {
-        info <- c(basename(f), name, chunk)
+        key <- as.character(chunk)
         streamed <- capi(bytes, name, mode = "stream", chunk = chunk)
         pulled <- capi(bytes, name, mode = "pull", chunk = chunk)
         n <- length(streamed$bytes)
-        expect_identical(streamed$status, whole$status, info = info)
-        expect_lte(n, length(whole$bytes))
-        expect_lt(length(whole$bytes) - n, chunk)
-        expect_identical(n %% chunk, 0, info = info)
-        expect_identical(streamed$bytes, whole$bytes[seq_len(n)], info = info)
-        expect_identical(pulled$status, whole$status, info = info)
-        expect_identical(pulled$bytes, streamed$bytes, info = info)
+        got_m[[key]] <- list(
+          streamed_status = streamed$status,
+          not_past_whole = n <= length(whole$bytes),
+          short_by_less_than_a_piece = length(whole$bytes) - n < chunk,
+          whole_pieces = n %% chunk,
+          streamed_bytes = streamed$bytes,
+          pulled_status = pulled$status,
+          pulled_bytes = pulled$bytes
+        )
+        want_m[[key]] <- list(
+          streamed_status = whole$status,
+          not_past_whole = TRUE,
+          short_by_less_than_a_piece = TRUE,
+          whole_pieces = 0,
+          streamed_bytes = whole$bytes[seq_len(n)],
+          pulled_status = whole$status,
+          pulled_bytes = streamed$bytes
+        )
       }
+      expect_identical(got_m, want_m, info = c(basename(f), name))
       checked <- checked + 1L
     }
   }

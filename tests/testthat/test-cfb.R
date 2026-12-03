@@ -101,20 +101,25 @@ test_that("the listing is the tree in order, each storage before its children", 
 
 test_that("streams of every size class read the same whole and in chunks", {
   z <- archive_open(cfb_fixture("v4-tree.cfb"))
+  # One expectation per stream over a record per chunk size (#12).
   for (name in cfb_streams(z)) {
     whole <- archive_read(z, name)
     n <- length(whole)
+    got_s <- want_s <- list()
     for (chunk in unique(pmax(1, c(1, 63, 64, 65, 511, 512, 513, 4096,
                                    n - 1, n, n + 1)))) {
+      key <- as.character(chunk)
       got <- stream_all(z, name, chunk)
-      expect_identical(got$bytes, whole, info = paste(name, chunk))
-      expect_identical(got$n, as.numeric(n), info = paste(name, chunk))
       k <- length(got$lengths)
-      if (k > 0) {
-        expect_true(all(got$lengths[-k] == chunk), info = paste(name, chunk))
-        expect_lte(got$lengths[k], chunk)
-      }
+      got_s[[key]] <- list(
+        bytes = got$bytes, n = got$n,
+        whole_pieces = all(got$lengths[-k] == chunk),
+        last_fits = k == 0 || got$lengths[k] <= chunk
+      )
+      want_s[[key]] <- list(bytes = whole, n = as.numeric(n),
+                            whole_pieces = TRUE, last_fits = TRUE)
     }
+    expect_identical(got_s, want_s, info = name)
   }
 })
 

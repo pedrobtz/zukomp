@@ -22,27 +22,37 @@ test_that("the C interface's default limits are archive_limits()'", {
 test_that("the C interface lists every fixture as archive_list() does", {
   files <- capi_fixtures()
   expect_gt(length(files), 100L)
+  # One record per fixture and one expectation over them all: the same
+  # comparisons, without testthat's per-expectation cost, which was most
+  # of the suite's time under valgrind (#12). A difference names its file.
+  got_all <- want_all <- got_mtime <- want_mtime <- list()
   for (f in files) {
+    key <- paste0(basename(dirname(f)), "/", basename(f))
     want <- tryCatch(archive_list(archive_open(f)),
                      error = function(e) class(e)[[1L]])
     got <- capi(read_bytes(f), mode = "list")
     if (is.character(want)) {
-      expect_false(identical(got$status, "ZUAR_OK"), info = f)
       fmt <- tryCatch(archive_format(f), error = function(e) NA)
-      expect_identical(
-        capi_class(got$status, if (is.na(fmt)) "zip" else fmt),
-        want,
-        info = f
+      got_all[[key]] <- list(
+        refused = !identical(got$status, "ZUAR_OK"),
+        class = capi_class(got$status, if (is.na(fmt)) "zip" else fmt)
       )
+      want_all[[key]] <- list(refused = TRUE, class = want)
       next
     }
-    expect_identical(got$status, "ZUAR_OK", info = f)
-    expect_identical(got$name, want$name, info = f)
-    expect_identical(got$size, as.double(want$size), info = f)
-    expect_identical(got$compressed, as.double(want$compressed), info = f)
-    expect_identical(capi_types[got$type], want$type, info = f)
-    expect_equal(got$mtime, as.double(want$mtime), info = f)
+    got_all[[key]] <- list(
+      status = got$status, name = got$name, size = got$size,
+      compressed = got$compressed, type = capi_types[got$type]
+    )
+    got_mtime[[key]] <- got$mtime
+    want_mtime[[key]] <- as.double(want$mtime)
+    want_all[[key]] <- list(
+      status = "ZUAR_OK", name = want$name, size = as.double(want$size),
+      compressed = as.double(want$compressed), type = want$type
+    )
   }
+  expect_identical(got_all, want_all)
+  expect_equal(got_mtime, want_mtime)
 })
 
 test_that("the C interface reads and streams every member as archive_read() does", {
@@ -57,27 +67,35 @@ test_that("the C interface reads and streams every member as archive_read() does
     fmt <- archive_format(z)
     if (is.na(fmt)) fmt <- "zip"
     bytes <- read_bytes(f)
+    # One expectation per fixture over a record per member, as in
+    # test-pull.R (#12).
+    got_f <- want_f <- list()
     for (name in unique(lst$name[nzchar(lst$name)])) {
       want <- r_read(z, name)
       whole <- capi(bytes, name)
       streamed <- capi(bytes, name, mode = "stream", chunk = 7)
       if (is.character(want)) {
-        expect_identical(capi_class(whole$status, fmt), want, info = c(f, name))
-        expect_identical(capi_class(streamed$status, fmt), want,
-                         info = c(f, name))
+        got_f[[name]] <- list(capi_class(whole$status, fmt),
+                              capi_class(streamed$status, fmt))
+        want_f[[name]] <- list(want, want)
         next
       }
       checked <- checked + 1L
-      expect_identical(whole$status, "ZUAR_OK", info = c(f, name))
-      expect_identical(whole$bytes, want, info = c(f, name))
-      expect_identical(streamed$status, "ZUAR_OK", info = c(f, name))
-      expect_identical(streamed$bytes, want, info = c(f, name))
-      expect_identical(streamed$delivered, as.double(length(want)))
       # Every chunk but the last is exactly 7 bytes.
-      expect_identical(streamed$chunks, as.double(ceiling(length(want) / 7)),
-                       info = c(f, name))
-      expect_false(streamed$ragged, info = c(f, name))
+      got_f[[name]] <- list(
+        whole_status = whole$status, whole_bytes = whole$bytes,
+        streamed_status = streamed$status, streamed_bytes = streamed$bytes,
+        delivered = streamed$delivered, chunks = streamed$chunks,
+        ragged = streamed$ragged
+      )
+      want_f[[name]] <- list(
+        whole_status = "ZUAR_OK", whole_bytes = want,
+        streamed_status = "ZUAR_OK", streamed_bytes = want,
+        delivered = as.double(length(want)),
+        chunks = as.double(ceiling(length(want) / 7)), ragged = FALSE
+      )
     }
+    expect_identical(got_f, want_f, info = f)
   }
   expect_gt(checked, 200L)
 })

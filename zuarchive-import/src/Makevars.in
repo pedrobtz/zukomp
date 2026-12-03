@@ -32,6 +32,12 @@ PKG_LIBS = '@ZUKOMP_LIB@/libzukomp.a'
 # core/, and a $(wildcard ...) would need SystemRequirements: GNU make.
 OBJECTS = \
   zuarchive.o \
+  $(CORE_OBJECTS)
+
+# The R-free core: everything in OBJECTS but the .Call glue, and exactly what
+# libzuarchive.a holds (below).
+CORE_OBJECTS = \
+  core/zuar_api.o \
   core/zuar_cfb.o \
   core/zuar_codec.o \
   core/zuar_core.o \
@@ -40,3 +46,34 @@ OBJECTS = \
   core/zuar_tarw.o \
   core/zuar_zip.o \
   core/zuar_zipw.o
+
+# ---------------------------------------------------------------------------
+# libzuarchive.a, the static archive of the C interface (inst/include/
+# zuarchive.h, roadmap Stage 7), installed to <pkg>/lib${R_ARCH} by
+# src/install.libs.R, as zukomp installs libzukomp.a.
+#
+# It holds the core's objects, the very ones compiled for zuarchive.so, and
+# nothing else: not zuarchive.o (R), and not libzukomp.a, whose miniz and
+# codecs the core calls. A consumer links this archive and then zukomp's
+# (design section 7, decided 2026-12-03): one miniz in the binary however
+# many zu* archives it links. The objects carry $(CPICFLAGS) and
+# $(C_VISIBILITY) from $(ALL_CFLAGS), so they link into a consumer's shared
+# object and none of their symbols is exported from it.
+#
+# "all" must be the first target in this file: make takes the first target
+# it reads as the default goal (Writing R Extensions 1.2.1).
+.PHONY: all zuarchive-archive-clean
+
+all: $(SHLIB) libzuarchive.a
+
+libzuarchive.a: $(CORE_OBJECTS)
+	rm -f libzuarchive.a
+	$(AR) rcs libzuarchive.a $(CORE_OBJECTS)
+
+# R's shlib-clean (--preclean, R CMD INSTALL's cleanup) knows only OBJECTS
+# and the shared object; this adds the archive, so an in-tree rebuild never
+# installs a stale one. A target without a recipe adds prerequisites.
+shlib-clean: zuarchive-archive-clean
+
+zuarchive-archive-clean:
+	rm -f libzuarchive.a

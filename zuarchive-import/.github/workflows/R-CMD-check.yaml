@@ -31,6 +31,15 @@ jobs:
       # schedule, on a manual dispatch, and on a pull request labelled
       # `full-ci`.
       profile: auto
+      # CRAN's two configuration flavors, off by default upstream; both run
+      # under the full profile only (Stage 10, 2026-12-03). nosuggests: the
+      # package suggests five packages and its tests need testthat and
+      # withr, so it checks that nothing treats a Suggests as a hard
+      # dependency (tests/testthat.R skips the suite without them). nold:
+      # R built --disable-long-double, for the readers' number parsing
+      # (tar's octal and base-256 fields, pax decimals, DOS times).
+      nosuggests: true
+      nold: true
       # The shared four legs plus Windows on R-devel, the combination CRAN's
       # own r-devel-windows check runs and no other leg reaches. It runs in
       # the full profile only, so a quick pull request pays nothing for it.

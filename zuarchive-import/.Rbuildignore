@@ -25,3 +25,4 @@
 ^tools/zuarchivelink$
 ^tools/check-linking\.(sh|R)$
 ^\.check-linking$
+^tools/revdep$

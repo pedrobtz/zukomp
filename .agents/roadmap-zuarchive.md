@@ -596,6 +596,12 @@ asked for.
     4 h 25 min. `timeout-minutes` is now 360, the hosted runner's
     maximum, and step 20 has a 345-minute test budget, so outgrowing it
     is a red check, not a cancelled one. No test is skipped under it.
+  - 2026-12-03, by the maintainer's decision: the scheduled and
+    dispatched gctorture runs use step 100 instead of 20. The first
+    step-100 run took 59 minutes for the whole job, green (run
+    47050672562); the job has 150 minutes and the tests 135, leaving
+    room for Stage 7's tests. The step-20 run on f58b8d5 was cancelled
+    unfinished.
 
 ## Stage 6 — Codecs from zukomp
 
@@ -776,7 +782,7 @@ passes its own suite, proving the C API on its first real consumer.
 
 - Run the full profile (`full-ci`) and fix what it finds: valgrind, ASan,
   every platform leg, `nosuggests`, `nold`, cran-special.
-- Dispatch gctorture at step 20 on the branch and fix what it finds, with
+- Dispatch gctorture at step 100 on the branch and fix what it finds, with
   any open `gctorture` issue.
 
 **Tests.**
@@ -786,7 +792,7 @@ passes its own suite, proving the C API on its first real consumer.
 **Exit criteria.**
 
 - A full-profile run green on the pull request, a dispatched one green on
-  the merge commit, and a dispatched step-20 gctorture run green on the
+  the merge commit, and a dispatched step-100 gctorture run green on the
   pull request's last commit.
 
 **Design.** [§11](design.md#11-acceptance-criteria-for-v010).

@@ -20,29 +20,32 @@ permissions:
   contents: read
 
 # Pull requests and pushes run the wide quick-step under a 10-minute budget;
-# past it the check fails. The schedule and a manual dispatch run step 20,
-# the sensitive setting, which can take hours: dispatch it on a branch with
+# past it the check fails. The schedule and a manual dispatch run step 100
+# (2026-12-03, the maintainer's choice: step 20 needs over four hours): dispatch it on a branch with
 # `gh workflow run gctorture.yaml --ref <branch>` before a release, or before
 # merging a change to PROTECTs or finalizers.
 jobs:
   gctorture:
     uses: pedrobtz/r-actions/.github/workflows/gctorture.yml@v1
     with:
+      step: 100
       profile: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full' || 'quick' }}
       # Pull requests: 10 minutes for the wide step. Schedule and dispatch:
-      # 345 minutes for step 20, under the job's 360.
-      test-timeout-minutes: ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && 10 || 345 }}
+      # 135 minutes for step 100, under the job's 150.
+      test-timeout-minutes: ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && 10 || 135 }}
       # The per-PR wide step. 500 (the default) took 527 s at Stage 4 and
       # ran past the 10-minute budget once Stage 5's tar tests came
       # (2026-12-02, about 700 s estimated from the per-file times); the
-      # cost scales about as 1/step, so 800 brings it near 440 s. Step 20
+      # cost scales about as 1/step, so 800 brings it near 440 s. Step 100
       # (schedule, dispatch) is unchanged.
       quick-step: 800
-      # Step 20 needs about 4 h 25 min at Stage 5 (2026-12-03: cancelled at
-      # 240 inside zip-write, about 500 times the plain suite's time). 360
-      # is the hosted runner's maximum; the 345-minute test budget above
-      # makes outgrowing it a red check rather than a cancelled one.
-      timeout-minutes: 360
+      # Step 20 needed about 4 h 25 min at Stage 5 (2026-12-03: cancelled
+      # at 240 minutes inside zip-write), so the sensitive run is step 100.
+      # Step 100 took 59 minutes for the whole job after Stage 6
+      # (2026-12-03, run 47050672562); Stage 7's tests add about 45%. The
+      # test budget below the job's keeps outgrowing it a red check rather
+      # than a cancelled one.
+      timeout-minutes: 150
 
   # A scheduled failure otherwise notifies only whoever last edited the cron
   # line. This keeps one open issue, labelled gctorture, while the scheduled
@@ -77,7 +80,7 @@ jobs:
           fi
           # A job that reached timeout-minutes is `cancelled`; that is a
           # failure here too.
-          body="Scheduled gctorture at step 20 ended \`$RESULT\` on ${SHA:0:7}: $RUN"
+          body="Scheduled gctorture at step 100 ended \`$RESULT\` on ${SHA:0:7}: $RUN"
           if [ -n "$open" ]; then
             gh issue comment "$open" --repo "$REPO" --body "$body"
           else

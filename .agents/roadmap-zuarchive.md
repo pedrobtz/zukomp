@@ -597,9 +597,11 @@ asked for.
     maximum, and step 20 has a 345-minute test budget, so outgrowing it
     is a red check, not a cancelled one. No test is skipped under it.
   - 2026-12-03, by the maintainer's decision: the scheduled and
-    dispatched gctorture runs use step 100 instead of 20, with a
-    180-minute job and a 165-minute test budget until the first run
-    measures it. The step-20 run on f58b8d5 was cancelled unfinished.
+    dispatched gctorture runs use step 100 instead of 20. The first
+    step-100 run took 59 minutes for the whole job, green (run
+    47050672562); the job has 150 minutes and the tests 135, leaving
+    room for Stage 7's tests. The step-20 run on f58b8d5 was cancelled
+    unfinished.
 
 ## Stage 6 — Codecs from zukomp
 

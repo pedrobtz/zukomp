@@ -62,7 +62,11 @@ R CMD INSTALL --preclean --no-multiarch --library="$LIB" \
   tools/zuarchivelink >/dev/null
 
 so=$(find "$LIB/zuarchivelink/libs" -name 'zuarchivelink.*' | head -1)
-if command -v nm >/dev/null 2>&1 && [ -n "$so" ] &&
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) windows=yes ;;
+  *) windows=no ;;
+esac
+if [ "$windows" = no ] && command -v nm >/dev/null 2>&1 && [ -n "$so" ] &&
    [ "$(nm "$so" 2>/dev/null | wc -l | tr -d ' ')" != "0" ]; then
   echo "==> zuarchive's code is linked into the fixture, and none of it is exported"
   # Undefined zuar_ symbols would be left for the loader: macOS links
@@ -74,16 +78,17 @@ if command -v nm >/dev/null 2>&1 && [ -n "$so" ] &&
   [ "$d" = "1" ] || { echo "FAIL: zuar_archive_open_mem is not linked into $so" >&2; exit 1; }
   sh tools/check-symbols.sh --package zuarchivelink "$so"
 else
-  # Windows: R installs a PE DLL whose symbols mingw nm does not list, and
-  # its link is strict, so a dropped PKG_LIBS failed the install above.
-  echo "==> skipped the symbol audit: nm reports nothing for $so"
+  # Windows: R exports from a .def file and mingw nm does not read a PE
+  # DLL's export table (tools/check-symbols.sh says so), and the link is
+  # strict, so a dropped PKG_LIBS failed the install above.
+  echo "==> skipped the shared object's symbol audit on this platform: $so"
 fi
 if command -v nm >/dev/null 2>&1; then
   sh tools/check-symbols.sh --archive "$ZUARCHIVE_LIB/libzuarchive.a"
 fi
 
 echo "==> the fixture reads what archive_read() reads"
-FIXTURES="$(pwd)/tests/testthat/fixtures"
+FIXTURES=$(cd tests/testthat/fixtures && { pwd -W 2>/dev/null || pwd; })
 Rscript --vanilla tools/check-linking.R record "$FIXTURES" ./.check-linking/bytes.rds
 
 echo "==> and the same with zuarchive uninstalled"

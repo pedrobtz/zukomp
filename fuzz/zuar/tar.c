@@ -4,17 +4,32 @@
  *
  *   clang <cflags> -fsanitize=fuzzer,address,undefined \
  *     tools/fuzz/tar.c src/core/zuar_tar.c src/core/zuar_tarw.c \
- *     -o fuzz-target
+ *     src/core/zuar_codec.c -o fuzz-target
+ *
+ * with zukomp's codecs and miniz compiled in from zukomp's source (the
+ * wrappers in src/archive/ that make libzukomp.a, and src/vendor/miniz,
+ * named in <cflags>), for a tar inside gzip, zstd or lz4 (roadmap
+ * Stage 6).
  *
  * Every input is opened as a tar in memory, and every member is read
  * three times: whole, and in two chunkings. The oracle goes beyond "no
  * crash":
  *
  *   - every status is one the reader documents for its step;
+ *   - an input the reader takes as compressed (a gzip, zstd or lz4 magic
+ *     number, and no ustar header with a checksum that holds) opens only
+ *     if zukomp's decoder, driven here in one piece rather than in the
+ *     reader's steps, decodes it whole, members and frames concatenated
+ *     with nothing after; detection's head (zuar_outer_head()) is the
+ *     first block of those bytes; the decoded bytes are then "the input" below,
+ *     within max_total and max_ratio, and reopening it under max_total at
+ *     their count and one below, and max_ratio likewise, passes and
+ *     refuses;
  *   - an archive that opens respects the limits it was opened under, and
  *     opening it again under max_entries one below its count is refused
  *     with ZUAR_E_LIMIT_ENTRIES (and at its count, read the same), and
- *     likewise max_total one below the sum of its members' sizes;
+ *     likewise max_total one below the sum of its members' sizes (of an
+ *     uncompressed tar: under compression the decoded bytes bind first);
  *   - each name is well-formed UTF-8 without NUL (possibly empty), within
  *     max_name; a link target likewise (or empty); a member that is not a
  *     file has size 0; a file's data lies inside the input;
@@ -43,8 +58,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "zuar_codec.h"
 #include "zuar_tar.h"
 #include "zuar_tarw.h"
+
+#include <zukomp.h>
 
 #ifdef ZUAR_FUZZ_MAIN
 static const char *current_input = "";
@@ -70,8 +88,10 @@ static const char *current_input = "";
 static const zuar_limits LIMITS = {
     1000,    /* max_entries */
     1 << 20, /* max_member */
-    1 << 22, /* max_total: the sum of the members' sizes */
-    1000,    /* max_ratio: no tar member is compressed */
+    1 << 22, /* max_total: the sum of the members' sizes, and the bytes
+                an outer compression decodes to */
+    1000,    /* max_ratio: of an outer compression, its decoded bytes over
+                the input's */
     4096     /* max_name: bytes of a name */
 };
 
@@ -208,20 +228,22 @@ static int read_member(zuar_tar *t, size_t i, const uint8_t *data,
 /* The archive opened again under one limit lowered to `at`: the same
  * members at it, refused with `refused` one below. */
 static void straddle(const uint8_t *data, size_t size, int which, double at,
-                     zuar_status refused, size_t count)
+                     double below, zuar_status refused, size_t count)
 {
     zuar_limits lim = LIMITS;
     zuar_tar *t = NULL;
-    double *field = which == 0 ? &lim.max_entries : &lim.max_total;
+    double *field = which == 0   ? &lim.max_entries
+                    : which == 1 ? &lim.max_total
+                                 : &lim.max_ratio;
 
     *field = at;
     REQUIRE(zuar_tar_open(&t, data, size, NULL, &lim) == ZUAR_OK);
     REQUIRE(zuar_tar_count(t) == count);
     zuar_tar_close(t);
-    if (at < 1) {
+    if (below < (which == 0 ? 0 : 1)) {
         return;
     }
-    *field = at - 1;
+    *field = below;
     t = NULL;
     REQUIRE(zuar_tar_open(&t, data, size, NULL, &lim) == refused);
     REQUIRE(t == NULL);
@@ -251,6 +273,65 @@ static void put(grow *g, const unsigned char *b, size_t n)
     g->n += n;
 }
 
+/* The rule zuar_tar_open() follows, restated: compressed when the input
+ * starts with a gzip, zstd or lz4 magic number and is not a header whose
+ * checksum holds with ustar's or GNU's magic at offset 257. */
+static int is_compressed(const uint8_t *data, size_t size)
+{
+    if (zuar_outer_detect(data, size) == ZUAR_OUTER_NONE) {
+        return 0;
+    }
+    return !(size >= ZUAR_TAR_BLOCK && zuar_tar_checksum_ok(data) &&
+             memcmp(data + 257, "ustar", 5) == 0);
+}
+
+/* zukomp's decoder for codec over the whole input in one buffer, members
+ * and frames concatenated and nothing after, into *out: 1 when it decodes
+ * whole within cap bytes. Not zuar_codec.c's stepping: one call per
+ * output buffer, the input given at once with ZU_FINISH. */
+static int decode_whole(zuar_outer outer, const uint8_t *data, size_t size,
+                        size_t cap, unsigned char **out, size_t *out_n)
+{
+    const zukomp_api_v1 *api = zukomp_static_api();
+    zu_decoder_opts o;
+    zu_decoder *d = NULL;
+    zu_buffer b;
+    zu_status st;
+    unsigned char *buf = (unsigned char *)malloc(cap + 1);
+
+    *out = NULL;
+    *out_n = 0;
+    REQUIRE(buf != NULL);
+    memset(&o, 0, sizeof o);
+    o.struct_size = (uint32_t)sizeof o;
+    o.codec = outer == ZUAR_OUTER_GZIP   ? ZU_CODEC_GZIP
+              : outer == ZUAR_OUTER_ZSTD ? ZU_CODEC_ZSTD
+                                         : ZU_CODEC_LZ4_FRAME;
+    o.flags = ZU_DEC_CONCAT_MEMBERS | ZU_DEC_REJECT_TRAILING;
+    o.max_output = (uint64_t)cap + 1;
+    if (api->decoder_new(&d, &o) != ZU_OK) {
+        free(buf);
+        return 0;
+    }
+    memset(&b, 0, sizeof b);
+    b.src = data;
+    b.src_size = size;
+    b.dst = buf;
+    b.dst_size = cap + 1;
+    do {
+        st = api->decoder_process(d, &b, ZU_FINISH);
+    } while (st == ZU_OK || st == ZU_NEED_OUTPUT ||
+             (st == ZU_NEED_INPUT && b.src_pos < b.src_size));
+    api->decoder_free(d);
+    if (st != ZU_STREAM_END || b.dst_pos > cap) {
+        free(buf);
+        return 0;
+    }
+    *out = buf;
+    *out_n = b.dst_pos;
+    return 1;
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     static unsigned char header[ZUAR_TARW_HEADER_MAX];
@@ -263,16 +344,39 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     grow g = {NULL, 0, 0};
     unsigned char **bytes;
     size_t *which;
+    unsigned char *decoded = NULL;
+    const uint8_t *tar = data;
+    size_t tar_n = size;
 
     if (st != ZUAR_OK) {
         REQUIRE(t == NULL);
         REQUIRE(st == ZUAR_E_MALFORMED || st == ZUAR_E_NAME ||
                 st == ZUAR_E_COMPRESSED || st == ZUAR_E_LIMIT_ENTRIES ||
                 st == ZUAR_E_LIMIT_NAME || st == ZUAR_E_LIMIT_TOTAL ||
-                st == ZUAR_E_NOMEM);
+                st == ZUAR_E_NOMEM || st == ZUAR_E_CRC ||
+                st == ZUAR_E_LIMIT_RATIO);
+        /* Checksums and the ratio belong to an outer compression only. */
+        REQUIRE(is_compressed(data, size) ||
+                (st != ZUAR_E_CRC && st != ZUAR_E_LIMIT_RATIO));
         return 0;
     }
     REQUIRE(t != NULL);
+    if (is_compressed(data, size)) {
+        zuar_outer outer = zuar_outer_detect(data, size);
+        unsigned char head[ZUAR_TAR_BLOCK];
+        size_t head_n = 0;
+        REQUIRE(zuar_outer_name(outer) != NULL);
+        REQUIRE(decode_whole(outer, data, size, (size_t)LIMITS.max_total,
+                             &decoded, &tar_n));
+        REQUIRE((double)tar_n / (double)size <= LIMITS.max_ratio);
+        tar = decoded;
+        /* Detection's head (zuar_outer_head()): the first block of what
+         * the whole decodes to, or all of it when shorter. */
+        REQUIRE(zuar_outer_head(outer, data, size, NULL, head, sizeof head,
+                                &head_n) == ZUAR_OK);
+        REQUIRE(head_n == (tar_n < sizeof head ? tar_n : sizeof head));
+        REQUIRE(head_n == 0 || memcmp(head, decoded, head_n) == 0);
+    }
     n = zuar_tar_count(t);
     REQUIRE((double)n <= LIMITS.max_entries);
     REQUIRE(zuar_tar_entry_at(t, n) == NULL);
@@ -301,7 +405,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                 e->type == ZUAR_TYPE_HARDLINK || e->type == ZUAR_TYPE_OTHER);
         REQUIRE(e->type == ZUAR_TYPE_FILE || e->type == ZUAR_TYPE_OTHER ||
                 e->size == 0);
-        REQUIRE(e->data_ofs <= size && e->stored <= size - e->data_ofs);
+        REQUIRE(e->data_ofs <= tar_n && e->stored <= tar_n - e->data_ofs);
         REQUIRE(e->sparse || e->type != ZUAR_TYPE_FILE ||
                 e->stored == e->size);
         REQUIRE(isfinite(e->mtime));
@@ -315,7 +419,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         } else {
             REQUIRE(found == ZUAR_E_DUPLICATE);
         }
-        if (read_member(t, i, data, &bytes[kept]) &&
+        if (read_member(t, i, tar, &bytes[kept]) &&
             e->type == ZUAR_TYPE_FILE && e->name_len > 0 &&
             e->name_len <= ZUAR_TAR_NAME_MAX) {
             which[kept++] = i;
@@ -370,9 +474,24 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     free(g.buf);
     zuar_tar_close(t);
 
-    straddle(data, size, 0, (double)n, ZUAR_E_LIMIT_ENTRIES, n);
-    if (total >= 1) {
-        straddle(data, size, 1, total, ZUAR_E_LIMIT_TOTAL, n);
+    straddle(data, size, 0, (double)n, (double)n - 1, ZUAR_E_LIMIT_ENTRIES,
+             n);
+    if (total >= 1 && decoded == NULL) {
+        straddle(data, size, 1, total, total - 1, ZUAR_E_LIMIT_TOTAL, n);
+    }
+    if (decoded != NULL) {
+        /* Under an outer compression max_total bounds the decoded bytes
+         * and max_ratio them over the input's: at the count, and one
+         * decoded byte below it. */
+        double d = (double)tar_n;
+        if (d >= 1) {
+            straddle(data, size, 1, d, d - 1, ZUAR_E_LIMIT_TOTAL, n);
+        }
+        if (d / (double)size >= 1) {
+            straddle(data, size, 2, d / (double)size, (d - 1) / (double)size,
+                     ZUAR_E_LIMIT_RATIO, n);
+        }
+        free(decoded);
     }
     return 0;
 }

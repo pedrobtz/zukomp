@@ -2,11 +2,14 @@
  * the loop. .github/workflows/fuzz.yaml builds it as
  *
  *   clang <cflags> -fsanitize=fuzzer,address,undefined \
- *     tools/fuzz/zip.c src/core/zuar_zip.c -o fuzz-target
+ *     tools/fuzz/zip.c src/core/zuar_zip.c src/core/zuar_codec.c \
+ *     -o fuzz-target
  *
- * with miniz compiled in from zukomp's source at the tag zuarchive links
- * (pedrobtz/zukomp@0.2.0, src/vendor/miniz), so the sanitizers see miniz's
- * central directory parsing as well as ours.
+ * with miniz compiled in from zukomp's source at the commit zuarchive
+ * links (src/vendor/miniz), so the sanitizers see miniz's central
+ * directory parsing as well as ours, and zukomp's codecs (the wrappers in
+ * src/archive/ that make libzukomp.a, named in <cflags>) for method 93,
+ * Zstandard, which zuar_codec.c reaches through zukomp_static_api().
  *
  * Every input is opened as an archive in memory, and every member that
  * passes zuar_zip_check() is streamed twice, in two chunkings. The oracle
@@ -172,7 +175,7 @@ static void check_member(zuar_zip *z, size_t i)
         return;
     }
     REQUIRE(!e->encrypted);
-    REQUIRE(e->method == 0 || e->method == 8);
+    REQUIRE(e->method == 0 || e->method == 8 || e->method == 93);
     REQUIRE(e->size <= (uint64_t)LIMITS.max_member);
 
     keep = (unsigned char *)malloc(e->size > 0 ? (size_t)e->size : 1);

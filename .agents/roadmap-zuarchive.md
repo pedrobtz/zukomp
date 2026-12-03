@@ -710,6 +710,20 @@ from R through the registered table against `archive_list()` and
 shape, ownership and the two-archive link are decided in design §5 and
 §7.
 
+The first full run (5e289c9) found three things, fixed in the pull
+request:
+
+- The R-devel ASan container's `zstd` will not start ("incorrect library
+  version"). Stage 6, which ran quick and so without that container,
+  had not seen it. `system_tool()` now probes `gzip`, `zstd` and `lz4`
+  with a round trip, and skips a tool that fails it unless
+  `ZUARCHIVE_SYSTEM_TOOLS=required`, which the coverage job sets.
+- On Windows, `check-symbols.sh --unprefixed` read CRLF lines, so ASan's
+  three exact names did not match. The filter strips the CR, and
+  `test-abi.R` feeds it CRLF on every OS.
+- The gctorture wide step at 800 ran past its 10-minute budget, since
+  `test-capi.R` added 109 s. `quick-step` is now 1200.
+
 ## Stage 8 — zuxlsx on zuarchive
 
 **Issue.** [#10](https://github.com/pedrobtz/zuarchive/issues/10), sub-issue of

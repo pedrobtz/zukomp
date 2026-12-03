@@ -446,6 +446,12 @@ static void test_zip_read(void)
         c.stop_at = 2;
         CHECK(zuar_zip_stream(z, idx, 2, collect_sink, &c, &delivered) == ZUAR_E_SINK);
         CHECK(delivered == 2 && c.n == 2);
+        /* One that refuses the last, short piece (#37): 2 + 2 delivered,
+         * the fifth byte not, and the refusal is ZUAR_E_SINK. */
+        memset(&c, 0, sizeof c);
+        c.stop_at = 3;
+        CHECK(zuar_zip_stream(z, idx, 2, collect_sink, &c, &delivered) == ZUAR_E_SINK);
+        CHECK(delivered == 4 && c.n == 4 && c.calls == 3);
     }
     zuar_zip_close(z);
     zuar_zip_close(NULL);
@@ -622,6 +628,17 @@ static void test_cfb_read(const char *tmp)
     got.stop_at = 2;
     CHECK(zuar_cfb_stream(c, 1, 10, collect_sink, &got, &delivered) == ZUAR_E_SINK);
     CHECK(delivered == 10 && got.n == 10);
+    /* With no chunk each run goes straight to the sink, and one refused
+     * delivers nothing; with chunks of 30 the last, short piece (10 of
+     * 70 bytes) goes over at the end, and refusing it leaves 60 (#37). */
+    memset(&got, 0, sizeof got);
+    got.stop_at = 1;
+    CHECK(zuar_cfb_stream(c, 1, 0, collect_sink, &got, &delivered) == ZUAR_E_SINK);
+    CHECK(delivered == 0 && got.n == 0);
+    memset(&got, 0, sizeof got);
+    got.stop_at = 3;
+    CHECK(zuar_cfb_stream(c, 1, 30, collect_sink, &got, &delivered) == ZUAR_E_SINK);
+    CHECK(delivered == 60 && got.n == 60 && got.calls == 3);
     /* Arguments. */
     CHECK(zuar_cfb_stream(c, 2, 0, collect_sink, &got, &delivered) == ZUAR_E_ARG);
     CHECK(zuar_cfb_stream(c, 0, 0, NULL, &got, &delivered) == ZUAR_E_ARG);
@@ -1083,6 +1100,42 @@ static void test_fs(const char *dir)
         free(link);
         free(through);
     }
+    {
+        /* zuar_fs_symlink() and what each failure is called (#40): a link
+         * made and read back, one where anything is already EXISTS, and in
+         * a directory the process may not write to, the three helpers all
+         * ZUAR_E_WRITE (not EXISTS, which would say the archive was at
+         * fault). Root writes anywhere, so that part is skipped for it. */
+        char *s = zuar_path_join(root, "a/s", 3);
+        char *ro = zuar_path_join(root, "ro", 2);
+        char *ro_file = zuar_path_join(root, "ro/f", 4);
+        char got[16];
+        ssize_t n;
+        CHECK(zuar_fs_symlink(root, "a/s", 3, "b", 1, 1) == ZUAR_OK);
+        n = s != NULL ? readlink(s, got, sizeof got) : -1;
+        CHECK(n == 1 && got[0] == 'b');
+        CHECK(zuar_fs_symlink(root, "a/s", 3, "b", 1, 1) == ZUAR_E_EXISTS);
+        CHECK(zuar_fs_symlink(root, "a/b", 3, "x", 1, 0) == ZUAR_E_EXISTS);
+        CHECK(zuar_fs_symlink(root, "a/b/c.txt", 9, "x", 1, 0) ==
+              ZUAR_E_EXISTS);
+        if (s != NULL) {
+            remove(s);
+        }
+        if (ro != NULL && ro_file != NULL && geteuid() != 0 &&
+            zuar_fs_mkdirs(root, "ro", 2, 1) == ZUAR_OK &&
+            chmod(ro, 0555) == 0) {
+            CHECK(zuar_fs_mkdirs(ro, "d", 1, 1) == ZUAR_E_WRITE);
+            CHECK(zuar_fs_create(ro_file, &f) == ZUAR_E_WRITE && f == NULL);
+            CHECK(zuar_fs_symlink(ro, "l", 1, "x", 1, 0) == ZUAR_E_WRITE);
+            chmod(ro, 0755);
+        }
+        if (ro != NULL) {
+            remove(ro);
+        }
+        free(s);
+        free(ro);
+        free(ro_file);
+    }
 #endif
     remove(file);
     {
@@ -1495,6 +1548,20 @@ static void test_tar_round_trip(const char *dir)
         CHECK(zuar_tar_stream(t, 1, 100, tar_collect_sink, &c, &got) == ZUAR_OK);
         CHECK(got == sizeof data && c.n == sizeof data &&
               memcmp(c.buf, data, sizeof data) == 0);
+        /* A sink that refuses a piece (#37): the second of 300 bytes, then
+         * the last, short one (700 = 300 + 300 + 100); what went before
+         * is counted, the refused piece is not. */
+        {
+            collect s;
+            memset(&s, 0, sizeof s);
+            s.stop_at = 2;
+            CHECK(zuar_tar_stream(t, 1, 300, collect_sink, &s, &got) == ZUAR_E_SINK);
+            CHECK(got == 300 && s.n == 300 && s.calls == 2);
+            memset(&s, 0, sizeof s);
+            s.stop_at = 3;
+            CHECK(zuar_tar_stream(t, 1, 300, collect_sink, &s, &got) == ZUAR_E_SINK);
+            CHECK(got == 600 && s.n == 600 && s.calls == 3);
+        }
         zuar_tar_close(t);
     }
     /* A max_member one byte short refuses the member before a byte. */

@@ -269,16 +269,21 @@ test_that("check-symbols.sh's archive audit reads through toolchain names", {
           "_stop_asan_globals", "__asan_globals_registered")
   bad <- c("mz_version", ".refptr.mz_version", "_odr_asan_gen_cfb_open",
            "start_asan_globals_x", "zuarx", "ZUAR_open")
-  input <- withr::local_tempfile()
-  writeLines(c(ok, bad), input)
-  out <- suppressWarnings(system2(
-    "sh",
-    c(file.path(root, "tools", "check-symbols.sh"), "--unprefixed"),
-    stdin = input,
-    stdout = TRUE,
-    stderr = TRUE
-  ))
-  expect_identical(out, bad)
+  filter <- function(eol) {
+    input <- withr::local_tempfile()
+    writeBin(charToRaw(paste0(c(ok, bad), eol, collapse = "")), input)
+    out <- suppressWarnings(system2(
+      "sh",
+      c(file.path(root, "tools", "check-symbols.sh"), "--unprefixed"),
+      stdin = input,
+      stdout = TRUE,
+      stderr = TRUE
+    ))
+    sub("\r$", "", out)
+  }
+  expect_identical(filter("\n"), bad)
+  # Lines written on Windows end in CRLF (writeLines() there did).
+  expect_identical(filter("\r\n"), bad)
 })
 
 test_that("check-symbols.sh fails on an unprefixed or R-needing archive and a consumer's extra export", {

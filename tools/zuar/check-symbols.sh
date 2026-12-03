@@ -56,7 +56,11 @@ defined_names() {
 # Of those names, the ones without the package prefix, read through the
 # toolchain's spellings of another name.
 unprefixed() {
+  cr=$(printf '\r')
   while IFS= read -r name; do
+    # A list written on Windows ends its lines in CRLF; the exact names
+    # below would otherwise never match.
+    name=${name%"$cr"}
     case "$name" in
       _start_asan_globals | _stop_asan_globals | __asan_globals_registered) continue ;;
     esac

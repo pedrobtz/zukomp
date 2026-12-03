@@ -142,8 +142,8 @@ here” is a possible answer rather than an unrecognised name.</p>
 <span><span class="co">#&gt; 6          zstd      TRUE       TRUE       TRUE   -131072        22</span></span>
 <span><span class="co">#&gt; 7     lz4-frame      TRUE       TRUE       TRUE    -65536        12</span></span>
 <span><span class="co">#&gt; 8     lz4-block      TRUE       TRUE       TRUE    -65536        12</span></span>
-<span><span class="co">#&gt; 9  snappy-frame     FALSE         NA         NA        NA        NA</span></span>
-<span><span class="co">#&gt; 10   snappy-raw     FALSE         NA         NA        NA        NA</span></span>
+<span><span class="co">#&gt; 9  snappy-frame      TRUE       TRUE       TRUE        NA        NA</span></span>
+<span><span class="co">#&gt; 10   snappy-raw      TRUE       TRUE       TRUE        NA        NA</span></span>
 <span><span class="co">#&gt;    level_default level_fast level_best detectable can_flush content_encoding</span></span>
 <span><span class="co">#&gt; 1             NA         NA         NA      FALSE      TRUE         identity</span></span>
 <span><span class="co">#&gt; 2              6          1          9      FALSE      TRUE             &lt;NA&gt;</span></span>
@@ -153,8 +153,8 @@ here” is a possible answer rather than an unrecognised name.</p>
 <span><span class="co">#&gt; 6              3          1         19       TRUE      TRUE             zstd</span></span>
 <span><span class="co">#&gt; 7              1          1         12       TRUE      TRUE             &lt;NA&gt;</span></span>
 <span><span class="co">#&gt; 8              1          1         12      FALSE     FALSE             &lt;NA&gt;</span></span>
-<span><span class="co">#&gt; 9             NA         NA         NA         NA        NA             &lt;NA&gt;</span></span>
-<span><span class="co">#&gt; 10            NA         NA         NA         NA        NA             &lt;NA&gt;</span></span>
+<span><span class="co">#&gt; 9             NA         NA         NA       TRUE      TRUE             &lt;NA&gt;</span></span>
+<span><span class="co">#&gt; 10            NA         NA         NA      FALSE     FALSE             &lt;NA&gt;</span></span>
 <span><span class="co">#&gt;    source</span></span>
 <span><span class="co">#&gt; 1  zukomp</span></span>
 <span><span class="co">#&gt; 2  zukomp</span></span>
@@ -164,8 +164,8 @@ here” is a possible answer rather than an unrecognised name.</p>
 <span><span class="co">#&gt; 6  zukomp</span></span>
 <span><span class="co">#&gt; 7  zukomp</span></span>
 <span><span class="co">#&gt; 8  zukomp</span></span>
-<span><span class="co">#&gt; 9    &lt;NA&gt;</span></span>
-<span><span class="co">#&gt; 10   &lt;NA&gt;</span></span></code></pre></div>
+<span><span class="co">#&gt; 9  zukomp</span></span>
+<span><span class="co">#&gt; 10 zukomp</span></span></code></pre></div>
 <p><code>content_encoding</code> is the HTTP token for the codec, which
 is what makes the table useful to an HTTP client: <code>zlib</code> is
 <code>deflate</code> on the wire, and a codec with no token gets
@@ -188,14 +188,15 @@ which codecs are compiled in, and the vendored sources behind them.</p>
 <span><span class="co">#&gt; [1] 1</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; $codecs</span></span>
-<span><span class="co">#&gt; [1] "identity"    "deflate-raw" "zlib"        "gzip"        "zstd"       </span></span>
-<span><span class="co">#&gt; [6] "lz4-frame"   "lz4-block"  </span></span>
+<span><span class="co">#&gt; [1] "identity"     "deflate-raw"  "zlib"         "gzip"         "zstd"        </span></span>
+<span><span class="co">#&gt; [6] "lz4-frame"    "lz4-block"    "snappy-frame" "snappy-raw"  </span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; $vendored</span></span>
 <span><span class="co">#&gt;   source version</span></span>
 <span><span class="co">#&gt; 1  miniz  11.3.2</span></span>
 <span><span class="co">#&gt; 2   zstd   1.5.7</span></span>
 <span><span class="co">#&gt; 3    lz4  1.10.0</span></span>
+<span><span class="co">#&gt; 4 snappy   0.9.0</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; $build_flags</span></span>
 <span><span class="co">#&gt; [1] "MINIZ_NO_ARCHIVE_APIS"          "MINIZ_NO_ARCHIVE_WRITING_APIS" </span></span>
@@ -288,22 +289,25 @@ applying to it automatically, because they live in the stream driver
 rather than in each codec. <code>tools/zukomptest</code> does exactly
 this, as a test.</p>
 <div class="section level3">
-<h3 id="the-static-archive-for-zip-containers">The static archive, for ZIP containers<a class="anchor" aria-label="anchor" href="#the-static-archive-for-zip-containers"></a>
+<h3 id="the-static-archive-for-zip-containers-and-code-without-r">The static archive, for ZIP containers and code without R<a class="anchor" aria-label="anchor" href="#the-static-archive-for-zip-containers-and-code-without-r"></a>
 </h3>
 <p>The registered table is the route to prefer, and it reaches every
 codec. It does not reach the ZIP <em>container</em> layer — reading the
 members of a <code>.zip</code>, an <code>.xlsx</code> or any other
 ZIP-shaped format — because that layer is trimmed out of
-<code>zukomp.so</code> deliberately and is not a codec.</p>
-<p>For that, an installed zukomp also ships a static archive: a second
-compilation of the same vendored <code>miniz.c</code> with the ZIP
-reader left in, at
-<code>system.file("lib", .Platform$r_arch, package = "zukomp")</code>,
-with miniz’s own header beside <code>zukomp.h</code> on the
-<code>LinkingTo</code> include path. It is linked into the consumer’s
-own binary rather than resolved at runtime, so the consumer gets a
-private copy of miniz that a zukomp update does not reach until they
-rebuild.</p>
+<code>zukomp.so</code> deliberately and is not a codec. And it needs R:
+the table is fetched through <code>R_GetCCallable()</code>.</p>
+<p>For both, an installed zukomp also ships a static archive at
+<code>system.file("lib", .Platform$r_arch, package = "zukomp")</code>:
+miniz with its ZIP reader and writer, and every built-in codec, with
+miniz’s own header beside <code>zukomp.h</code> on the
+<code>LinkingTo</code> include path. <code>zukomp_static_api()</code>
+returns the codecs’ table from the archive, the same
+<code>zukomp_api_v1</code> as <code>zukomp_api()</code>, complete and
+constant: no codec can be registered into it. The archive is linked into
+the consumer’s own binary rather than resolved at runtime, so the
+consumer gets a private copy that a zukomp update does not reach until
+they rebuild.</p>
 <p>The <a href="https://github.com/pedrobtz/zukomp#using-zukomp-from-c" class="external-link">README</a>
 has the <code>configure</code> recipe and the compile flags, which are
 not optional — most importantly that
@@ -316,13 +320,14 @@ not optional — most importantly that
 </h2>
 <p>In: <code>identity</code>, <code>deflate-raw</code>,
 <code>zlib</code>, <code>gzip</code>, <code>zstd</code>,
-<code>lz4-frame</code> and <code>lz4-block</code>; streaming; detection;
-concatenated gzip members and zstd and LZ4 frames; decompression limits;
-the C ABI.</p>
+<code>lz4-frame</code>, <code>lz4-block</code>,
+<code>snappy-frame</code> and <code>snappy-raw</code>; streaming;
+detection; concatenated gzip members, zstd and LZ4 frames and Snappy
+streams; decompression limits; the C ABI.</p>
 <p>Not in: ZIP and other archive formats, tar, PNG, encryption,
-filesystem archive APIs, and a zlib-compatible ABI. Brotli and Snappy
-are planned as separate satellite packages; zstd and LZ4 were too, until
-they turned out small, C and BSD-licensed enough to ship here.</p>
+filesystem archive APIs, and a zlib-compatible ABI. Brotli is planned as
+a separate satellite package; zstd, LZ4 and Snappy were too, until they
+turned out small, C and permissively licensed enough to ship here.</p>
 </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside>

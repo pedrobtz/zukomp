@@ -105,11 +105,11 @@ codecs[, c("id", "available", "content_encoding")]
 #> 6          zstd      TRUE             zstd
 #> 7     lz4-frame      TRUE             <NA>
 #> 8     lz4-block      TRUE             <NA>
-#> 9  snappy-frame     FALSE             <NA>
-#> 10   snappy-raw     FALSE             <NA>
+#> 9  snappy-frame      TRUE             <NA>
+#> 10   snappy-raw      TRUE             <NA>
 
 # what this build can actually decompress right now
 codecs$id[which(codecs$can_decode)]
-#> [1] "identity"    "deflate-raw" "zlib"        "gzip"        "zstd"       
-#> [6] "lz4-frame"   "lz4-block"  
+#> [1] "identity"     "deflate-raw"  "zlib"         "gzip"         "zstd"        
+#> [6] "lz4-frame"    "lz4-block"    "snappy-frame" "snappy-raw"  
 ```

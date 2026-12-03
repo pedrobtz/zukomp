@@ -38,6 +38,15 @@
 - **Tino Reichardt**. Contributor, copyright holder.  
   threading code in the bundled Zstandard library
 
+- **Google Inc.**. Copyright holder.  
+  copyright holder of the Snappy format code bundled from carquet
+
+- **Johan HG Natter**. Contributor, copyright holder.  
+  author of carquet, source of the bundled Snappy implementation
+
+- **carquet contributors**. Copyright holder.  
+  copyright holders of the bundled Snappy implementation
+
 ## Citation
 
 Source:

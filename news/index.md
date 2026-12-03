@@ -2,6 +2,33 @@
 
 ## zukomp (development version)
 
+### Snappy
+
+- Two new built-in codecs, `"snappy-frame"` (Snappy’s framing format,
+  with its masked CRC-32C checked on every chunk) and `"snappy-raw"`
+  (one raw Snappy block), from a vendored copy of carquet’s C
+  implementation of Snappy
+  ([\#173](https://github.com/pedrobtz/zukomp/issues/173)).
+  [`komp_detect()`](https://pedrobtz.github.io/zukomp/reference/komp_detect.md)
+  recognises the framing format’s stream identifier. Snappy has no
+  levels. `"snappy-raw"` decodes one block of at most 4 GiB and must be
+  given the whole block, as the format requires.
+
+### The codecs in `libzukomp.a`
+
+- For packages linking the static library: `libzukomp.a` now carries
+  every built-in codec, reached through `zukomp_static_api()`, a new
+  function in `zukomp.h` that returns the same `zukomp_api_v1` table
+  `zukomp_api()` does, with no R in the process
+  ([\#173](https://github.com/pedrobtz/zukomp/issues/173)). The table is
+  complete and constant: `register_codec` returns `ZU_ERR_UNSUPPORTED`,
+  the archive holds no writable global, and its vendored zstd, LZ4 and
+  Snappy symbols are renamed `zukompv_*` so a package can link the
+  archive beside its own copy of any of them. No existing declaration
+  changes and the ABI version stays 1. The archive grows from about 0.3
+  MB to 4.3 MB (1.1 MB without debug information; macOS x86_64,
+  `-O2 -g`); `zukomp.so` grows by 9 KB.
+
 ### The ZIP writer in `libzukomp.a`
 
 - For packages linking the static library: `libzukomp.a` now carries

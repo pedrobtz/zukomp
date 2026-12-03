@@ -22,14 +22,15 @@ The codec's name, or `NA_character_` if nothing matched.
 
 ## Details
 
-`gzip`, `zstd` and `lz4-frame` are recognised by their magic bytes
-(`1f 8b`, `28 b5 2f fd` and `04 22 4d 18`).
+`gzip`, `zstd`, `lz4-frame` and `snappy-frame` are recognised by their
+magic bytes (`1f 8b`, `28 b5 2f fd`, `04 22 4d 18`, and Snappy's stream
+identifier `ff 06 00 00 73 4e 61 50 70 59`).
 
 Not every format can be detected. Raw DEFLATE, raw LZ4 blocks
-(`lz4-block`), raw Snappy and brotli have no header to recognise, so
-they return `NA` and must be named explicitly. This is deliberate:
-guessing wrong for a headerless format means silently returning the
-wrong bytes.
+(`lz4-block`), raw Snappy (`snappy-raw`) and brotli have no header to
+recognise, so they return `NA` and must be named explicitly. This is
+deliberate: guessing wrong for a headerless format means silently
+returning the wrong bytes.
 
 `zlib` is recognised by a header *predicate* rather than a constant, so
 it carries a small false-positive rate – roughly one arbitrary byte pair

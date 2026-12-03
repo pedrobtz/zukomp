@@ -99,8 +99,8 @@ komp_codecs()
 #> 6          zstd      TRUE       TRUE       TRUE   -131072        22
 #> 7     lz4-frame      TRUE       TRUE       TRUE    -65536        12
 #> 8     lz4-block      TRUE       TRUE       TRUE    -65536        12
-#> 9  snappy-frame     FALSE         NA         NA        NA        NA
-#> 10   snappy-raw     FALSE         NA         NA        NA        NA
+#> 9  snappy-frame      TRUE       TRUE       TRUE        NA        NA
+#> 10   snappy-raw      TRUE       TRUE       TRUE        NA        NA
 #>    level_default level_fast level_best detectable can_flush content_encoding
 #> 1             NA         NA         NA      FALSE      TRUE         identity
 #> 2              6          1          9      FALSE      TRUE             <NA>
@@ -110,8 +110,8 @@ komp_codecs()
 #> 6              3          1         19       TRUE      TRUE             zstd
 #> 7              1          1         12       TRUE      TRUE             <NA>
 #> 8              1          1         12      FALSE     FALSE             <NA>
-#> 9             NA         NA         NA         NA        NA             <NA>
-#> 10            NA         NA         NA         NA        NA             <NA>
+#> 9             NA         NA         NA       TRUE      TRUE             <NA>
+#> 10            NA         NA         NA      FALSE     FALSE             <NA>
 #>    source
 #> 1  zukomp
 #> 2  zukomp
@@ -121,8 +121,8 @@ komp_codecs()
 #> 6  zukomp
 #> 7  zukomp
 #> 8  zukomp
-#> 9    <NA>
-#> 10   <NA>
+#> 9  zukomp
+#> 10 zukomp
 ```
 
 `content_encoding` is the HTTP token for the codec, which is what makes
@@ -153,14 +153,15 @@ komp_info()
 #> [1] 1
 #> 
 #> $codecs
-#> [1] "identity"    "deflate-raw" "zlib"        "gzip"        "zstd"       
-#> [6] "lz4-frame"   "lz4-block"  
+#> [1] "identity"     "deflate-raw"  "zlib"         "gzip"         "zstd"        
+#> [6] "lz4-frame"    "lz4-block"    "snappy-frame" "snappy-raw"  
 #> 
 #> $vendored
 #>   source version
 #> 1  miniz  11.3.2
 #> 2   zstd   1.5.7
 #> 3    lz4  1.10.0
+#> 4 snappy   0.9.0
 #> 
 #> $build_flags
 #> [1] "MINIZ_NO_ARCHIVE_APIS"          "MINIZ_NO_ARCHIVE_WRITING_APIS" 
@@ -265,20 +266,23 @@ A package can also **register a codec of its own** at
 because they live in the stream driver rather than in each codec.
 `tools/zukomptest` does exactly this, as a test.
 
-### The static archive, for ZIP containers
+### The static archive, for ZIP containers and code without R
 
 The registered table is the route to prefer, and it reaches every codec.
 It does not reach the ZIP *container* layer — reading the members of a
 `.zip`, an `.xlsx` or any other ZIP-shaped format — because that layer
-is trimmed out of `zukomp.so` deliberately and is not a codec.
+is trimmed out of `zukomp.so` deliberately and is not a codec. And it
+needs R: the table is fetched through `R_GetCCallable()`.
 
-For that, an installed zukomp also ships a static archive: a second
-compilation of the same vendored `miniz.c` with the ZIP reader left in,
-at `system.file("lib", .Platform$r_arch, package = "zukomp")`, with
-miniz’s own header beside `zukomp.h` on the `LinkingTo` include path. It
-is linked into the consumer’s own binary rather than resolved at
-runtime, so the consumer gets a private copy of miniz that a zukomp
-update does not reach until they rebuild.
+For both, an installed zukomp also ships a static archive at
+`system.file("lib", .Platform$r_arch, package = "zukomp")`: miniz with
+its ZIP reader and writer, and every built-in codec, with miniz’s own
+header beside `zukomp.h` on the `LinkingTo` include path.
+`zukomp_static_api()` returns the codecs’ table from the archive, the
+same `zukomp_api_v1` as `zukomp_api()`, complete and constant: no codec
+can be registered into it. The archive is linked into the consumer’s own
+binary rather than resolved at runtime, so the consumer gets a private
+copy that a zukomp update does not reach until they rebuild.
 
 The [README](https://github.com/pedrobtz/zukomp#using-zukomp-from-c) has
 the `configure` recipe and the compile flags, which are not optional —
@@ -287,11 +291,12 @@ and `MINIZ_NO_TIME` must not.
 
 ## Scope
 
-In: `identity`, `deflate-raw`, `zlib`, `gzip`, `zstd`, `lz4-frame` and
-`lz4-block`; streaming; detection; concatenated gzip members and zstd
-and LZ4 frames; decompression limits; the C ABI.
+In: `identity`, `deflate-raw`, `zlib`, `gzip`, `zstd`, `lz4-frame`,
+`lz4-block`, `snappy-frame` and `snappy-raw`; streaming; detection;
+concatenated gzip members, zstd and LZ4 frames and Snappy streams;
+decompression limits; the C ABI.
 
 Not in: ZIP and other archive formats, tar, PNG, encryption, filesystem
-archive APIs, and a zlib-compatible ABI. Brotli and Snappy are planned
-as separate satellite packages; zstd and LZ4 were too, until they turned
-out small, C and BSD-licensed enough to ship here.
+archive APIs, and a zlib-compatible ABI. Brotli is planned as a separate
+satellite package; zstd, LZ4 and Snappy were too, until they turned out
+small, C and permissively licensed enough to ship here.

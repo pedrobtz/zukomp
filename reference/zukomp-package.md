@@ -3,17 +3,18 @@
 Compresses and decompresses raw vectors through a single codec-neutral
 interface backed by a runtime registry, so the set of available codecs
 is discovered rather than fixed at compile time. The DEFLATE family
-(gzip, zlib and headerless DEFLATE), Zstandard and LZ4 (frame and block
-formats) are built in from bundled 'miniz', 'zstd' and 'lz4' sources,
-requiring no system compression library. Decompression enforces
-configurable output-size and expansion-ratio limits and reports failures
-through structured conditions. A registered C-callable interface lets
-other packages drive the codecs from C and register codecs of their own.
-The formats are specified in Deutsch (1996)
-[doi:10.17487/RFC1951](https://doi.org/10.17487/RFC1951) , Deutsch and
-Gailly (1996) [doi:10.17487/RFC1950](https://doi.org/10.17487/RFC1950) ,
-Deutsch (1996) [doi:10.17487/RFC1952](https://doi.org/10.17487/RFC1952)
-, and Collet and Kucherawy (2021)
+(gzip, zlib and headerless DEFLATE), Zstandard, LZ4 and Snappy (frame
+and block formats each) are built in from bundled 'miniz', 'zstd', 'lz4'
+and 'carquet' sources, requiring no system compression library.
+Decompression enforces configurable output-size and expansion-ratio
+limits and reports failures through structured conditions. A registered
+C-callable interface lets other packages drive the codecs from C and
+register codecs of their own. The formats are specified in Deutsch
+(1996) [doi:10.17487/RFC1951](https://doi.org/10.17487/RFC1951) ,
+Deutsch and Gailly (1996)
+[doi:10.17487/RFC1950](https://doi.org/10.17487/RFC1950) , Deutsch
+(1996) [doi:10.17487/RFC1952](https://doi.org/10.17487/RFC1952) , and
+Collet and Kucherawy (2021)
 [doi:10.17487/RFC8878](https://doi.org/10.17487/RFC8878) .
 
 ## See also
@@ -68,3 +69,12 @@ Other contributors:
 
 - Tino Reichardt (threading code in the bundled Zstandard library)
   \[contributor, copyright holder\]
+
+- Google Inc. (copyright holder of the Snappy format code bundled from
+  carquet) \[copyright holder\]
+
+- Johan HG Natter (author of carquet, source of the bundled Snappy
+  implementation) \[contributor, copyright holder\]
+
+- carquet contributors (copyright holders of the bundled Snappy
+  implementation) \[copyright holder\]

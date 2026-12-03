@@ -39,6 +39,7 @@ info$vendored
 #> 1  miniz  11.3.2
 #> 2   zstd   1.5.7
 #> 3    lz4  1.10.0
+#> 4 snappy   0.9.0
 info$build_flags
 #> [1] "MINIZ_NO_ARCHIVE_APIS"          "MINIZ_NO_ARCHIVE_WRITING_APIS" 
 #> [3] "MINIZ_NO_STDIO"                 "MINIZ_NO_TIME"                 

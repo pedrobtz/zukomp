@@ -138,19 +138,32 @@ test_that("cfb_stream() reads a stream by its path below the root entry", {
 })
 
 test_that("max_member binds the C interface at limit - 1, limit and limit + 1", {
-  bytes <- read_bytes(fixture("cfb/v3-tree.cfb"))
-  name <- "Root Entry/WordDocument" # 10000 bytes
-  at <- function(n, mode) {
-    capi(bytes, name, mode = mode, chunk = 4096,
-         limits = archive_limits(max_member = n))$status
-  }
-  for (mode in c("read", "stream")) {
-    expect_identical(at(9999, mode), "ZUAR_E_LIMIT_MEMBER")
-    expect_identical(at(10000, mode), "ZUAR_OK")
-    expect_identical(at(10001, mode), "ZUAR_OK")
+  cases <- list(
+    list(fixture("cfb/v3-tree.cfb"), "Root Entry/WordDocument", 10000),
+    list(fixture("zip-one.zip"), "hello.txt", 18),
+    list(fixture("tar-ustar.tar"), "hello.txt", 18),
+    list(fixture("codecs/gnu.tar.gz"), NULL, NULL)
+  )
+  gz <- archive_list(archive_open(fixture("codecs/gnu.tar.gz")))
+  gz <- gz[gz$type == "file" & gz$size > 1, ][1L, ]
+  cases[[4]][[2]] <- gz$name
+  cases[[4]][[3]] <- gz$size
+  for (case in cases) {
+    bytes <- read_bytes(case[[1]])
+    size <- case[[3]]
+    at <- function(n, mode) {
+      capi(bytes, case[[2]], mode = mode, chunk = 4096,
+           limits = archive_limits(max_member = n))$status
+    }
+    for (mode in c("read", "stream")) {
+      expect_identical(at(size - 1, mode), "ZUAR_E_LIMIT_MEMBER",
+                       info = c(case[[1]], mode))
+      expect_identical(at(size, mode), "ZUAR_OK", info = c(case[[1]], mode))
+      expect_identical(at(size + 1, mode), "ZUAR_OK", info = c(case[[1]], mode))
+    }
   }
   expect_identical(
-    capi(bytes, "WordDocument", mode = "cfb",
+    capi(read_bytes(fixture("cfb/v3-tree.cfb")), "WordDocument", mode = "cfb",
          limits = archive_limits(max_member = 9999))$status,
     "ZUAR_E_LIMIT_MEMBER"
   )

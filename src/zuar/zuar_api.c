@@ -281,10 +281,7 @@ zuar_status zuar_archive_stream(zuar_archive *a, size_t index, size_t chunk,
     if (sink == NULL || index >= archive_count(a)) {
         return ZUAR_E_ARG;
     }
-    st = member_check(a, index);
-    if (st != ZUAR_OK) {
-        return st;
-    }
+    /* Each reader's stream runs the member's checks itself. */
     st = a->zip != NULL
              ? zuar_zip_stream(a->zip, index, chunk, sink, ctx, &got)
          : a->cfb != NULL
@@ -342,7 +339,7 @@ zuar_status zuar_archive_read(zuar_archive *a, size_t index,
         return ZUAR_E_ARG;
     }
     /* The checks first, so a member over max_member is refused before its
-     * declared size is allocated. zuar_archive_stream() runs them again. */
+     * declared size is allocated; the reader's stream runs them again. */
     st = member_check(a, index);
     if (st != ZUAR_OK) {
         return st;

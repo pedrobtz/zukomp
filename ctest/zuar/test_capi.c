@@ -600,6 +600,24 @@ static void test_pull(void)
     CHECK(memcmp(buf, HELLO_ZIP + 3, 15) == 0);
     zuar_member_close(&m2);
 
+    /* Members closed in another order than they were opened (#38):
+     * the middle one of three, then the oldest, each unlinked from the
+     * archive's list, so the newest still reads and the archive's close
+     * below detaches it alone. Under ASan, a member left linked after its
+     * close is a use after free there. */
+    {
+        zuar_member *m3 = NULL, *m4 = NULL;
+        CHECK(zuar_archive_member_open(a, 0, &m2) == ZUAR_OK);
+        CHECK(zuar_archive_member_open(a, 0, &m3) == ZUAR_OK);
+        CHECK(zuar_archive_member_open(a, 0, &m4) == ZUAR_OK);
+        zuar_member_close(&m3);
+        CHECK(m3 == NULL);
+        zuar_member_close(&m2);
+        CHECK(zuar_member_read(m4, buf, 18, &got) == ZUAR_OK && got == 18);
+        CHECK(memcmp(buf, HELLO_ZIP, 18) == 0);
+        zuar_member_close(&m4);
+    }
+
     /* The archive closed under an open member: the member's reads are
      * ZUAR_E_CLOSED, and it is still closed (and freed) by its own close. */
     alias = m;

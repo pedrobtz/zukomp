@@ -1,0 +1,84 @@
+# Mutation testing of the R-free core against the C suite (roadmap Stage 9,
+# #18; r-actions mutation.yml).
+#
+# Mull changes src/core/*.c one operator at a time and reruns the C tests;
+# every mutant no test kills is a statement nothing checks -- the shape 14 of
+# zuhttp's 16 review bugs had (the shared correctness.md rules). Reported,
+# never gated: the survivors are read, and the ones that are missing oracles
+# become issues labelled `assurance` (.agents/assurance.md). Most of the
+# core's oracles are in the R suite, which Mull cannot run, so many
+# survivors are checked there; #43 is the work that makes the report show
+# it.
+#
+# What is mutated: all nine files of src/core/ (zuar_api, zuar_cfb,
+# zuar_codec, zuar_core, zuar_path, zuar_tar, zuar_tarw, zuar_zip,
+# zuar_zipw), about 2100 mutants. Nothing of the core is left out. What is
+# not: src/zuarchive.c, the `.Call` glue, which needs R and so is never
+# compiled into the C tests (its oracle is the R suite); zukomp's miniz and
+# codecs, linked from libzukomp.a and mutated, if at all, in zukomp; and the
+# tests themselves.
+#
+# What runs: one binary, ctest/mutation-build/zuar_mutation (make -C ctest
+# mutation), which runs test_core.c and test_capi.c in turn
+# (ctest/mutation_main.c). With the two binaries of `make -C ctest`, a
+# mutant the C-interface tests never reach would be listed as surviving them
+# even when the core's tests kill it.
+#
+# zukomp: the C tests link its installed libzukomp.a and headers
+# (ctest/Makefile, design D1 and D6), and this runner has no R. So the build
+# installs R from Ubuntu and zukomp from source, at the commit fuzz.yaml
+# compiles in, into a library of its own; zukomp is compiled by R's gcc, not
+# by Mull, so none of it is mutated.
+#
+# Weekly and on demand, and on a pull request that changes how the binary is
+# built or this file, so a build Mull cannot read is caught where it starts.
+on:
+  schedule:
+    - cron: "12 15 * * 6"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ctest/Makefile
+      - ctest/mutation_main.c
+      - .github/workflows/mutation.yaml
+
+name: mutation
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  mutation:
+    uses: pedrobtz/r-actions/.github/workflows/mutation.yml@v1
+    with:
+      # The install step before this one has run `apt-get update`. CFLAGS=-g
+      # replaces the Makefile's -O1, which would come after Mull's -O0 and
+      # win. ZUKOMP on the command line, so the Makefile never asks Rscript.
+      build: |
+        set -eu
+        sudo apt-get install -y -q r-base-dev
+        git clone -q https://github.com/pedrobtz/zukomp "$RUNNER_TEMP/zukomp"
+        git -C "$RUNNER_TEMP/zukomp" checkout -q 0f7e19c5e1e48e20882702cbf3b8b09aece149d1
+        mkdir -p "$RUNNER_TEMP/rlib"
+        R CMD INSTALL --no-test-load --library="$RUNNER_TEMP/rlib" "$RUNNER_TEMP/zukomp"
+        make -C ctest mutation CC="$MULL_CC" CFLAGS=-g ZUKOMP="$RUNNER_TEMP/rlib/zukomp"
+      tests: ctest/mutation-build/zuar_mutation
+      # zuarchive's core only. Paths are matched as compiled,
+      # ctest/../src/core/zuar_x.c, so the default `.*/ctest/.*` exclusion
+      # would drop everything; the tests are kept out by `include`.
+      include: |
+        .*/src/core/zuar_[a-z]+\.c$
+      exclude: |
+        .*/vendor/.*
+      # The binary takes 0.4 s at -O0 under Mull's instrumentation; a mutant
+      # that turns a loop into an endless one waits for this.
+      mutant-timeout: 20000
+      # The whole run, 2143 mutants, took 7 minutes on three cores
+      # locally (Mull 0.35.0, LLVM 18, Ubuntu 24.04, 2026-12-03), plus a few
+      # minutes to install R and build zukomp. The limit leaves room
+      # for a slower runner and a core that grows.
+      timeout-minutes: 90

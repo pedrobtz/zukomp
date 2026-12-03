@@ -57,3 +57,5 @@ ctest/zuar_ctest
 
 # Debug symbols the macOS toolchain writes beside a binary
 *.dSYM
+ctest/zuar_capi_test
+/.check-linking/

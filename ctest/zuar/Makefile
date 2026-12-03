@@ -17,22 +17,34 @@ CORE = ../src/core
 # found through Rscript.
 ZUKOMP = $(shell Rscript --vanilla -e 'cat(system.file(package = "zukomp"))')
 MINIZ_DEFS = -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES
-SRCS = test_core.c $(CORE)/zuar_cfb.c $(CORE)/zuar_codec.c $(CORE)/zuar_core.c \
+SRCS = test_core.c $(CORE)/zuar_api.c $(CORE)/zuar_cfb.c $(CORE)/zuar_codec.c $(CORE)/zuar_core.c \
   $(CORE)/zuar_path.c $(CORE)/zuar_tar.c $(CORE)/zuar_tarw.c \
   $(CORE)/zuar_zip.c $(CORE)/zuar_zipw.c
-# Where the binary goes; test-ctest.R points it at a temporary file.
+# Where the binaries go; test-ctest.R points them at temporary files.
 BIN = ./zuar_ctest
+API_BIN = ./zuar_capi_test
+# The C interface's tests (roadmap Stage 7) include the public header alone,
+# as a consumer does, and link the core as libzuarchive.a would hold it.
+API_SRCS = test_capi.c $(CORE)/zuar_api.c $(CORE)/zuar_cfb.c \
+  $(CORE)/zuar_codec.c $(CORE)/zuar_core.c $(CORE)/zuar_tar.c \
+  $(CORE)/zuar_zip.c
+INCLUDE = ../inst/include
 
 all: run
 
-$(BIN): $(SRCS) $(CORE)/zuar_cfb.h $(CORE)/zuar_codec.h $(CORE)/zuar_core.h $(CORE)/zuar_path.h \
+$(BIN): $(SRCS) $(INCLUDE)/zuarchive.h $(CORE)/zuar_cfb.h $(CORE)/zuar_codec.h $(CORE)/zuar_core.h $(CORE)/zuar_path.h \
   $(CORE)/zuar_tar.h $(CORE)/zuar_tarw.h $(CORE)/zuar_zip.h $(CORE)/zuar_zipw.h
 	$(CC) $(WARN) $(CFLAGS) $(MINIZ_DEFS) -I$(CORE) -I'$(ZUKOMP)/include' -o $(BIN) $(SRCS) '$(ZUKOMP)/lib/libzukomp.a' -lm
 
-run: $(BIN)
+$(API_BIN): $(API_SRCS) $(INCLUDE)/zuarchive.h $(CORE)/zuar_core.h
+	$(CC) $(WARN) $(CFLAGS) $(MINIZ_DEFS) -I$(INCLUDE) -I'$(ZUKOMP)/include' -o $(API_BIN) $(API_SRCS) '$(ZUKOMP)/lib/libzukomp.a' -lm
+
+# Run from here: test_capi.c reads ../tests/testthat/fixtures.
+run: $(BIN) $(API_BIN)
 	$(BIN)
+	$(API_BIN)
 
 clean:
-	rm -f $(BIN)
+	rm -f $(BIN) $(API_BIN)
 
 .PHONY: all run clean

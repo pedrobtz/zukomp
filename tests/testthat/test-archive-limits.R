@@ -619,3 +619,92 @@ test_that("max_ratio does not bind on the tar path: nothing is compressed", {
   data <- as.raw(rep(0, 5000))
   expect_tar_limit(tar_build(tar_entry("zeros", data)), archive_limits(max_ratio = 1), "zeros", data)
 })
+
+# ---- outer compression (roadmap Stage 6) ----------------------------------
+
+test_that("max_total straddles the bytes an outer compression decodes to", {
+  # Under gzip, zstd or lz4, max_total counts every byte the codec yields,
+  # the tar's headers and padding included: utils.tar decodes to its own
+  # size, more than its members' sizes add up to.
+  d <- codec_decoded_size("utils.tar")
+  members <- sum(archive_list(archive_open(fixture("tar/utils.tar")))$size)
+  expect_true(members < d - 1)
+  data <- archive_read(archive_open(fixture("tar/utils.tar")), "tree/data.bin")
+  for (ext in codec_ext) {
+    bytes <- read_bytes(fixture(paste0("codecs/utils.tar.", ext)))
+    for (n in d + (-1:1)) {
+      expect_tar_limit(
+        bytes,
+        archive_limits(max_total = n),
+        "tree/data.bin",
+        data,
+        refused = if (n < d) c("list", "read", "stream", "extract"),
+        limit = "max_total",
+        info = paste(ext, n)
+      )
+    }
+  }
+})
+
+test_that("max_ratio straddles the decoded over the compressed bytes of an outer compression", {
+  # One decoded byte under, at and over the ratio the whole stream has:
+  # the tar's size over the compressed file's.
+  d <- codec_decoded_size("utils.tar")
+  data <- archive_read(archive_open(fixture("tar/utils.tar")), "tree/data.bin")
+  for (ext in codec_ext) {
+    bytes <- read_bytes(fixture(paste0("codecs/utils.tar.", ext)))
+    c <- length(bytes)
+    for (k in -1:1) {
+      expect_tar_limit(
+        bytes,
+        archive_limits(max_ratio = (d + k) / c),
+        "tree/data.bin",
+        data,
+        refused = if (k < 0) c("list", "read", "stream", "extract"),
+        limit = "max_ratio",
+        info = paste(ext, k)
+      )
+    }
+  }
+})
+
+test_that("an outer compression's bomb is refused by max_total and by max_ratio", {
+  # 8 MiB of zeros behind one header, in about 8 KiB of gzip.
+  path <- withr::local_tempfile(fileext = ".tar.gz")
+  con <- gzfile(path, "wb", compression = 9)
+  writeBin(tar_header("zeros", size = 8 * 1024 * 1024), con)
+  zeros <- raw(1024 * 1024)
+  for (i in 1:8) writeBin(zeros, con)
+  writeBin(tar_end(), con)
+  close(con)
+  big <- .Machine$integer.max
+  err <- expect_error(
+    archive_list(archive_open(path, limits = archive_limits(max_total = 2^20, max_ratio = big))),
+    class = "zuarchive_error_limit"
+  )
+  expect_identical(err$limit, "max_total")
+  err <- expect_error(
+    archive_list(archive_open(path, limits = archive_limits(max_total = 2^53, max_ratio = 100))),
+    class = "zuarchive_error_limit"
+  )
+  expect_identical(err$limit, "max_ratio")
+  # Under neither it reads.
+  l <- archive_list(archive_open(path, limits = archive_limits(max_total = 2^53, max_ratio = big)))
+  expect_identical(l$size, 8 * 1024 * 1024)
+})
+
+test_that("max_ratio straddles a method 93 member's declared bytes, as for DEFLATE", {
+  z <- fixture("codecs/zstd.zip")
+  l <- archive_list(archive_open(z))
+  i <- match("text.txt", l$name)
+  want <- archive_read(archive_open(fixture("codecs/zstd-stored.zip")), "text.txt")
+  for (k in -1:1) {
+    h <- archive_open(z, limits = archive_limits(max_ratio = (l$size[i] + k) / l$compressed[i]))
+    if (k < 0) {
+      err <- expect_error(archive_read(h, "text.txt"), class = "zuarchive_error_limit")
+      expect_identical(err$limit, "max_ratio")
+    } else {
+      expect_identical(archive_read(h, "text.txt"), want, info = k)
+    }
+  }
+})

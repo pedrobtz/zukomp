@@ -52,7 +52,7 @@ hostile_cases <- list(
     read = "encrypted"
   ),
   "aes.zip" = list(list = "ok", member = "secret.txt", read = "encrypted"),
-  "zstd.zip" = list(list = "ok", member = "data.bin", read = "format"),
+  "zstd.zip" = list(list = "ok", member = "data.bin", read = "malformed"),
   "duplicate.zip" = list(list = "ok", member = "a.txt", read = "malformed"),
   "nul-name.zip" = list(list = "path"),
   "truncated-deflate.zip" = list(

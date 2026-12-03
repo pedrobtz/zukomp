@@ -54,7 +54,7 @@ overlap.zip            builder, two entries sharing one member      3c1ddc4423ce
 truncated-cd.zip       builder, central directory size too large    ea5d934a3c7933852803b52993b6b6e3
 truncated-deflate.zip  builder, DEFLATE stream cut short            f6eb46609f981de216f82195ff7adf33
 zipcrypto.zip          builder, flag bit 0 (traditional PKWARE)     178420c6638a7bdf635e1910f11841b3
-zstd.zip               builder, method 93                           bbcc4a2e2b803819e1fc8ecef9bd7630
+zstd.zip               builder, method 93 (payload not a frame)     bbcc4a2e2b803819e1fc8ecef9bd7630
 
 
 go/
@@ -223,15 +223,15 @@ hostile/tar-*
 
 The hostile tar archives (roadmap Stage 5, design section 6): each built
 by tests/testthat/helper-tarbuild.R with one rule broken, which
-make-fixtures.R names; tar-gzip.tar.gz is a ustar archive compressed by
-memCompress(type = "gzip"). test-hostile.R asserts the subclass each
-raises when listed, read and extracted.
+make-fixtures.R names. test-hostile.R asserts the subclass each raises
+when listed, read and extracted. (tar-gzip.tar.gz, a ustar archive R's
+gzfile() compressed, was here until Stage 6 read it; it is
+codecs/hello-gzfile.tar.gz now.)
 
 file                      broken rule                                  md5
 ------------------------  -------------------------------------------  --------------------------------
 tar-checksum.tar          checksum field one too high                  80765dc7dff55681577d5540fc54af14
 tar-duplicate.tar         two members named a.txt                      34e57c7993e31a2d45717671390615e8
-tar-gzip.tar.gz           a tar compressed with gzip                   f4c81c7eadef397cdad0263a42ab1b80
 tar-hardlink-out.tar      hard link to /etc/passwd                     09f453c721c9f6a50095e03198eb1d65
 tar-longname-orphan.tar   GNU long name with no member after it        d8a051033cdfdd275d711ab7d22d15a2
 tar-pax-length.tar        pax record longer than it says               2b135dc3792b52d46165f6697accf5ab
@@ -245,3 +245,48 @@ tar-symlink-out.tar       symbolic link to ../zuarchive-evil.txt       798e9c1e0
 tar-symlink-through.tar   link to ".", then a link climbing through it 87a5fc149813d5020e70bb7bf2f9f338
 tar-truncated.tar         member declares more than the input holds    afdef0a004d2e76de336405a4f3f1dac
 tar-zero-then-data.tar    one zero block, then another header          2498016aebcc385ce8d7ae147cef39be
+
+
+codecs/
+-------
+
+The codecs (roadmap Stage 6). Each Stage 5 reference archive in tar/,
+compressed by the system tools on macOS 15: gzip (Apple gzip 457.140.3,
+`gzip -n -c`, no name or time), zstd 1.6.0 (`zstd -q -c`, level 3, with
+its content checksum) and lz4 1.11.1 (`lz4 -q -c`, frame format with
+its content checksum). Each decodes, by the same tools, to its plain tar
+byte for byte; test-codecs.R reads each to the plain tar's members.
+gnu-two.tar.*: gnu.tar cut after its fourth 512-byte block, each half
+compressed alone by the same tool, the two outputs concatenated (two
+gzip members, two zstd frames, two lz4 frames), which the tools decode
+to gnu.tar. hello-gzfile.tar.gz: tar-ustar.tar's member as a tar built
+by helper-tarbuild.R, compressed by R's gzfile() (zlib), moved here from
+hostile/tar-gzip.tar.gz.
+
+zstd.zip and zstd-stored.zip: the same three members (text.txt, 8100
+bytes of numbered lines; random.bin, 1500 bytes from set.seed(20261203);
+empty.txt, empty) with method 93 and stored. No tool on the machine
+writes method 93 (Info-ZIP zip 3.0 has no zstd; 7-Zip not installed), so
+both are built by tests/testthat/helper-zipbuild.R; each zstd payload is
+the frame `zstd -q -c` (1.6.0) wrote for the member's bytes.
+
+file                 made by                                  md5
+-------------------  ---------------------------------------  --------------------------------
+bsdtar.tar.gz        gzip -n -c tar/bsdtar.tar                6589fc206cae1c830d84b74896cb9335
+bsdtar.tar.lz4       lz4 -q -c tar/bsdtar.tar                 b71d521a8ec697641b29cef8a1cedce7
+bsdtar.tar.zst       zstd -q -c tar/bsdtar.tar                bbb269b9c4b6df444e6eb5a9dcfb2270
+gnu-pax.tar.gz       gzip -n -c tar/gnu-pax.tar               19befb6be6de79eebea89d457a82296c
+gnu-pax.tar.lz4      lz4 -q -c tar/gnu-pax.tar                ad4e2eb51d7884c7489361695292a9cf
+gnu-pax.tar.zst      zstd -q -c tar/gnu-pax.tar               db7dd0ed5851c72efd525e552e99c348
+gnu-two.tar.gz       two gzip members, gnu.tar in two         246c33ec61cf5767fa25292afa36f54f
+gnu-two.tar.lz4      two lz4 frames, gnu.tar in two           db9aab3a4b845f1049364068084c9110
+gnu-two.tar.zst      two zstd frames, gnu.tar in two          45b1d1c22ff7216918c0ef1f6d445607
+gnu.tar.gz           gzip -n -c tar/gnu.tar                   46945e70e29d5e23f02adbcdc005580e
+gnu.tar.lz4          lz4 -q -c tar/gnu.tar                    01e23d2f2824fc3710c956f237d7a40f
+gnu.tar.zst          zstd -q -c tar/gnu.tar                   44e4304a88b596ff45a91dfac646496d
+hello-gzfile.tar.gz  R gzfile(), R 4.6.2                      f4c81c7eadef397cdad0263a42ab1b80
+utils.tar.gz         gzip -n -c tar/utils.tar                 a9f641c6e49459f60b6884a5ad0f98cf
+utils.tar.lz4        lz4 -q -c tar/utils.tar                  41fd318dc8c51a4c57548d1a6f8f2221
+utils.tar.zst        zstd -q -c tar/utils.tar                 9cef0072fdf44f2c7a85edc193422576
+zstd-stored.zip      builder, three stored members            d51a952cab4e0cdddb929de49c71bd3a
+zstd.zip             builder, method 93, frames by zstd       2f8ff83e52ef6d8b80fea3c55f18f35f

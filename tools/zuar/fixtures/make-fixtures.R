@@ -735,13 +735,95 @@ local({
   hostile_tar(c(good, raw(512), tar_entry("a.txt", "x"), tar_end()), "tar-zero-then-data.tar")
 })
 
-# tar-gzip.tar.gz: a tar compressed by R's gzip (memCompress), which this
-# version refuses as compressed rather than reading it as tar.
+dir.create(file.path(out, "codecs"), showWarnings = FALSE)
+# codecs/hello-gzfile.tar.gz: a tar compressed by R's own gzip writer,
+# gzfile() (zlib). Refused as compressed until Stage 6, when it moved from
+# hostile/ (as tar-gzip.tar.gz) to codecs/; a second gzip writer beside the
+# system's for test-tar.R.
 local({
   plain <- tar_build(tar_entry("hello.txt", "zuarchive fixture\n"))
   gz <- tempfile(fileext = ".gz")
   con <- gzfile(gz, "wb")
   writeBin(plain, con)
   close(con)
-  write_fixture(readBin(gz, "raw", file.size(gz)), "tar-gzip.tar.gz", dir = file.path(out, "hostile"))
+  write_fixture(readBin(gz, "raw", file.size(gz)), "hello-gzfile.tar.gz", dir = file.path(out, "codecs"))
+})
+
+# ---- codecs (roadmap Stage 6) -----------------------------------------------
+
+# codecs/: the Stage 5 reference archives in tar/, each compressed by the
+# system's own gzip, zstd and lz4 command-line tools, which test-codecs.R
+# reads to the same members as the plain tar (the tools are the oracle; the
+# committed bytes are their output, so the tests need none of them).
+# gzip -n leaves out the name and time, so the bytes depend on nothing but
+# the input; zstd and lz4 write neither. Then, for the rule that members
+# and frames that follow one another are one stream (RFC 1952 2.2, RFC 8878
+# 3.1, the LZ4 frame format's "General Structure"): gnu.tar cut after its
+# fourth block and each half compressed on its own, the two outputs
+# concatenated, as `cat a.gz b.gz` makes and gzip -d reads.
+# Needs gzip, zstd and lz4 on the machine that runs this.
+dir.create(file.path(out, "codecs"), showWarnings = FALSE)
+local({
+  tools <- c(gzip = "gzip", zstd = "zstd", lz4 = "lz4")
+  stopifnot(all(nzchar(Sys.which(tools))))
+  ext <- c(gzip = "gz", zstd = "zst", lz4 = "lz4")
+  args <- list(gzip = c("-n", "-c"), zstd = c("-q", "-c"), lz4 = c("-q", "-c"))
+  compress <- function(bytes, tool) {
+    src <- tempfile()
+    on.exit(unlink(src))
+    writeBin(bytes, src)
+    dst <- tempfile()
+    on.exit(unlink(dst), add = TRUE)
+    system2(tools[[tool]], c(args[[tool]], shQuote(src)), stdout = dst)
+    readBin(dst, "raw", file.size(dst))
+  }
+  dest <- file.path(out, "codecs")
+  for (f in c("utils.tar", "gnu.tar", "gnu-pax.tar", "bsdtar.tar")) {
+    plain <- readBin(file.path(out, "tar", f), "raw", file.size(file.path(out, "tar", f)))
+    for (tool in names(tools)) {
+      write_fixture(compress(plain, tool), paste0(f, ".", ext[[tool]]), dir = dest)
+    }
+  }
+  plain <- readBin(file.path(out, "tar", "gnu.tar"), "raw", file.size(file.path(out, "tar", "gnu.tar")))
+  cut <- 4L * 512L
+  for (tool in names(tools)) {
+    write_fixture(
+      c(compress(plain[seq_len(cut)], tool), compress(plain[-seq_len(cut)], tool)),
+      paste0("gnu-two.tar.", ext[[tool]]),
+      dir = dest
+    )
+  }
+})
+
+# codecs/zstd.zip and codecs/zstd-stored.zip: the same three members
+# (text, seeded random bytes, an empty file) with method 93, Zstandard
+# (APPNOTE.TXT 4.4.5), and stored. No tool on the machine that made them
+# writes method 93 (Info-ZIP zip 3.0 has no zstd, 7-Zip was not
+# installed), so the archives are built by helper-zipbuild.R, and each
+# member's payload is the frame the system's zstd wrote for its bytes:
+# the frames are the oracle's, the layout the builder's (checked against
+# the zip package in test-zipbuild.R).
+local({
+  stopifnot(nzchar(Sys.which("zstd")))
+  zstd_frame <- function(bytes) {
+    src <- tempfile()
+    dst <- tempfile()
+    on.exit(unlink(c(src, dst)))
+    writeBin(bytes, src)
+    system2("zstd", c("-q", "-c", shQuote(src)), stdout = dst)
+    readBin(dst, "raw", file.size(dst))
+  }
+  set.seed(20261203)
+  data <- list(
+    "text.txt" = charToRaw(paste(sprintf("line %04d of a zstd member\n", 1:300), collapse = "")),
+    "random.bin" = as.raw(sample.int(256, 1500, replace = TRUE) - 1L),
+    "empty.txt" = raw(0)
+  )
+  zstd <- lapply(names(data), function(n) {
+    zip_member(n, data[[n]], payload = zstd_frame(data[[n]]), method = 93)
+  })
+  stored <- lapply(names(data), function(n) zip_member(n, data[[n]]))
+  dest <- file.path(out, "codecs")
+  write_fixture(zip_build(zstd), "zstd.zip", dir = dest)
+  write_fixture(zip_build(stored), "zstd-stored.zip", dir = dest)
 })

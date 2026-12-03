@@ -4,7 +4,9 @@
  * The registry is the only mutable global state in the package. It is
  * written during R_init_zukomp and read-only afterwards, which is what makes
  * the rest of zukomp thread-safe and what lets the test suite run in
- * parallel. Nothing here allocates. */
+ * parallel. Nothing here allocates. In libzukomp.a (ZU_INT_ARCHIVE) it is
+ * not even that: the registry there is a const array of the built-in
+ * codecs. */
 #include <string.h>
 
 #include "zu_internal.h"
@@ -51,6 +53,38 @@ const zu_int_codec_decl *zu_int_declared_for(zu_codec codec)
 
 /* -- the registry -------------------------------------------------------- */
 
+/* The built-in codecs, in registration order: what R_init_zukomp registers
+   into the shared object's registry, and the whole of libzukomp.a's. One
+   list, so the two builds cannot carry different codecs. */
+#define ZU_INT_BUILTIN_CODECS        \
+    &zu_int_codec_identity,          \
+    &zu_int_codec_deflate_raw,       \
+    &zu_int_codec_zlib,              \
+    &zu_int_codec_gzip,              \
+    &zu_int_codec_zstd,              \
+    &zu_int_codec_lz4_frame,         \
+    &zu_int_codec_lz4_block,         \
+    &zu_int_codec_snappy_frame,      \
+    &zu_int_codec_snappy_raw
+
+/* Defined below, beside the content-encoding lookup it was written for;
+   declared here because registration now uses it to reject a duplicate
+   token. */
+static int zu_int_ieq(const char *a, const char *b);
+
+#ifdef ZU_INT_ARCHIVE
+/* libzukomp.a's registry is the built-in list itself: complete when the
+   program starts and never written (#173, design decision 36). No writable
+   global backs it, so the archive's codecs are safe to use from any thread
+   with no initialisation call, and there is nothing for a consumer to
+   register into -- zu_register_codec() refuses below (#146). */
+static const zu_codec_vtable *const zu_int_registry[] = {
+    ZU_INT_BUILTIN_CODECS
+};
+#define zu_int_registry_n \
+    (sizeof(zu_int_registry) / sizeof(zu_int_registry[0]))
+#define zu_int_registry_gen ((uint64_t) 0)
+#else
 /* Room for every declared codec plus a healthy margin of satellite
    registrations. Overflowing this is ZU_ERR_MEMORY, not a buffer overrun. */
 #define ZU_INT_REGISTRY_CAP 32
@@ -58,13 +92,9 @@ const zu_int_codec_decl *zu_int_declared_for(zu_codec codec)
 static const zu_codec_vtable *zu_int_registry[ZU_INT_REGISTRY_CAP];
 static size_t zu_int_registry_n = 0;
 
-/* Defined below, beside the content-encoding lookup it was written for;
-   declared here because registration now uses it to reject a duplicate
-   token. */
-static int zu_int_ieq(const char *a, const char *b);
-
 /* Monotonic count of successful registrations; see zu_register_codec(). */
 static uint64_t zu_int_registry_gen = 0;
+#endif
 
 size_t zu_int_registry_count(void)
 {
@@ -89,6 +119,18 @@ const zu_codec_vtable *zu_int_registry_lookup(zu_codec codec)
     return NULL;
 }
 
+#ifdef ZU_INT_ARCHIVE
+/* The static table is complete and immutable (#146, design decision 36):
+   every codec zukomp has is already in it, and a codec a consumer brings
+   would have to be registered into a writable global the archive does not
+   have. Registering is for the shared object's process-wide registry,
+   reached through zukomp_api(). */
+zu_status zu_register_codec(const zu_codec_vtable *vtable)
+{
+    (void) vtable;
+    return ZU_ERR_UNSUPPORTED;
+}
+#else
 zu_status zu_register_codec(const zu_codec_vtable *vtable)
 {
     /* struct_size before any other field (#75). It is the first member, so
@@ -223,6 +265,7 @@ zu_status zu_register_codec(const zu_codec_vtable *vtable)
     zu_int_registry_gen++;
     return ZU_OK;
 }
+#endif /* ZU_INT_ARCHIVE */
 
 uint64_t zu_int_registry_generation(void)
 {
@@ -420,16 +463,11 @@ zu_status zu_sniff(const uint8_t *buf, size_t n, zu_codec *out)
     return ZU_ERR_UNSUPPORTED;   /* nothing recognised these bytes */
 }
 
+#ifndef ZU_INT_ARCHIVE
 zu_status zu_int_register_builtin_codecs(void)
 {
     static const zu_codec_vtable *const builtin[] = {
-        &zu_int_codec_identity,
-        &zu_int_codec_deflate_raw,
-        &zu_int_codec_zlib,
-        &zu_int_codec_gzip,
-        &zu_int_codec_zstd,
-        &zu_int_codec_lz4_frame,
-        &zu_int_codec_lz4_block
+        ZU_INT_BUILTIN_CODECS
     };
     for (size_t i = 0; i < sizeof(builtin) / sizeof(builtin[0]); i++) {
         zu_status st = zu_register_codec(builtin[i]);
@@ -439,3 +477,4 @@ zu_status zu_int_register_builtin_codecs(void)
     }
     return ZU_OK;
 }
+#endif

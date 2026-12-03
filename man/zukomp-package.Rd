@@ -6,7 +6,7 @@
 \alias{zukomp-package}
 \title{zukomp: Portable Byte Compression with a Pluggable Codec Registry}
 \description{
-Compresses and decompresses raw vectors through a single codec-neutral interface backed by a runtime registry, so the set of available codecs is discovered rather than fixed at compile time. The DEFLATE family (gzip, zlib and headerless DEFLATE), Zstandard and LZ4 (frame and block formats) are built in from bundled 'miniz', 'zstd' and 'lz4' sources, requiring no system compression library. Decompression enforces configurable output-size and expansion-ratio limits and reports failures through structured conditions. A registered C-callable interface lets other packages drive the codecs from C and register codecs of their own. The formats are specified in Deutsch (1996) \doi{10.17487/RFC1951}, Deutsch and Gailly (1996) \doi{10.17487/RFC1950}, Deutsch (1996) \doi{10.17487/RFC1952}, and Collet and Kucherawy (2021) \doi{10.17487/RFC8878}.
+Compresses and decompresses raw vectors through a single codec-neutral interface backed by a runtime registry, so the set of available codecs is discovered rather than fixed at compile time. The DEFLATE family (gzip, zlib and headerless DEFLATE), Zstandard, LZ4 and Snappy (frame and block formats each) are built in from bundled 'miniz', 'zstd', 'lz4' and 'carquet' sources, requiring no system compression library. Decompression enforces configurable output-size and expansion-ratio limits and reports failures through structured conditions. A registered C-callable interface lets other packages drive the codecs from C and register codecs of their own. The formats are specified in Deutsch (1996) \doi{10.17487/RFC1951}, Deutsch and Gailly (1996) \doi{10.17487/RFC1950}, Deutsch (1996) \doi{10.17487/RFC1952}, and Collet and Kucherawy (2021) \doi{10.17487/RFC8878}.
 }
 \seealso{
 Useful links:
@@ -38,6 +38,9 @@ Other contributors:
   \item Yann Collet (author of the bundled LZ4 library and of the bundled Zstandard library's xxHash) [contributor, copyright holder]
   \item Meta Platforms, Inc. and affiliates (copyright holder of the bundled Zstandard library) [copyright holder]
   \item Tino Reichardt (threading code in the bundled Zstandard library) [contributor, copyright holder]
+  \item Google Inc. (copyright holder of the Snappy format code bundled from carquet) [copyright holder]
+  \item Johan HG Natter (author of carquet, source of the bundled Snappy implementation) [contributor, copyright holder]
+  \item carquet contributors (copyright holders of the bundled Snappy implementation) [copyright holder]
 }
 
 }

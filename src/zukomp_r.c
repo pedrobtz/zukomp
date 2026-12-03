@@ -353,19 +353,26 @@ SEXP zukomp_decompress(SEXP bytes, SEXP codec, SEXP max_output, SEXP max_ratio)
    rather than from tools/vendor/manifest.tsv -- the manifest is not
    installed, and what matters here is what was actually built. Named vector,
    one entry per vendored source. */
+/* carquet, which supplies the Snappy codec, has no version macro: this is
+   the release tools/vendor/manifest.tsv pins, and tools/vendor/verify fails
+   if the two disagree. */
+#define ZU_INT_SNAPPY_VERSION "0.9.0"
+
 SEXP zukomp_vendored(void)
 {
     /* The compiled-in macros, not the libraries' run-time version calls:
        this is what the build was made from, and test-abi.R compares it to
        the literal tools/vendor/verify keeps in step with the manifest. */
-    SEXP out = PROTECT(Rf_allocVector(STRSXP, 3));
+    SEXP out = PROTECT(Rf_allocVector(STRSXP, 4));
     SET_STRING_ELT(out, 0, Rf_mkChar(MZ_VERSION));
     SET_STRING_ELT(out, 1, Rf_mkChar(ZSTD_VERSION_STRING));
     SET_STRING_ELT(out, 2, Rf_mkChar(LZ4_VERSION_STRING));
-    SEXP nms = PROTECT(Rf_allocVector(STRSXP, 3));
+    SET_STRING_ELT(out, 3, Rf_mkChar(ZU_INT_SNAPPY_VERSION));
+    SEXP nms = PROTECT(Rf_allocVector(STRSXP, 4));
     SET_STRING_ELT(nms, 0, Rf_mkChar("miniz"));
     SET_STRING_ELT(nms, 1, Rf_mkChar("zstd"));
     SET_STRING_ELT(nms, 2, Rf_mkChar("lz4"));
+    SET_STRING_ELT(nms, 3, Rf_mkChar("snappy"));
     Rf_setAttrib(out, R_NamesSymbol, nms);
     UNPROTECT(2);
     return out;

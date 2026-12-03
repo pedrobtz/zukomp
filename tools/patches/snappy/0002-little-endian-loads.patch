@@ -1,0 +1,58 @@
+Read and write the format's integers little-endian on every host.
+
+snappy.c loads the long-literal length and the 4-byte copy offset by
+memcpy()ing input bytes into a host integer, and its compressor stores tag
+words the same way, so both directions assume a little-endian host: on a
+big-endian one they would decode lengths and offsets wrongly and emit
+invalid streams. The compressor's match finder also locates the first
+differing byte with count-trailing-zeros over load64() differences, which
+is only right in little-endian order. load32(), load64() and store32() now
+assemble and split their bytes explicitly, which compiles to one load or
+store on a little-endian host, and the long-literal length is assembled the
+same way. zukomp's design (section 21) requires big-endian hosts to work;
+no little-endian behaviour changes.
+
+--- a/snappy.c	2026-12-02 19:38:47
++++ b/snappy.c	2026-12-02 19:38:57
+@@ -118,16 +118,28 @@
+  * Unaligned load/store helpers
+  * ============================================================================ */
+ 
++/* Little-endian whatever the host: the format's integers are little-endian,
++ * and the compressor's match finder reads load64() differences through
++ * count-trailing-zeros, which names the first differing byte only in this
++ * byte order. Byte assembly compiles to a single load or store on a
++ * little-endian host. */
+ static inline uint32_t load32(const void* p) {
+-    uint32_t v; memcpy(&v, p, 4); return v;
++    const uint8_t* b = (const uint8_t*)p;
++    return (uint32_t)b[0] | ((uint32_t)b[1] << 8) |
++           ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+ }
+ 
+ static inline uint64_t load64(const void* p) {
+-    uint64_t v; memcpy(&v, p, 8); return v;
++    const uint8_t* b = (const uint8_t*)p;
++    return (uint64_t)load32(b) | ((uint64_t)load32(b + 4) << 32);
+ }
+ 
+ static inline void store32(void* p, uint32_t v) {
+-    memcpy(p, &v, 4);
++    uint8_t* b = (uint8_t*)p;
++    b[0] = (uint8_t)v;
++    b[1] = (uint8_t)(v >> 8);
++    b[2] = (uint8_t)(v >> 16);
++    b[3] = (uint8_t)(v >> 24);
+ }
+ 
+ static inline void copy64(const void* src, void* dst) {
+@@ -538,7 +550,8 @@
+                     SNAPPY_FAIL(CARQUET_SNAPPY_ERR_LITERAL_LEN_TRUNC, extra_bytes);
+                 /* Use a 32-bit load and mask (like Google Snappy) */
+                 uint32_t raw = 0;
+-                memcpy(&raw, ip, extra_bytes <= 4 ? extra_bytes : 4);
++                for (size_t k = 0; k < extra_bytes && k < 4; k++)
++                    raw |= (uint32_t)ip[k] << (8 * k);
+                 /* Mask to the relevant bytes */
+                 uint64_t mask64 = 0xFFFFFFFF;
+                 literal_len = (raw & (uint32_t)~(mask64 << (8 * extra_bytes))) + 1;

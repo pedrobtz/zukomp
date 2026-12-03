@@ -24,14 +24,21 @@ Authors@R: c(
     person(given = "Meta Platforms, Inc. and affiliates", role = "cph",
            comment = "copyright holder of the bundled Zstandard library"),
     person("Tino", "Reichardt", role = c("ctb", "cph"),
-           comment = "threading code in the bundled Zstandard library")
+           comment = "threading code in the bundled Zstandard library"),
+    person(given = "Google Inc.", role = "cph",
+           comment = "copyright holder of the Snappy format code bundled from carquet"),
+    person("Johan HG", "Natter", role = c("ctb", "cph"),
+           comment = "author of carquet, source of the bundled Snappy implementation"),
+    person(given = "carquet contributors", role = "cph",
+           comment = "copyright holders of the bundled Snappy implementation")
   )
 Description: Compresses and decompresses raw vectors through a single
     codec-neutral interface backed by a runtime registry, so the set of
     available codecs is discovered rather than fixed at compile time. The
-    DEFLATE family (gzip, zlib and headerless DEFLATE), Zstandard and LZ4
-    (frame and block formats) are built in from bundled 'miniz', 'zstd' and
-    'lz4' sources, requiring no system compression library.
+    DEFLATE family (gzip, zlib and headerless DEFLATE), Zstandard, LZ4
+    and Snappy (frame and block formats each) are built in from bundled
+    'miniz', 'zstd', 'lz4' and 'carquet' sources, requiring no system
+    compression library.
     Decompression enforces configurable output-size and expansion-ratio
     limits and reports failures through structured conditions. A registered
     C-callable interface lets other packages drive the codecs from C and

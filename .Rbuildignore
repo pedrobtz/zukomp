@@ -39,3 +39,5 @@
 ^\.header-probes$
 ^tools/ci$
 ^tools/check-zip-writer\.py$
+^tools/check-static-differential\.R$
+^tools/make-archive-names\.sh$

@@ -35,8 +35,15 @@
 
 /* -- lz4-block size ceilings (zu_internal.h, #77) ------------------------- */
 
+#ifdef ZU_INT_ARCHIVE
+/* libzukomp.a has no test seam: it holds no writable global (#173), and
+   the ceilings are lowered only from zukomp_test.c, which it omits. */
+#define zu_int_lz4b_test_encode_in ((size_t) 0)
+#define zu_int_lz4b_test_decode_in ((size_t) 0)
+#else
 static size_t zu_int_lz4b_test_encode_in = 0;
 static size_t zu_int_lz4b_test_decode_in = 0;
+#endif
 
 /* The largest input the block compressor takes. */
 size_t zu_int_lz4b_encode_in_max(void)
@@ -56,6 +63,7 @@ size_t zu_int_lz4b_decode_in_max(void)
 
 /* A test may only lower a ceiling: every int narrowing below relies on the
    real ones. `previous` receives the overrides being replaced. */
+#ifndef ZU_INT_ARCHIVE
 void zu_int_lz4b_set_test_ceilings(size_t encode_in, size_t decode_in,
                                    size_t previous[2])
 {
@@ -66,6 +74,7 @@ void zu_int_lz4b_set_test_ceilings(size_t encode_in, size_t decode_in,
     zu_int_lz4b_test_decode_in =
         (decode_in <= (size_t) INT_MAX) ? decode_in : 0;
 }
+#endif
 
 /* Input handed to LZ4F_compressUpdate() per call, and so what the staging
    buffer is sized for. One default (64 KiB) block. */
@@ -79,7 +88,10 @@ void zu_int_lz4b_set_test_ceilings(size_t encode_in, size_t decode_in,
 #define ZU_INT_LZ4_LEVEL_DEFAULT 1
 
 static const uint8_t zu_int_lz4_no_input[1] = { 0 };
-static uint8_t       zu_int_lz4_no_output[1];
+/* const, so that libzukomp.a holds no writable global (#173). It is handed
+   over only with a capacity of 0, so nothing is ever written through it. */
+static const uint8_t zu_int_lz4_no_output[1] = { 0 };
+#define ZU_INT_LZ4_NO_OUTPUT ((uint8_t *) zu_int_lz4_no_output)
 
 typedef struct {
     int           encoder;
@@ -377,7 +389,7 @@ static zu_status lz4f_feed_held(void *st, const uint8_t *p, size_t n)
 {
     lz4_state *s = st;
     size_t dsize = 0, ssize = n;
-    size_t r = LZ4F_decompress(s->dctx, zu_int_lz4_no_output, &dsize,
+    size_t r = LZ4F_decompress(s->dctx, ZU_INT_LZ4_NO_OUTPUT, &dsize,
                                p, &ssize, NULL);
     if (LZ4F_isError(r)) {
         return zu_int_lz4f_error(s, r);
@@ -451,7 +463,7 @@ static zu_status lz4f_decoder_process(void *st, zu_buffer *buf, zu_flush flush)
            `dst + size` and `src + size` unguarded. */
         size_t r = LZ4F_decompress(
             s->dctx,
-            (buf->dst == NULL) ? zu_int_lz4_no_output : buf->dst + buf->dst_pos,
+            (buf->dst == NULL) ? ZU_INT_LZ4_NO_OUTPUT : buf->dst + buf->dst_pos,
             &dsize,
             (buf->src == NULL) ? zu_int_lz4_no_input : buf->src + buf->src_pos,
             &ssize, NULL);
@@ -744,7 +756,7 @@ static zu_status zu_int_lz4b_search(lz4_state *s, size_t *out_len)
     for (;;) {
         zu_status st = zu_int_lz4b_stage(s, cap);
         if (st != ZU_OK) { return st; }
-        char *dst = (cap == 0) ? (char *) zu_int_lz4_no_output
+        char *dst = (cap == 0) ? (char *) ZU_INT_LZ4_NO_OUTPUT
                                : (char *) s->stage;
         int r = LZ4_decompress_safe((const char *) s->in, dst, (int) n,
                                     (int) cap);
@@ -831,7 +843,7 @@ static zu_status lz4b_decoder_process(void *st, zu_buffer *buf, zu_flush flush)
             }
             int r = LZ4_decompress_safe(
                 (const char *) (buf->src + buf->src_pos),
-                (char *) ((buf->dst == NULL) ? zu_int_lz4_no_output
+                (char *) ((buf->dst == NULL) ? ZU_INT_LZ4_NO_OUTPUT
                                              : buf->dst + buf->dst_pos),
                 (int) avail_in, (int) want);
             if (r < 0 || (size_t) r != want) {
@@ -849,7 +861,7 @@ static zu_status lz4b_decoder_process(void *st, zu_buffer *buf, zu_flush flush)
         gs = zu_int_lz4b_stage(s, want);
         if (gs != ZU_OK) { return gs; }
         int r = LZ4_decompress_safe((const char *) s->in,
-                                    (char *) ((want == 0) ? zu_int_lz4_no_output
+                                    (char *) ((want == 0) ? ZU_INT_LZ4_NO_OUTPUT
                                                           : s->stage),
                                     (int) s->in_len, (int) want);
         if (r < 0 || (size_t) r != want) {

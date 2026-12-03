@@ -34,7 +34,7 @@
 #                            zukomp.so and break the R_init_zukomp-only rule
 #                            that test-abi.R asserts
 PKG_CPPFLAGS = -I. -I../inst/include -Ivendor/miniz -Ivendor/zstd \
-  -Ivendor/lz4 \
+  -Ivendor/lz4 -Ivendor/snappy \
   -DMINIZ_NO_ARCHIVE_APIS \
   -DMINIZ_NO_ARCHIVE_WRITING_APIS \
   -DMINIZ_NO_STDIO \
@@ -87,12 +87,14 @@ OBJECTS = \
   zu_frames.o \
   codec_zstd.o \
   codec_lz4.o \
+  codec_snappy.o \
   zukomp_r.o \
   zukomp_api.o \
   zukomp_test.o \
   vendor/miniz/miniz.o \
   $(ZSTD_OBJECTS) \
-  $(LZ4_OBJECTS)
+  $(LZ4_OBJECTS) \
+  vendor/snappy/snappy.o
 
 ZSTD_OBJECTS = \
   vendor/zstd/common/debug.o \
@@ -197,6 +199,84 @@ LZ4_OBJECTS = \
 
 all: $(SHLIB) libzukomp.a
 
+# ---------------------------------------------------------------------------
+# The codecs, for zukomp_static_api() (#173, design decision 36). Defined
+# before the libzukomp.a rule below, because make expands a rule's
+# prerequisites as it reads it.
+#
+# The same sources as OBJECTS, compiled a second time through the two-line
+# wrappers in archive/, each of which includes archive/zu_archive.h and then
+# the real source. That header is where the archive's build differs from the
+# shared object's: ZU_INT_ARCHIVE (a const, complete registry and no test
+# seams, so no writable global), the miniz flags of miniz_zip.o above, and
+# a zukompv_ prefix on every external symbol of the vendored zstd, lz4 and
+# snappy (archive/zu_archive_names.h, from tools/make-archive-names.sh).
+# Wrappers rather than per-object rules, so the ordinary .c.o rule compiles
+# them with $(ALL_CFLAGS) -- $(C_VISIBILITY) and $(CPICFLAGS) included --
+# and nothing here can drift from what the shared object gets.
+#
+# Left out, because the archive has no R: init.c, zu_whole.c (R vectors),
+# zukomp_r.c, zukomp_api.c (R_RegisterCCallable) and zukomp_test.c. And
+# zstd's debug.c, pool.c, threading.c and zstdmt_compress.c, which a
+# single-threaded build references nothing from, and two of which hold
+# writable globals. Every basename is distinct: ar keys members by it.
+ARCHIVE_OBJECTS = \
+  archive/zukomp_static.o \
+  archive/zu_status.o \
+  archive/zu_registry.o \
+  archive/zu_buf.o \
+  archive/zu_stream.o \
+  archive/codec_identity.o \
+  archive/codec_deflate.o \
+  archive/zu_gzip.o \
+  archive/zu_frames.o \
+  archive/codec_zstd.o \
+  archive/codec_lz4.o \
+  archive/codec_snappy.o \
+  archive/zstd_entropy_common.o \
+  archive/zstd_error_private.o \
+  archive/zstd_fse_decompress.o \
+  archive/zstd_xxhash.o \
+  archive/zstd_common.o \
+  archive/zstd_fse_compress.o \
+  archive/zstd_hist.o \
+  archive/zstd_huf_compress.o \
+  archive/zstd_compress.o \
+  archive/zstd_compress_literals.o \
+  archive/zstd_compress_sequences.o \
+  archive/zstd_compress_superblock.o \
+  archive/zstd_double_fast.o \
+  archive/zstd_fast.o \
+  archive/zstd_lazy.o \
+  archive/zstd_ldm.o \
+  archive/zstd_opt.o \
+  archive/zstd_preSplit.o \
+  archive/zstd_huf_decompress.o \
+  archive/zstd_ddict.o \
+  archive/zstd_decompress.o \
+  archive/zstd_decompress_block.o \
+  archive/lz4.o \
+  archive/lz4frame.o \
+  archive/lz4hc.o \
+  archive/lz4_xxhash.o \
+  archive/snappy.o
+
+# make tracks no #include, so each wrapper is given what it wraps, and every
+# archive object the headers that change what it compiles to: an in-tree
+# rebuild must not archive a stale object beside a new source (#76).
+$(ARCHIVE_OBJECTS): archive/zu_archive.h archive/zu_archive_names.h \
+  zu_internal.h ../inst/include/zukomp.h
+archive/codec_deflate.o: codec_deflate.c
+archive/codec_identity.o: codec_identity.c
+archive/codec_lz4.o: codec_lz4.c
+archive/codec_snappy.o: codec_snappy.c
+archive/codec_zstd.o: codec_zstd.c
+archive/lz4.o: vendor/lz4/lz4.c
+archive/lz4_xxhash.o: vendor/lz4/xxhash.c
+archive/lz4frame.o: vendor/lz4/lz4frame.c
+archive/lz4hc.o: vendor/lz4/lz4hc.c
+archive/snappy.o: vendor/snappy/snappy.c
+
 # The archive is not in OBJECTS, so R's own shlib-clean -- what --preclean
 # and R CMD INSTALL's cleanup run -- never removed it, and an in-tree
 # rebuild shipped the old archive beside a new miniz.h (#76). A target
@@ -205,11 +285,40 @@ all: $(SHLIB) libzukomp.a
 shlib-clean: zukomp-archive-clean
 
 zukomp-archive-clean:
-	rm -f libzukomp.a vendor/miniz/miniz_zip.o
+	rm -f libzukomp.a vendor/miniz/miniz_zip.o $(ARCHIVE_OBJECTS)
 
-libzukomp.a: vendor/miniz/miniz_zip.o
+libzukomp.a: vendor/miniz/miniz_zip.o $(ARCHIVE_OBJECTS)
 	rm -f libzukomp.a
-	$(AR) rcs libzukomp.a vendor/miniz/miniz_zip.o
+	$(AR) rcs libzukomp.a vendor/miniz/miniz_zip.o $(ARCHIVE_OBJECTS)
+
+archive/zstd_common.o: vendor/zstd/common/zstd_common.c
+archive/zstd_compress.o: vendor/zstd/compress/zstd_compress.c
+archive/zstd_compress_literals.o: vendor/zstd/compress/zstd_compress_literals.c
+archive/zstd_compress_sequences.o: vendor/zstd/compress/zstd_compress_sequences.c
+archive/zstd_compress_superblock.o: vendor/zstd/compress/zstd_compress_superblock.c
+archive/zstd_ddict.o: vendor/zstd/decompress/zstd_ddict.c
+archive/zstd_decompress.o: vendor/zstd/decompress/zstd_decompress.c
+archive/zstd_decompress_block.o: vendor/zstd/decompress/zstd_decompress_block.c
+archive/zstd_double_fast.o: vendor/zstd/compress/zstd_double_fast.c
+archive/zstd_entropy_common.o: vendor/zstd/common/entropy_common.c
+archive/zstd_error_private.o: vendor/zstd/common/error_private.c
+archive/zstd_fast.o: vendor/zstd/compress/zstd_fast.c
+archive/zstd_fse_compress.o: vendor/zstd/compress/fse_compress.c
+archive/zstd_fse_decompress.o: vendor/zstd/common/fse_decompress.c
+archive/zstd_hist.o: vendor/zstd/compress/hist.c
+archive/zstd_huf_compress.o: vendor/zstd/compress/huf_compress.c
+archive/zstd_huf_decompress.o: vendor/zstd/decompress/huf_decompress.c
+archive/zstd_lazy.o: vendor/zstd/compress/zstd_lazy.c
+archive/zstd_ldm.o: vendor/zstd/compress/zstd_ldm.c
+archive/zstd_opt.o: vendor/zstd/compress/zstd_opt.c
+archive/zstd_preSplit.o: vendor/zstd/compress/zstd_preSplit.c
+archive/zstd_xxhash.o: vendor/zstd/common/xxhash.c
+archive/zu_buf.o: zu_buf.c
+archive/zu_frames.o: zu_frames.c
+archive/zu_gzip.o: zu_gzip.c
+archive/zu_registry.o: zu_registry.c
+archive/zu_status.o: zu_status.c
+archive/zu_stream.o: zu_stream.c
 
 MINIZ_ZIP_CPPFLAGS = \
   -UMINIZ_NO_ARCHIVE_APIS \

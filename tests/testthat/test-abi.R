@@ -80,6 +80,14 @@ test_that("zstd and lz4 are compiled in at the pinned versions", {
   expect_identical(vendored$version[vendored$source == "lz4"], "1.10.0")
 })
 
+test_that("carquet's snappy codec is compiled in at the pinned release", {
+  # carquet has no version macro, so src/zukomp_r.c states the release and
+  # tools/vendor/verify holds both that literal and this one to the
+  # manifest (#173).
+  vendored <- komp_info()$vendored
+  expect_identical(vendored$version[vendored$source == "snappy"], "0.9.0")
+})
+
 test_that("each bundled xxHash carries its own namespace", {
   # zstd and lz4 each bundle an xxHash, from different releases, and both
   # link into this one shared object. src/Makevars renames zstd's to ZSTD_
@@ -120,7 +128,7 @@ test_that("the public header leaks no vendored codec vocabulary", {
   }
   # As identifiers, not substrings: ZU_CODEC_LZ4_FRAME is zukomp's own name
   # for the codec and must stay.
-  vendored <- "(^|[^A-Za-z0-9_])(ZSTD_|ZSTDLIB|LZ4_|LZ4F|LZ4HC|XXH)"
+  vendored <- "(^|[^A-Za-z0-9_])(ZSTD_|ZSTDLIB|LZ4_|LZ4F|LZ4HC|XXH|carquet|CARQUET)"
   expect_length(grep(vendored, header, value = TRUE), 0L)
 })
 

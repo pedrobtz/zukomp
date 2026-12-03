@@ -231,6 +231,12 @@ jobs:
         run: make -C ctest strict
       - name: ASan and UBSan
         run: make -C ctest asan CC=clang
+      # libzukomp.a's own compilation (#173): zukomp_static_api() over the
+      # archive's objects, with no R, plain and under ASan and UBSan.
+      - name: The static table, plain and under ASan and UBSan
+        run: |
+          make -C ctest static CC=clang
+          make -C ctest static-asan CC=clang
       # The thread contract of zukomp_api_v1 (#133, design 19): 8 threads
       # decoding and encoding zstd and lz4, each with states of its own,
       # under ThreadSanitizer; then the negative control, which shares one
@@ -260,6 +266,13 @@ jobs:
   # issue, not a patch here. The path is written repo-relative; the job puts
   # back the src/ prefix R's in-directory compile drops.
   #
+  # libzukomp.a compiles the same vendored sources a second time through
+  # the wrappers in src/archive/ (#173), whose #include "../vendor/..."
+  # makes the diagnostics read src/archive/../vendor/...: the same files,
+  # under the same policy, so the second entry excludes exactly that
+  # prefix. zukomp's own sources reached that way (src/archive/../*.c)
+  # stay gated.
+  #
   # Gated since #99 fixed the one finding in zukomp's own src/*.c, as rchk
   # is; findings under src/vendor stay reported only.
   analyzers:
@@ -268,6 +281,7 @@ jobs:
       fail-on-findings: true
       exclude: |
         src/vendor
+        src/archive/../vendor
 
   # CRAN's rcnst, rlibro and vnu checks -- the "Additional issues" nothing
   # above reproduces. Full runs only: `quick`, which skips all three, on

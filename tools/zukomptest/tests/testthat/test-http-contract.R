@@ -14,9 +14,11 @@ test_that("Accept-Encoding follows zukomp's registry", {
   # zstd is built into zukomp since #55, so it is advertised with no change
   # here -- the trigger zukomp#32 was waiting for.
   expect_match(ae, "zstd")
-  # `br` appears the day zukomp.brotli is installed, with no change to
-  # zuhttp. Until then its absence is the evidence the header is derived.
-  expect_false(grepl("br", ae, fixed = TRUE))
+  # `br` appears the day a brotli satellite is installed, with no change to
+  # zuhttp. This package registers a stand-in for one (src/codec_xor.c;
+  # snappy-raw was the stand-in's identity until #173 built snappy in), so
+  # its presence is the evidence the header is derived from the registry.
+  expect_match(ae, "br", fixed = TRUE)
 })
 
 test_that("Accept-Encoding advertises only what can actually be decoded", {
@@ -40,7 +42,8 @@ test_that("content-coding tokens resolve through zukomp, case-insensitively", {
   # design 3: the HTTP token `deflate` means zlib
   expect_identical(codec_for_token("deflate"), "zlib")
   expect_identical(codec_for_token("Deflate"), "zlib")
-  expect_identical(codec_for_token("br"), NA_character_)
+  expect_identical(codec_for_token("br"), "brotli")   # the stand-in's
+  expect_identical(codec_for_token("compress"), NA_character_)
   expect_identical(codec_for_token("nonsense"), NA_character_)
 })
 
@@ -95,7 +98,7 @@ test_that("an absurd coding chain is refused before decoding anything", {
 
 test_that("an unknown content-coding is refused, not ignored", {
   x <- zukomp::komp_compress(charToRaw("x"), "gzip")
-  expect_error(decode_body(x, "br"), "Unsupported Content-Encoding")
+  expect_error(decode_body(x, "compress"), "Unsupported Content-Encoding")
 })
 
 test_that("limits are set by the client and enforced by zukomp", {

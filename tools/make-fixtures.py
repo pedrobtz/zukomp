@@ -132,6 +132,35 @@ def main():
                  lz4.block.compress(payload(kind), store_size=False, **kw),
                  kind, version=lz4ver)
 
+    # snappy-raw and snappy-frame (#173): streams from python-snappy, an
+    # encoder that is not this build's -- it wraps cramjam, whose Snappy is
+    # the Rust snap crate, where zukomp vendors carquet's C codec. Raw blocks
+    # from snappy.compress(); framed streams from StreamCompressor, which
+    # writes the stream identifier and then one chunk per call, so the
+    # multi-stream fixture is two streams back to back -- what the framing
+    # format's repeated stream identifier is for. Required, like lz4.
+    try:
+        import importlib.metadata
+        import cramjam
+        import snappy
+    except ImportError:
+        sys.exit("make-fixtures.py: the Python snappy module is required "
+                 "(pip install python-snappy)")
+    snver = "python%d.%d.%d/python-snappy-%s/cramjam-%s" % (
+        sys.version_info[:3] + (importlib.metadata.version("python-snappy"),
+                                cramjam.__version__))
+
+    def snappy_frame(data):
+        return snappy.StreamCompressor().add_chunk(data)
+
+    for kind in ("ascii", "zeros", "utf8", "lcg", "structured", "empty"):
+        emit("snappy-raw", "py_%s.bin" % kind, snappy.compress(payload(kind)),
+             kind, version=snver)
+        emit("snappy-frame", "py_%s.bin" % kind, snappy_frame(payload(kind)),
+             kind, version=snver)
+    emit("snappy-frame", "py_multistream_ascii.bin",
+         snappy_frame(a) + snappy_frame(a), "ascii", members=2, version=snver)
+
     for row in rows:
         sys.stdout.write("\t".join(row) + "\n")
 

@@ -159,6 +159,34 @@ if command -v nm >/dev/null 2>&1 && [ -n "$so" ]; then
       exit 1
     }
     echo "==> the writer is linked in, and no mz_ symbol is exported"
+
+    # The codecs (#173): the fixture calls zukomp_static_api(), so the
+    # table, zukomp's core and the renamed zstd, lz4 and snappy are linked
+    # in -- and none of it is exported. zukompv_ is the archive's prefix for
+    # vendored symbols; were the renaming lost, the unprefixed names would
+    # show here as well.
+    c=$(nm "$so" 2>/dev/null | grep -cE ' [Tt] _*zukompv_ZSTD_decompressStream$' || true)
+    s=$(nm "$so" 2>/dev/null | grep -cE ' [Tt] _*zukompv_carquet_snappy_decompress$' || true)
+    t=$(nm "$so" 2>/dev/null | grep -cE ' [Tt] _*zukomp_static_api$' || true)
+    [ "$c" = "1" ] && [ "$s" = "1" ] && [ "$t" = "1" ] || {
+      echo "FAIL: the static table, zstd or snappy is not linked into $so" >&2
+      exit 1
+    }
+    vendored=' _*(zukompv_|zu_|zukomp_|ZSTD_|ZSTDMT_|HUF_|FSE_|HIST_|LZ4|XXH|carquet_|mz_|tdefl_|tinfl_)'
+    case "$(uname -s)" in
+      Darwin) leaked=$(nm -gU "$so" 2>/dev/null | grep -E "$vendored" || true) ;;
+      *) leaked=$(nm -D --defined-only "$so" 2>/dev/null | grep -E "$vendored" || true) ;;
+    esac
+    [ -z "$leaked" ] || {
+      echo "FAIL: $so exports zukomp or vendored codec symbols:" >&2
+      echo "$leaked" | head >&2
+      exit 1
+    }
+    # Whether every vendored symbol carries the prefix cannot be read from
+    # here: in a linked object a hidden global and a static function are
+    # both local. tests/testthat/test-linking.R reads it from the archive,
+    # where the difference is still visible.
+    echo "==> the static table and its codecs are linked in; none is exported"
   fi
 fi
 
@@ -177,7 +205,16 @@ if (nrow(results) == 0L || sum(results$passed) == 0L) {
 }
 quit(status = as.integer(any(results$failed > 0 | results$error)))
 RUN_TESTS_R
-R_LIBS="$LIB" Rscript ./.check-linking/run-tests.R
+ZUKOMP_FIXTURES="$(pwd)/tests/testthat/fixtures" \
+  R_LIBS="$LIB" Rscript ./.check-linking/run-tests.R
+
+echo "==> the static table and zukomp_api() give the same bytes"
+# #173 requirement 8. tools/zukomptest is the zukomp_api() route: it
+# resolves the shared object's registered table, as a package with
+# Imports: zukomp does, where zukomplink links the archive.
+R_LIBS="$LIB" R CMD INSTALL --preclean --no-multiarch --library="$LIB" \
+  tools/zukomptest >/dev/null
+R_LIBS="$LIB" Rscript --vanilla tools/check-static-differential.R
 
 echo "==> a reader other than miniz reads what the writer wrote"
 # The fixture's own tests read the writer's output back through miniz's
@@ -303,10 +340,21 @@ zip <- zip_write(c("a.txt", "b.txt"),
 back <- zip_read_mem(zip)
 stopifnot(identical(back$name, c("a.txt", "b.txt")),
           identical(back$data[[1]], charToRaw("written without zukomp\n")))
-cat("==> consumer reads and writes archives with zukomp uninstalled\n")
+# And the codecs: zukomp_static_api() needs nothing from zukomp at run time.
+p <- charToRaw(strrep("decoded with zukomp uninstalled\n", 100))
+for (codec in static_table()$codecs) {
+  enc <- static_compress(p, codec)
+  dec <- static_decompress(enc$bytes, codec, cap = length(p),
+                           max_output = length(p), expected_size = length(p))
+  stopifnot(enc$status == "ZU_OK", dec$status == "ZU_OK",
+            identical(dec$bytes, p))
+}
+cat("==> consumer reads and writes archives, and runs every codec,",
+    "with zukomp uninstalled\n")
 WITHOUT_R
 R_LIBS="$LIB" R_LIBS_USER='-' R_LIBS_SITE='' \
   Rscript --vanilla ./.check-linking/without.R
 mv "$LIB/.zukomp-hidden" "$LIB/zukomp"
 
-echo "==> archive consumer builds, links, reads a real ZIP and writes one"
+echo "==> archive consumer builds, links, reads a real ZIP and writes one, and"
+echo "    decodes every codec through zukomp_static_api()"

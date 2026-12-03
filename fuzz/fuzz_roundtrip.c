@@ -1,7 +1,7 @@
 /* The encoders (#81): the fuzzer's bytes as plaintext, compressed by every
  * codec at a level, chunking and flush cadence the fuzzer chooses.
  *
- * Byte 0: the codec (byte 0 % 7) and which call carries ZU_FINISH (bit 3).
+ * Byte 0: the codec (byte 0 % 9) and which call carries ZU_FINISH (bit 3).
  * Byte 1: the level, an index into a per-codec list spanning its range.
  * Bytes 2 and 3: the input and output chunks (0 = one buffer, else
  * 1..255). Byte 4: ZU_FLUSH every (byte 4 % 8) calls, 0 for never, for the
@@ -11,7 +11,8 @@
  *
  *   1. ROUND TRIP. zukomp decodes the encoding back to the plaintext.
  *   2. EXTERNAL DECODER. The codec's reference (fuzz_oracle.h: system zlib,
- *      libzstd's one-shot decoder, liblz4) decodes it back too, so zukomp
+ *      libzstd's one-shot decoder, liblz4, the Snappy decoders written from
+ *      Google's format descriptions in fuzz_snappy_ref.h) decodes it back too, so zukomp
  *      cannot round-trip through a private dialect.
  *   3. BOUND. Without ZU_FLUSH the encoding fits zu_compress_bound().
  *   4. ONE-SHOT. zu_compress_one() into a buffer of zu_compress_bound()
@@ -47,13 +48,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     }
     zu_fuzz_init();
     zu_codec codec;
-    switch (data[0] % 7) {
+    switch (data[0] % 9) {
     case 0:  codec = ZU_CODEC_GZIP; break;
     case 1:  codec = ZU_CODEC_ZLIB; break;
     case 2:  codec = ZU_CODEC_DEFLATE_RAW; break;
     case 3:  codec = ZU_CODEC_ZSTD; break;
     case 4:  codec = ZU_CODEC_LZ4_FRAME; break;
     case 5:  codec = ZU_CODEC_LZ4_BLOCK; break;
+    case 6:  codec = ZU_CODEC_SNAPPY_FRAME; break;
+    case 7:  codec = ZU_CODEC_SNAPPY_RAW; break;
     default: codec = ZU_CODEC_IDENTITY; break;
     }
     const int finish_with_last = (data[0] >> 3) & 1;

@@ -7,6 +7,10 @@
 # wrong reason.
 useDynLib(zukomplink, .registration = TRUE)
 export(miniz_version)
+export(static_compress)
+export(static_decode_stream)
+export(static_decompress)
+export(static_table)
 export(zip_extract)
 export(zip_members)
 export(zip_read_mem)

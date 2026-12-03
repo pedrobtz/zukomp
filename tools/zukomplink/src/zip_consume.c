@@ -510,12 +510,24 @@ SEXP C_miniz_version(void)
     return Rf_mkString(mz_version());
 }
 
+/* The codecs through zukomp_static_api() (#173): src/codec_consume.c. */
+SEXP C_static_table(void);
+SEXP C_static_compress(SEXP bytes, SEXP codec_name, SEXP level);
+SEXP C_static_decompress(SEXP bytes, SEXP codec_name, SEXP cap_r,
+                         SEXP max_output, SEXP expected);
+SEXP C_static_decode_stream(SEXP bytes, SEXP codec_name, SEXP chunk_r,
+                            SEXP out_chunk_r, SEXP cap_r, SEXP max_output);
+
 static const R_CallMethodDef call_methods[] = {
     {"C_zip_members",   (DL_FUNC) &C_zip_members,   1},
     {"C_zip_extract",   (DL_FUNC) &C_zip_extract,   3},
     {"C_miniz_version", (DL_FUNC) &C_miniz_version, 0},
     {"C_zip_write",     (DL_FUNC) &C_zip_write,     6},
     {"C_zip_read_mem",  (DL_FUNC) &C_zip_read_mem,  1},
+    {"C_static_table",         (DL_FUNC) &C_static_table,         0},
+    {"C_static_compress",      (DL_FUNC) &C_static_compress,      3},
+    {"C_static_decompress",    (DL_FUNC) &C_static_decompress,    5},
+    {"C_static_decode_stream", (DL_FUNC) &C_static_decode_stream, 6},
     {NULL, NULL, 0}
 };
 

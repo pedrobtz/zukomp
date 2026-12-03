@@ -22,7 +22,8 @@ test_that("no fixture on disk is missing from the manifest", {
   on_disk <- setdiff(on_disk, "MANIFEST.tsv")
   # fixtures/malformed/ is a second corpus with its own manifest and its own
   # integrity test below; this manifest does not describe it.
-  on_disk <- on_disk[!startsWith(on_disk, "malformed/")]
+  on_disk <- on_disk[!startsWith(on_disk, "malformed/") &
+                     !startsWith(on_disk, "snappy-google/")]
   expect_setequal(on_disk, listed)
 })
 

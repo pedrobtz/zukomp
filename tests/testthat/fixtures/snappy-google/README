@@ -1,0 +1,47 @@
+Google's own Snappy test vectors (#173)
+
+The three baddata*.snappy files are copied unchanged from google/snappy's
+testdata/ at tag 1.2.2 (commit 6af9287fbdb913f0794d0148c6aa43b58e63c8e3);
+MANIFEST.tsv gives each one's upstream path and sha256. They are raw Snappy
+blocks that upstream's CorruptedTest.VerifyCorrupted (snappy_unittest.cc)
+requires every decoder to reject without crashing and without reporting a
+crazy length. They are copied rather than generated, so
+tools/make-fixtures.R leaves this directory alone.
+
+The hand-built vectors from the same snappy_unittest.cc (TruncatedVarint,
+UnterminatedVarint, OverflowingVarint, ZeroOffsetCopy,
+ZeroOffsetCopyValidation, ReadPastEndOfBuffer, FourByteOffset) are spelled
+out byte by byte in tests/testthat/test-snappy.R instead.
+
+They are under Google's licence for the snappy repository (BSD-3-Clause;
+upstream's COPYING lists other licences only for benchmark files, none of
+which is copied here):
+
+Copyright 2011, Google Inc.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+    * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

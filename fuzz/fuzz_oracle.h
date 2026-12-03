@@ -18,7 +18,9 @@
  *   - liblz4's frame decoder given the whole input at once, for lz4-frame;
  *   - LZ4_decompress_safe() at the block's exact decoded size, for
  *     lz4-block. That is the one capacity at which liblz4 enforces the
- *     block format's end-of-block rules (see zu_fuzz_ref_lz4_block()).
+ *     block format's end-of-block rules (see zu_fuzz_ref_lz4_block());
+ *   - for snappy-raw and snappy-frame, decoders written in fuzz_snappy_ref.h
+ *     from Google's format descriptions, sharing no code with carquet's.
  *
  * The comparisons are of the verdict (accepted or refused) and the bytes,
  * never of the error class. Two decoders may name the same fault
@@ -111,6 +113,8 @@ static void zu_fuzz_reserve(zu_fuzz_run *r, size_t extra)
 }
 
 static int zu_fuzz_accepted(const zu_fuzz_run *r) { return r->st == ZU_OK; }
+
+#include "fuzz_snappy_ref.h"
 
 /* -- driving zukomp ------------------------------------------------------ */
 
@@ -884,6 +888,8 @@ static void zu_fuzz_reference(zu_codec codec, const uint8_t *data, size_t size,
     case ZU_CODEC_ZSTD:       zu_fuzz_ref_zstd(data, size, ref); break;
     case ZU_CODEC_LZ4_FRAME:  zu_fuzz_ref_lz4_frame(data, size, ref); break;
     case ZU_CODEC_LZ4_BLOCK:  zu_fuzz_ref_lz4_block(data, size, ref); break;
+    case ZU_CODEC_SNAPPY_RAW:   zu_fuzz_ref_snappy_raw(data, size, ref); break;
+    case ZU_CODEC_SNAPPY_FRAME: zu_fuzz_ref_snappy_frame(data, size, ref); break;
     default:
         ZU_FUZZ_FAIL("no reference decoder for codec %d", (int) codec);
     }
@@ -983,10 +989,10 @@ static void zu_fuzz_whole_stream_oracle(zu_codec codec, const uint8_t *data,
             zu_fuzz_ref_zstd_stream(data, size, &pre);
             p = &pre;
         }
-        if (codec == ZU_CODEC_LZ4_BLOCK) {
+        if (codec == ZU_CODEC_LZ4_BLOCK || codec == ZU_CODEC_SNAPPY_RAW) {
             ZU_FUZZ_CHECK(a.len == 0 || zu_fuzz_is_prefix(&a, p),
-                          "lz4-block: refused, yet delivered %zu bytes",
-                          a.len);
+                          "codec %d: a block refused, yet delivered %zu bytes",
+                          (int) codec, a.len);
         } else {
             zu_fuzz_run full;
             const int ok = zu_fuzz_refusal_is_prefix(codec, data, size, &a, p,

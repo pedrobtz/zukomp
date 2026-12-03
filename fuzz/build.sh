@@ -119,11 +119,12 @@ esac
 # libFuzzer's main(), which only the final link may bring in.
 LIB_SAN=$(printf '%s' "$SAN" | sed 's/-fsanitize=fuzzer,/-fsanitize=fuzzer-no-link,/')
 INC="-Iinst/include -Isrc -Isrc/vendor/miniz -Isrc/vendor/zstd \
--Isrc/vendor/lz4 -Ifuzz"
+-Isrc/vendor/lz4 -Isrc/vendor/snappy -Ifuzz"
 
 CORE="src/zu_status.c src/zu_registry.c src/zu_buf.c src/zu_stream.c \
 src/codec_identity.c src/codec_deflate.c src/zu_gzip.c src/zu_frames.c \
-src/codec_zstd.c src/codec_lz4.c src/vendor/miniz/miniz.c"
+src/codec_zstd.c src/codec_lz4.c src/codec_snappy.c src/vendor/miniz/miniz.c \
+src/vendor/snappy/snappy.c"
 
 # zstd and lz4 are compiled once, as objects, rather than per target: there
 # are thirty of them, and lz4's need a different XXH_NAMESPACE from zstd's,

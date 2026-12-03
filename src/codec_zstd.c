@@ -324,7 +324,10 @@ static zu_status zstd_decoder_reset(void *st, const zu_decoder_opts *o)
    `src + pos` unguarded, which UBSan reports as arithmetic on a null
    pointer. Same remedy as codec_deflate.c's. */
 static const uint8_t zu_int_zstd_no_input[1] = { 0 };
-static uint8_t       zu_int_zstd_no_output[1];
+/* const, so that libzukomp.a holds no writable global (#173). It is handed
+   over only with a capacity of 0, so nothing is ever written through it. */
+static const uint8_t zu_int_zstd_no_output[1] = { 0 };
+#define ZU_INT_ZSTD_NO_OUTPUT ((uint8_t *) zu_int_zstd_no_output)
 
 static zu_status zstd_encoder_process(void *st, zu_buffer *buf, zu_flush flush)
 {
@@ -347,7 +350,7 @@ static zu_status zstd_encoder_process(void *st, zu_buffer *buf, zu_flush flush)
             avail_in, 0
         };
         ZSTD_outBuffer out = {
-            (buf->dst == NULL) ? zu_int_zstd_no_output : buf->dst + buf->dst_pos,
+            (buf->dst == NULL) ? ZU_INT_ZSTD_NO_OUTPUT : buf->dst + buf->dst_pos,
             avail_out, 0
         };
         size_t r = ZSTD_compressStream2(s->cctx, &out, &in, op);
@@ -385,7 +388,7 @@ static zu_status zu_int_zstd_feed(zstd_state *s, const uint8_t *p, size_t n,
                                   int *ended)
 {
     ZSTD_inBuffer  in  = { p, n, 0 };
-    ZSTD_outBuffer out = { zu_int_zstd_no_output, 0, 0 };
+    ZSTD_outBuffer out = { ZU_INT_ZSTD_NO_OUTPUT, 0, 0 };
     size_t r = ZSTD_decompressStream(s->dctx, &out, &in);
     *ended = 0;
     if (ZSTD_isError(r)) {
@@ -545,7 +548,7 @@ static zu_status zstd_decoder_process(void *st, zu_buffer *buf, zu_flush flush)
             avail_in, 0
         };
         ZSTD_outBuffer out = {
-            (buf->dst == NULL) ? zu_int_zstd_no_output : buf->dst + buf->dst_pos,
+            (buf->dst == NULL) ? ZU_INT_ZSTD_NO_OUTPUT : buf->dst + buf->dst_pos,
             avail_out, 0
         };
         size_t r = ZSTD_decompressStream(s->dctx, &out, &in);

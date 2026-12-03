@@ -4,13 +4,13 @@
  * how the ABI actually reaches another package: one versioned table,
  * fetched with one R_GetCCallable lookup.
  *
- * This is the table consumption mode of design 15. The other one, the
- * static libzukomp.a installed under <pkg>/lib${R_ARCH}, deliberately
- * carries none of this: it is miniz's ZIP reader for consumers such as
- * zuxlsx, and no codec code. Shipping the *codecs* as an archive stays
- * rejected -- it would duplicate them into every consumer's shared object,
- * so a security fix would reach a consumer only when that consumer was
- * rebuilt, which is exactly the trade the table exists to avoid. */
+ * This is the table consumption mode of design 15, and the one to prefer:
+ * a security fix reaches the consumer with zukomp's upgrade alone. The
+ * other one, the static libzukomp.a installed under <pkg>/lib${R_ARCH},
+ * carries miniz's ZIP layer and, since #173 (design decision 36), the codecs
+ * too, behind zukomp_static_api() in src/archive/zukomp_static.c -- a const
+ * table with the same slots as this one, for a consumer whose decoding runs
+ * with no R in the process. Keep the two tables' slot lists identical. */
 #include <R.h>
 #include <Rinternals.h>
 #include <R_ext/Rdynload.h>

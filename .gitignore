@@ -23,3 +23,7 @@ docs/
 # separate mechanism and neither implies the other.
 /.ci-zuxlsx/
 /.header-probes/
+ctest/build-static/
+ctest/build-static-asan/
+ctest/zkt_static
+ctest/zkt_static_asan

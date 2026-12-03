@@ -21,7 +21,7 @@ rather than `.agents/design.md` and `.agents/roadmap.md`, and its merges to
 
 ## What this is
 
-`zukomp` is an R package: a **codec registry with a uniform byte-in/byte-out compression API**, backed by vendored C sources (miniz, zstd, lz4) and no system libraries. It was designed to serve `zuhttp` and future `zu*` packages through a stable, registered C-callable ABI. The consumers are listed under Versions and dependents (design §26 has the family table).
+`zukomp` is an R package: a **codec registry with a uniform byte-in/byte-out compression API**, backed by vendored C sources (miniz, zstd, lz4, carquet's Snappy) and no system libraries. It was designed to serve `zuhttp` and future `zu*` packages through a stable, registered C-callable ABI. The consumers are listed under Versions and dependents (design §26 has the family table).
 
 The framing that governs every design decision: **zukomp is a codec registry that ships with DEFLATE, not a DEFLATE package with room for extras.** When a choice would make DEFLATE special, it is the wrong choice.
 
@@ -44,6 +44,8 @@ Verified 2026-11-09: `main` is `0.1.0.9000`, working toward 0.2.0 ([#52](https:/
 
 **Two things landed after v1 and are amended into the plan docs**, not carried as untracked drift. `libzukomp.a` ships the miniz ZIP reader as a second consumption mode, which design §15 had listed under *rejected alternatives* — that section now carries a *Two consumption modes* table instead, ROADMAP Stage 12 gained a **12b** for the archive fixture, and §24 gained criterion 15. Criterion 14 was **amended rather than met**: it said "no archive, ZIP, or PNG symbol is reachable" full stop, which the archive makes false of the package as a whole, so it is now scoped to `zukomp.so` — which is what `test-abi.R` always audited and what the sentence always meant.
 
+**v0.3.0 ([#171](https://github.com/pedrobtz/zukomp/issues/171)) adds two codecs and a second home for all of them** (#173, design decisions 35 and 36). carquet v0.9.0's Snappy is vendored under `src/vendor/snappy/` (two patches), and `snappy-frame` (id 20) and `snappy-raw` (21) are built in: nine codecs. `libzukomp.a` now carries every built-in codec behind `zukomp_static_api()`, declared in `zukomp.h`: the core compiled a second time from the wrappers in `src/archive/`, under `ZU_INT_ARCHIVE`, with a const registry, no writable global, and every vendored zstd, lz4 and snappy symbol renamed `zukompv_` (`src/archive/zu_archive_names.h`, from `tools/make-archive-names.sh`; rerun it when a vendored library changes). miniz keeps its names in the archive. `test-linking.R` audits the archive for unprefixed names and writable globals.
+
 **Phase 2 is what comes next**, starting with 0.2.0 ([#52](https://github.com/pedrobtz/zukomp/issues/52)); attach planned work to it as sub-issues. Stage 16's code gates were #33 (registration ships experimental, design §22 decision 17), #34 (hidden symbols) and #39 (stale docs). Any new vendored file that names an author means a new `Authors@R` entry: CRAN asked for every one by name. Phase 2 is R-level streaming objects, file and connection helpers, `komp_compress_text()`, a benchmark vignette, then the brotli/zstd/LZ4/Snappy satellites. Stage 1's `src/zu_miniz.c` scaffolding is gone: vendored-source provenance is now reported by `zukomp_vendored()` in `src/zukomp_r.c`, which is what `komp_info()$vendored` and `test-abi.R`'s pinned-version assertion read.
 
 Functions were added to the header by the stage that implemented them, so it never advertises a symbol that will not link — keep that rule for phase 2. Everything described below is shipped code.
@@ -58,8 +60,8 @@ packages that depend on zukomp, from their `DESCRIPTION` on GitHub, checked
 - `zuxlsx`: `LinkingTo:` only, the archive mode (`libzukomp.a`, miniz's ZIP
   reader).
 - `zuarchive` (in development, not on CRAN): `LinkingTo:` only, the archive
-  mode, for miniz's ZIP reader and writer (#174; its design D1); the codecs
-  in the archive are #173.
+  mode, for miniz's ZIP reader and writer (#174; its design D1) and the
+  codecs through `zukomp_static_api()` (#173).
 - `zuarrow`: `Imports:` and `LinkingTo:` on `zukomp (> 0.1.0)`, the table
   mode (`zukomp_api()` in its `src/zar_codecs.c`, for zstd and lz4-frame).
 - `zunpy`: `Imports:` only, through `komp_compress()` and `komp_decompress()`.
@@ -115,7 +117,7 @@ R API (komp_*)          C ABI (zu_*, via zukomp.h + R_RegisterCCallable)
          zukomp core: registry, stream driver, limits, errors
                         |
       identity | deflate-raw | zlib | gzip | zstd | lz4-frame | lz4-block
-                                        (future satellites: brotli, snappy)
+      snappy-frame | snappy-raw          (future satellite: brotli)
 ```
 
 **Codecs are vtables behind an enum, discovered at runtime.** `zu_codec_vtable` (design §10) supplies encoder/decoder quartets, level range, magic bytes or a sniff predicate, and metadata. Adding a codec is a new enum value plus a new vtable — no header change, no ABI bump. `zu_register_codec()` may only be called during `R_init_*`, before any stream exists.
@@ -210,10 +212,10 @@ zukomp has **two** downstream consumption modes, and a fixture package for each.
 | | table (`zukomp_get_api`) | archive (`libzukomp.a`) |
 |---|---|---|
 | fixture | [tools/zukomptest](tools/zukomptest) | [tools/zukomplink](tools/zukomplink) |
-| models | `zuarrow`, and an HTTP client (`zuhttp` links system zlib instead, its D-7; #32) | `zuxlsx` (the reader), `zuarchive` (reader and writer) |
+| models | `zuarrow`, and an HTTP client (`zuhttp` links system zlib instead, its D-7; #32) | `zuxlsx` (the reader), `zuarchive` (reader, writer and codecs), a reader with no R loaded (`zukomp_static_api()`, #173) |
 | `DESCRIPTION` | `Imports:` **and** `LinkingTo:` | `LinkingTo:` only |
 | `NAMESPACE` | an `importFrom()` directive | nothing |
-| header | `zukomp.h`, no miniz type in sight | `miniz.h`, off the same `LinkingTo` include path |
+| header | `zukomp.h`, no miniz type in sight | `miniz.h` and `zukomp.h` (`zukomp_static_api()`), off the same `LinkingTo` include path |
 | symbols | resolved at run time by `R_GetCCallable()` | linked into the consumer's own shared object |
 | zukomp at run time | must be installed **and** loadable | need not be installed at all |
 | a zukomp fix reaches it | on zukomp's upgrade alone | only when the consumer is reinstalled |
@@ -225,6 +227,8 @@ Locally: `R CMD INSTALL .`, then `R CMD INSTALL tools/zukomptest`, then `testtha
 **`tools/zukomplink` — the archive mode.** It exists for design §24 criterion 15, and for the same reason as its sibling: the claim cannot be checked from inside zukomp. `LinkingTo` alone, with the archive resolved by its own `configure`/`configure.win` and substituted into `src/Makevars.in`. There is no `configure`-free way to point at it: `LinkingTo` adds `<pkg>/include` to `CLINK_CPPFLAGS` but has no library equivalent, `$(shell ...)` in Makevars would force `SystemRequirements: GNU make`, and an `Imports:` entry would add the run-time dependency the whole mode exists to avoid.
 
 **Those three files mirror `zuxlsx/configure`, which is a real file in a real package, not a hypothetical.** Copy from it when it changes. In particular it resolves `system.file("lib", .Platform$r_arch, ...)` **first and falls back** to plain `lib` — right for zukomp (installed under `R_ARCH`) and for zuxml (not), and still right if they converge. A fixture that hardcoded plain `lib` builds fine on every machine you are likely to test on and fails only on the Windows leg, where the archive is in `lib/x64`.
+
+Since #173 it also decodes every codec through `zukomp_static_api()` (`tests/testthat/test-static-table.R`: every fixture in `inst/testdata/codec-corpus/`, one-shot and streamed, limits straddled), and `tools/check-static-differential.R`, run by the script, holds the static table and `zukomp_api()` to identical bytes on every codec, level and input.
 
 Locally: `./tools/check-linking.sh`, which does the whole chain. It replaced a hand-compiled `main()` that linked the archive directly and therefore exercised none of what actually breaks — `configure` under `R_HOME`, `system.file()`, path quoting, `Makevars.in` substitution, or linking into a real package shared object.
 

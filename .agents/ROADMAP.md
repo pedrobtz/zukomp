@@ -864,11 +864,26 @@ Renumbered by one on 2026-09-22, when Stage 16 became the release. Anything that
 |---|---|---|
 | 21 | `zukomp.brotli` — first real satellite; `br` for an HTTP client, and the natural point to revisit #32 with `zuhttp` | Stage-12 tests re-run against a real codec; `Accept-Encoding` gains `br` with no client change |
 | ~~22~~ | ~~`zukomp.zstd`~~ | **Withdrawn 2026-10-21 (#55):** zstd ships in the core instead (design §11, decision 18). The dictionary API design it carried is still open, and is now core work. |
-| 23 | ~~`zukomp.lz4`~~, `zukomp.snappy` (C++ confined to the satellite) | **LZ4 withdrawn 2026-10-21 (#55):** `lz4-frame` and `lz4-block` ship in the core. Snappy stays a satellite, for the C++ reason. |
+| ~~23~~ | ~~`zukomp.lz4`~~, ~~`zukomp.snappy`~~ | **LZ4 withdrawn 2026-10-21 (#55):** `lz4-frame` and `lz4-block` ship in the core. **Snappy withdrawn 2026-12-02 (#173):** a maintained C implementation (carquet's) removed the C++ reason, and `snappy-raw` and `snappy-frame` ship in the core too (design §11, decision 35). Brotli (stage 21) is the one satellite left. |
 
 **What #55 did instead of stages 22 and 23**, verified the way a stage is: zstd 1.5.7 and lz4 1.10.0 vendored and pinned in `tools/vendor/manifest.tsv` (`tools/vendor/verify` clean); `zstd` (17), `lz4-frame` (18) and `lz4-block` (19) registered from `zu_int_register_builtin_codecs()`; `test-zstd.R`, `test-lz4.R`, `test-frames.R` and `test-expected-size.R` (round trips, one-byte chunk sweeps, CLI-made fixtures, checksum corruption, truncation at every position, lying size fields, bombs against `max_output` and `max_ratio`); `test-abi.R` still finding `R_init_zukomp` alone and no `abort`/stdio symbol; three new fuzz targets; and `tools/zukomptest/tests/testthat/test-builtin-codecs.R` driving all three through `zukomp_get_api()` with the limits binding.
 
 Each satellite is its own repository, its own `manifest.tsv`, its own fuzz targets, and reuses this testing strategy wholesale — which is the point of putting the strategy in the core.
+
+---
+
+## v0.3.0 ([#171](https://github.com/pedrobtz/zukomp/issues/171))
+
+Post-release work planned for the next minor release; #171 holds the pull-request plan and the release checklist. Items, not stages: each is one pull request at the `full` tier.
+
+- **A. The ZIP writer in `libzukomp.a`** ([#174](https://github.com/pedrobtz/zukomp/issues/174), design decision 34). `mz_zip_writer_*` in the archive only, with `MINIZ_NO_CLOCK`. *Done.*
+- **B. The codecs in `libzukomp.a`, and Snappy in the core** ([#173](https://github.com/pedrobtz/zukomp/issues/173), design decisions 35 and 36). **CI:** full -- a vendored library, a second compilation of the whole core, and a new installed C surface.
+  - Snappy: carquet v0.9.0 vendored (`tools/vendor/manifest.tsv`, two patches), `snappy-raw` (21) and `snappy-frame` (20) built in. **Tests:** `test-snappy.R` -- Google's vectors and `baddata` files (oracle: Google's test data), python-snappy fixtures at several chunkings (oracle: reference encoder), round trips and chunk sweeps (oracle: the input), every limit at `limit - 1`, `limit`, `limit + 1`; `fuzz_decode_snappy_raw` and `fuzz_decode_snappy_frame` (oracle: `fuzz/fuzz_snappy_ref.h`, an independent decoder).
+  - The archive: `const zukomp_api_v1 *zukomp_static_api(void)` in `zukomp.h`, every built-in codec, a const registry, no writable global, vendored symbols renamed `zukompv_`. **Tests:** `test-linking.R` (the accessor is defined; every global name prefixed; no `.data`/`.bss`; no R, stdio, `abort`, `exit` or RNG undefined), `tools/zukomplink`'s `test-static-table.R` (every fixture and codec through the static table, LinkingTo only, and again with zukomp uninstalled), `tools/check-static-differential.R` (identical bytes by either route), `make -C ctest static-asan` (the archive's objects under ASan and UBSan, no R).
+  - **First full run (ed35626), five findings, fixed on the branch:** the prefix audit read toolchain names as vendored ones (mingw's `.refptr.<name>`, ASan's `__odr_asan_gen_<name>` and section bounds); it now reads through to the carried name, and a unit test holds it to failing on an unprefixed one. GCC's `-Wtype-limits` on a `SIZE_MAX` test that is dead where `size_t` has 32 bits or more, now behind `#if`. `-fanalyzer`'s NULL `p` in the varint reader, unreachable (the driver refuses a NULL input with a size) and now stated in the code. The analyzer's zstd and lz4 findings under `src/archive/../vendor/` are the vendored code `src/vendor` already excluded, reached through the wrappers: `native-checks.yaml` excludes that prefix too.
+  - **Exit:** the above green on Linux, macOS and Windows (`consumer.yaml`, `platforms.yaml`), `tools/vendor/verify` clean, `devtools::check()` 0/0/0, the archive's size recorded (design §15).
+- **C. The remaining sub-issues of #171**, not yet scheduled.
+- **D. Release v0.3.0.**
 
 ---
 

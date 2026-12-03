@@ -27,6 +27,10 @@ MANIFEST=tools/vendor/manifest.tsv
 #         the frame API links against: the HC compressor (lz4hc.c), which
 #         serves frame levels 3 and above, and xxHash (xxhash.c), which
 #         computes the frame checksums. Not lz4file.c, which does file I/O.
+#   snappy  carquet's C Snappy codec (raw format, encode and decode) and the
+#         two headers it includes: its own snappy.h and carquet's public
+#         error.h, which declares the status type. Nothing else of carquet:
+#         zukomp implements the framing format itself (codec_snappy.c).
 keep_files() {
     case "$1" in
         miniz) echo "miniz.c miniz.h LICENSE" ;;
@@ -37,16 +41,21 @@ keep_files() {
         lz4)   echo "lib/LICENSE lib/lz4.c lib/lz4.h lib/lz4frame.c" \
                     "lib/lz4frame.h lib/lz4hc.c lib/lz4hc.h" \
                     "lib/xxhash.c lib/xxhash.h" ;;
+        snappy) echo "LICENSE src/compression/snappy.c" \
+                     "src/compression/snappy.h include/carquet/error.h" ;;
         *) echo "unknown source: $1" >&2; exit 1 ;;
     esac
 }
 
-# The leading directory dropped from each kept path, so that the upstream
-# lib/ tree becomes src/vendor/<source>/ with its internal layout intact
-# (zstd's sources include each other by relative path).
+# The leading directories dropped from kept paths, the first that matches,
+# so that the upstream lib/ tree becomes src/vendor/<source>/ with its
+# internal layout intact (zstd's sources include each other by relative
+# path). snappy's two directories collapse into one: snappy.c includes
+# "snappy.h" beside it and <carquet/error.h> off the include path.
 strip_prefix() {
     case "$1" in
         zstd|lz4) echo "lib/" ;;
+        snappy) echo "src/compression/ include/" ;;
         *) echo "" ;;
     esac
 }
@@ -94,7 +103,12 @@ for src in $sources; do
                printf '%s\n' "$f"
            done) || exit 1
     for f in $kept; do
-        rel=${f#"$prefix"}
+        rel=$f
+        for p in $prefix; do
+            case "$f" in
+                "$p"*) rel=${f#"$p"}; break ;;
+            esac
+        done
         mkdir -p "$(dirname "$dest/$rel")"
         cp "$tmp/x/$f" "$dest/$rel"
         printf '    kept %s\n' "$rel"

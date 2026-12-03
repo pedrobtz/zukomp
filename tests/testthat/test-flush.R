@@ -141,8 +141,12 @@ test_that("a flush's size is the data's, not the output window's (#91)", {
     expect_identical(small, large, info = codec)
     # 60 input slices, so 30 flushes: each costs a block boundary, an empty
     # block and the matches it cuts off -- 18 bytes for DEFLATE here --
-    # never a window.
-    expect_lt(length(small), length(plain) + 30 * 32, label = codec)
+    # never a window. A snappy-frame flush ends a chunk, and chunks share no
+    # history, so its cost is the format's own worst case per chunk: a
+    # chunk header and checksum over the bytes stored as they are.
+    bound <- if (codec == "snappy-frame") length(x) + 10 + 30 * 8
+             else length(plain) + 30 * 32
+    expect_lt(length(small), bound, label = codec)
     expect_identical(komp_decompress(small, codec), x, info = codec)
   }
 })

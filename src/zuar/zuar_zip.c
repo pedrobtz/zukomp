@@ -769,6 +769,13 @@ zuar_status zuar_zip_member_open(zuar_zip *z, size_t index,
          * none: the check against the size at the end covers an empty
          * member. */
         zuar_dstream_bounds bounds;
+        /* Decoded a window at a time into dict, whatever the caller's
+         * piece size (see step()). */
+        m->dict = malloc(TINFL_LZ_DICT_SIZE);
+        if (m->dict == NULL) {
+            zuar_zip_member_free(m);
+            return ZUAR_E_NOMEM;
+        }
         bounds.cap = e->size;
         bounds.cap_status = ZUAR_E_MALFORMED;
         bounds.max_ratio = 0;
@@ -825,19 +832,30 @@ static zuar_status step(zuar_zip_member *m, unsigned char *dst, size_t cap,
         return ZUAR_OK;
     }
     if (method == METHOD_ZSTD) {
+        /* A window of TINFL_LZ_DICT_SIZE bytes at a time into dict, handed
+         * out from there (pend), never the caller's piece size: the
+         * decoder's failing call discards what it wrote, so decoding in
+         * the caller's pieces would hand over more of a damaged member in
+         * small pieces than in large ones. In windows, what is handed over
+         * before a failure is the same whatever the pieces (design section
+         * 5's chunking rule), as zuar_zip_stream() did before the pull
+         * reader. Found by tools/fuzz/zip.c (fuzz/zstd-cut-*.zip). */
         size_t got;
-        st = zuar_dstream_read(m->ds, dst, cap, &got);
+        (void)dst;
+        (void)cap;
+        st = zuar_dstream_read(m->ds, m->dict, TINFL_LZ_DICT_SIZE, &got);
         /* A frame's own content checksum that fails is corrupt data: _crc
          * stays the ZIP's CRC-32, checked after every byte has been handed
          * over. */
         if (st != ZUAR_OK) {
             return st == ZUAR_E_CRC ? ZUAR_E_MALFORMED : st;
         }
-        if ((st = take(m, dst, got)) != ZUAR_OK) {
+        if ((st = take(m, m->dict, got)) != ZUAR_OK) {
             return st;
         }
-        m->decoded = got < cap;
-        *k = got;
+        m->pend_ofs = 0;
+        m->pend_len = got;
+        m->decoded = got < TINFL_LZ_DICT_SIZE;
         return ZUAR_OK;
     }
     /* Raw DEFLATE (RFC 1951) through tinfl. */

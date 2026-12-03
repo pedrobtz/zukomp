@@ -136,3 +136,45 @@ test_that("max_total binds an archive whose members are pulled", {
   expect_identical(at(total), "ZUAR_OK")
   expect_identical(at(total + 1), "ZUAR_OK")
 })
+
+test_that("a refused member hands over the same bytes however it is chunked", {
+  # Design section 5's chunking rule, which the fuzz oracle holds too: a
+  # fixed chunking stops a member that fails part-way at its last whole
+  # piece, short of the unchunked bytes by less than a piece, and pulling
+  # at a piece size hands over what streaming at that chunk does. The
+  # zstd case (fuzz/zstd-cut-*.zip, found by tools/fuzz/zip.c on #36)
+  # once handed over more in pieces of 7 than unchunked.
+  checked <- 0L
+  for (f in capi_fixtures()) {
+    z <- tryCatch(archive_open(f), error = function(e) NULL)
+    lst <- if (is.null(z)) NULL else tryCatch(archive_list(z), error = function(e) NULL)
+    if (is.null(lst) || !identical(archive_format(z), "zip")) {
+      next
+    }
+    bytes <- read_bytes(f)
+    for (name in unique(lst$name[nzchar(lst$name)])) {
+      if (!is.character(r_read(z, name))) {
+        next
+      }
+      whole <- capi(bytes, name, mode = "stream", chunk = 0)
+      if (identical(whole$status, "ZUAR_E_CRC")) {
+        next
+      }
+      for (chunk in c(1, 7, 100)) {
+        info <- c(basename(f), name, chunk)
+        streamed <- capi(bytes, name, mode = "stream", chunk = chunk)
+        pulled <- capi(bytes, name, mode = "pull", chunk = chunk)
+        n <- length(streamed$bytes)
+        expect_identical(streamed$status, whole$status, info = info)
+        expect_lte(n, length(whole$bytes))
+        expect_lt(length(whole$bytes) - n, chunk)
+        expect_identical(n %% chunk, 0, info = info)
+        expect_identical(streamed$bytes, whole$bytes[seq_len(n)], info = info)
+        expect_identical(pulled$status, whole$status, info = info)
+        expect_identical(pulled$bytes, streamed$bytes, info = info)
+      }
+      checked <- checked + 1L
+    }
+  }
+  expect_gt(checked, 5L)
+})

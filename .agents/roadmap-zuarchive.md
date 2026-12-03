@@ -589,6 +589,13 @@ asked for.
   - gctorture wide step: step 500 ran past the 10-minute budget in
     `zip-write` (527 s at Stage 4; about 700 s now). The caller's
     `quick-step` is 800 (cost about 1/step); step 20 is unchanged.
+  - gctorture step 20: the dispatched run on 0a0cece was cancelled at
+    the 240-minute job limit inside `zip-write`, with no failure in the
+    14 files before it (`zip-read` 3744 s, `cfb` 2009 s, `limits`
+    1991 s). At about 500 times the plain suite's time it needs some
+    4 h 25 min. `timeout-minutes` is now 360, the hosted runner's
+    maximum, and step 20 has a 345-minute test budget, so outgrowing it
+    is a red check, not a cancelled one. No test is skipped under it.
 
 ## Stage 6 — Codecs from zukomp
 

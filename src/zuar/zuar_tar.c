@@ -1263,6 +1263,34 @@ zuar_status zuar_tar_check(const zuar_tar *t, size_t index)
 
 /* ---- stream ------------------------------------------------------------ */
 
+zuar_status zuar_tar_member_data(zuar_tar *t, size_t index, uint64_t pos,
+                                 unsigned char *dst, size_t n)
+{
+    const zuar_tar_entry *e;
+    zuar_status st;
+
+    if (t == NULL || index >= t->n || (dst == NULL && n > 0)) {
+        return ZUAR_E_ARG;
+    }
+    e = &t->entries[index];
+    if (e->type != ZUAR_TYPE_FILE || pos > e->size ||
+        (uint64_t)n > e->size - pos) {
+        return ZUAR_E_ARG;
+    }
+    /* Large reads go in IO_BUF steps, so a file that shrank stops near
+     * where its bytes ran out. */
+    while (n > 0) {
+        size_t k = n < IO_BUF ? n : IO_BUF;
+        if ((st = read_at(t, e->data_ofs + pos, dst, k)) != ZUAR_OK) {
+            return st;
+        }
+        pos += k;
+        dst += k;
+        n -= k;
+    }
+    return ZUAR_OK;
+}
+
 zuar_status zuar_tar_stream(zuar_tar *t, size_t index, size_t chunk,
                             zuar_sink sink, void *ctx, uint64_t *delivered)
 {
@@ -1309,7 +1337,7 @@ zuar_status zuar_tar_stream(zuar_tar *t, size_t index, size_t chunk,
         if (want > IO_BUF) {
             want = IO_BUF;
         }
-        st = read_at(t, e->data_ofs + pos, buf + fill, want);
+        st = zuar_tar_member_data(t, index, pos, buf + fill, want);
         if (st != ZUAR_OK) {
             break;
         }

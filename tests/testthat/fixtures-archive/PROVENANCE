@@ -15,9 +15,15 @@ tar-gnu.tar     by hand, GNU tar manual OLDGNU header           5472101e45d4ce75
 tar-ustar.tar   utils::tar(tar = "internal"), R 4.6.2           3689f9137602284714fdb22d6414ab04
 zip-empty.zip   by hand, APPNOTE.TXT 4.3.16 EOCD record         76cdb2bad9582d23c1f6f4d868218d6c
 zip-one.zip     zip::zip(mode = "mirror"), zip 3.0.2            0f901499dbd8986daf4e8dca2d3dd0ac
+zip-window.zip  zip::zip(mode = "mirror"), zip 3.0.2            b3ea6bfd11a5092d3a8510d461fc16ef
 
 zip-one.zip, tar-ustar.tar and tar-gnu.tar hold one member, hello.txt,
 containing "zuarchive fixture\n", modified 2026-12-02 00:00:00 UTC.
+
+zip-window.zip holds one DEFLATE member, window.txt: the 12000 lines
+"line 000001" to "line 012000", 144000 bytes, modified 2026-12-03
+00:00:00 UTC. It is larger than tinfl's 32 KiB window, so the pull
+reader's pieces cross the ring's end (roadmap Stage 8).
 
 The same script writes inst/extdata/hello.zip, the archive the examples
 read: one stored member, hello.txt, containing "hello", built by

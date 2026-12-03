@@ -136,4 +136,13 @@ int zuar_tar_checksum_ok(const unsigned char *block);
  * "xz", "zstd", "lz4", "compress", or NULL for none. */
 const char *zuar_tar_compressed(const unsigned char *buf, size_t n);
 
+/* n bytes at pos of member index's data, pos + n inside its size (a
+ * file; ZUAR_E_ARG otherwise), all or none: what zuar_tar_stream() reads,
+ * for the pull reader of zuarchive.h. A plain tar is read where the bytes
+ * are; a compressed one through the one decoder, which a read before the
+ * last position rewinds, so members read in turn are correct but each
+ * rewind decodes again from the start. */
+zuar_status zuar_tar_member_data(zuar_tar *t, size_t index, uint64_t pos,
+                                 unsigned char *dst, size_t n);
+
 #endif

@@ -159,8 +159,11 @@ zuar_status zuar_archive_open_mem(zuar_archive **out,
                                   const zuar_archive_limits *limits);
 
 /* The same for the file at path, which is opened here and held open, with
-   its descriptor, until zuar_archive_close(). ZUAR_E_ARG for path NULL;
-   ZUAR_E_OPEN when it cannot be opened. */
+   its descriptor, until zuar_archive_close(). path is passed to fopen() as
+   it is, so it is in the native encoding: on Windows that is UTF-8 from R
+   4.2 and a code page before it, where a UTF-8 path with characters outside
+   the code page does not open. ZUAR_E_ARG for path NULL; ZUAR_E_OPEN when
+   it cannot be opened. */
 zuar_status zuar_archive_open_path(zuar_archive **out, const char *path,
                                    zuar_format format,
                                    const zuar_archive_limits *limits);
@@ -168,7 +171,9 @@ zuar_status zuar_archive_open_path(zuar_archive **out, const char *path,
 /* Frees the archive *a points to, closes its file, and sets *a to NULL, so
    a second close through the same pointer does nothing and any later call
    through it is ZUAR_E_CLOSED. a NULL, or *a NULL, is a no-op. Strings an
-   entry pointed to are freed; buffers from zuar_archive_read() are not. */
+   entry pointed to are freed; buffers from zuar_archive_read() are not.
+   Members still open on it (zuar_archive_member_open()) are not freed but
+   lose it: their reads are ZUAR_E_CLOSED until zuar_member_close(). */
 void zuar_archive_close(zuar_archive **a);
 
 /* ZUAR_FORMAT_ZIP, _TAR or _CFB; ZUAR_FORMAT_NONE for a NULL archive. */
@@ -226,6 +231,55 @@ zuar_status zuar_archive_cfb_stream(zuar_archive *a, const char *name,
                                     size_t len, unsigned char **out,
                                     size_t *out_len);
 
+/* -- pulling a member ---------------------------------------------------- */
+
+/* A member read a piece at a time, when the caller asks: what a consumer
+   needs that suspends its parser between pieces (zuxlsx's xlsxio stops
+   Expat after each row), which a sink cannot serve (design section 5,
+   decided 2026-12-03). Every format: a ZIP member keeps its decoder's
+   state between calls; a tar member is read where it lies (in a
+   compressed tar, through the archive's one decoder, which an earlier
+   position rewinds); a Compound File stream is read whole at open, its
+   chain checked as zuar_archive_read() checks it, and handed out from
+   that copy, so it costs its size in memory. */
+typedef struct zuar_member zuar_member;
+
+/* Opens member index for reading. The member's checks run here, as
+   zuar_archive_read() runs them (encryption, method, max_member,
+   max_ratio, a ZIP local header that does not match, a Compound File
+   chain that does not hold), with the same statuses; *out is set only on
+   ZUAR_OK, NULL otherwise. A directory or a link is a member of 0 bytes.
+   Several members, of one archive or several, may be open at once, each
+   with its own state. ZUAR_E_CLOSED for a NULL archive; ZUAR_E_ARG for out
+   NULL or index past the end. */
+zuar_status zuar_archive_member_open(zuar_archive *a, size_t index,
+                                     zuar_member **out);
+
+/* Fills buf with the member's next cap bytes, or fewer only at its end,
+   and sets *got. The bytes are the ones zuar_archive_read() returns, in
+   order, whatever cap each call asks for. *got 0 with ZUAR_OK is the end,
+   and so is every call after it. A ZIP member's CRC-32 is compared on the
+   call that finds no more bytes: that call is ZUAR_OK with *got 0, or
+   ZUAR_E_CRC, so on ZUAR_E_CRC every byte has already been handed over, as
+   zuar_archive_stream() hands every byte to its sink before ZUAR_E_CRC. A
+   short read (*got < cap, not 0) comes only once the member is known to be
+   whole: decoded to exactly its declared size. Any other failure
+   (ZUAR_E_MALFORMED for corrupt data or a member longer or shorter than
+   its declared size, ZUAR_E_READ, ZUAR_E_NOMEM) hands over nothing from
+   the failing call (*got 0; buf's contents are unspecified) and is
+   returned again by every later call. ZUAR_E_CLOSED for a NULL member or
+   one whose archive was closed; ZUAR_E_ARG for buf or got NULL or cap 0. */
+zuar_status zuar_member_read(zuar_member *m, unsigned char *buf, size_t cap,
+                             size_t *got);
+
+/* Frees the member *m points to and sets *m to NULL, so a second close
+   does nothing and a read through it is ZUAR_E_CLOSED. m NULL, or *m NULL,
+   is a no-op. A member may be closed before or after its archive:
+   zuar_archive_close() frees what its open members hold of it, and their
+   reads are then ZUAR_E_CLOSED; each member is still closed with this. A
+   use through another copy of a freed pointer cannot be detected. */
+void zuar_member_close(zuar_member **m);
+
 /* Frees a buffer zuar_archive_read() or zuar_archive_cfb_stream() made.
    NULL is a no-op. Use this rather than free(): the buffer was allocated
    by the C library zuarchive was linked with. */
@@ -268,6 +322,13 @@ typedef struct {
                               unsigned char **out, size_t *out_len);
     void (*free_bytes)(void *p);
     const char *(*status_string)(zuar_status status);
+    /* Appended in Stage 8 (2026-12-03): the pull reader. A table whose
+       struct_size does not reach member_close lacks them. */
+    zuar_status (*member_open)(zuar_archive *a, size_t index,
+                               zuar_member **out);
+    zuar_status (*member_read)(zuar_member *m, unsigned char *buf,
+                               size_t cap, size_t *got);
+    void (*member_close)(zuar_member **m);
 } zuarchive_api_v1;
 
 /* The table, from libzuarchive.a with no R. Never NULL; const and complete

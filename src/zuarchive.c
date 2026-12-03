@@ -1305,7 +1305,7 @@ typedef struct {
     zuar_archive *a;
     SEXP src;      /* a raw vector or a path */
     SEXP name;     /* RAWSXP, the member name's bytes */
-    int mode;      /* 0 read, 1 stream, 2 cfb_stream, 3 list */
+    int mode;      /* 0 read, 1 stream, 2 cfb_stream, 3 list, 4 pull */
     size_t chunk;
     zuar_archive_limits limits;
     unsigned char *buf; /* malloc'd bytes read */
@@ -1315,6 +1315,8 @@ typedef struct {
     size_t last;   /* size of the last chunk */
     uint64_t delivered;
     zuar_status status;
+    zuar_member *member;  /* mode 4: the member pulled */
+    unsigned char *piece; /* mode 4: chunk bytes */
 } capi_call;
 
 static int capi_sink(void *ctx, const unsigned char *buf, size_t n)
@@ -1348,10 +1350,47 @@ static void capi_cleanup(void *data, Rboolean jump)
     capi_call *c = (capi_call *)data;
     (void)jump;
     if (c->api != NULL) {
+        c->api->member_close(&c->member);
         c->api->close(&c->a);
         c->api->free_bytes(c->buf);
     }
     c->buf = NULL;
+    free(c->piece);
+    c->piece = NULL;
+}
+
+/* Mode 4: the member pulled with zuar_member_read() in pieces of chunk
+ * bytes, each passed to capi_sink() as a stream's chunk is. */
+static zuar_status capi_pull(capi_call *c, size_t index)
+{
+    zuar_status st;
+
+    if (c->chunk == 0) {
+        return ZUAR_E_ARG;
+    }
+    st = c->api->member_open(c->a, index, &c->member);
+    if (st != ZUAR_OK) {
+        return st;
+    }
+    c->piece = malloc(c->chunk);
+    if (c->piece == NULL) {
+        st = ZUAR_E_NOMEM;
+    }
+    while (st == ZUAR_OK) {
+        size_t got = 0;
+        st = c->api->member_read(c->member, c->piece, c->chunk, &got);
+        if (st != ZUAR_OK || got == 0) {
+            break;
+        }
+        if (capi_sink(c, c->piece, got) != 0) {
+            st = ZUAR_E_NOMEM;
+        }
+    }
+    c->delivered = c->len;
+    c->api->member_close(&c->member);
+    free(c->piece);
+    c->piece = NULL;
+    return st;
 }
 
 static zuar_status capi_open(capi_call *c)
@@ -1438,6 +1477,8 @@ static SEXP capi_body(void *data)
         if (c->mode == 0) {
             c->status = c->api->read(c->a, index, &c->buf, &c->len);
             c->delivered = c->len;
+        } else if (c->mode == 4) {
+            c->status = capi_pull(c, index);
         } else if (c->mode == 1) {
             c->status = c->api->stream(c->a, index, c->chunk, capi_sink, c,
                                        &c->delivered);
@@ -1453,7 +1494,7 @@ static SEXP capi_body(void *data)
     return capi_bytes(c);
 }
 
-/* list(status, bytes, delivered, chunks, ragged) for mode 0 to 2, or
+/* list(status, bytes, delivered, chunks, ragged) for modes 0 to 2 and 4, or
  * list(status, name, size, compressed, type, mtime) for mode 3. src is a
  * raw vector or a path; name the member's bytes; limits five doubles. */
 SEXP zuarchive_capi_read(SEXP src, SEXP name, SEXP mode, SEXP chunk,

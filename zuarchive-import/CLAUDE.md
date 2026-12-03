@@ -31,7 +31,7 @@ RFC 0076. It outranks this file: `CLAUDE.md` orients, the design decides.
 
 ## Current state
 
-As of 2026-12-03, Stages 0 to 6 of
+As of 2026-12-03, Stages 0 to 7 of
 [`.agents/roadmap.md`](.agents/roadmap.md) are built:
 
 - the handle: `archive_open()`, `archive_format()`, `archive_limits()` and
@@ -49,10 +49,14 @@ As of 2026-12-03, Stages 0 to 6 of
 - codecs from zukomp: a tar inside gzip, zstd or lz4, detected from the
   bytes and read by all four readers, and ZIP method 93 (Zstandard),
   through `zukomp_static_api()` (`src/core/zuar_codec.c`); bzip2, xz and
-  compress stay `_format` (Stage 6).
+  compress stay `_format` (Stage 6);
+- the C interface: `inst/include/zuarchive.h` (`zuar_archive_*()` and the
+  `zuarchive_api_v1` table), `libzuarchive.a` installed under
+  `lib${R_ARCH}`, and the `zuarchive_get_api` callable that
+  `zuarchive-r.h` resolves (Stage 7, design §5 and §7).
 
-Not built yet: the C API and `libzuarchive.a` (Stage 7). The roadmap
-takes it on to v0.1.0.
+Not built yet: zuxlsx on zuarchive (Stage 8). The roadmap takes it on to
+v0.1.0.
 
 ## Versions and dependents
 
@@ -71,6 +75,8 @@ R CMD INSTALL . && Rscript tools/ci-run-tests.R      # the suite as CI runs it
 ZUARCHIVE_TEST_SEED=<n> Rscript tools/ci-run-tests.R # replay a shuffled order
 make -C ctest                                        # the R-free core's C tests
 sh tools/check-symbols.sh src/zuarchive.so src/*.o src/core/*.o  # exports, banned symbols
+sh tools/check-symbols.sh --archive src/libzuarchive.a  # the archive's prefixes, no R
+sh tools/check-linking.sh                            # a consumer links libzuarchive.a (every OS in CI)
 Rscript tools/fixtures/make-fixtures.R               # rewrite tests/testthat/fixtures
 ```
 
@@ -99,9 +105,25 @@ See [`.agents/design.md`](.agents/design.md) §4.
   - `zuar_tar.c`: the tar reader, after Go's `archive/tar`;
   - `zuar_tarw.c`: the tar writer;
   - `zuar_cfb.c`: the Compound File reader, adapted from `zuxlsx`'s
-    `cfb.c`, needing nothing from miniz.
+    `cfb.c`, needing nothing from miniz;
+  - `zuar_api.c`: the C interface over the three readers, its const table
+    `zuarchive_static_api()` and `zuarchive_get_api()`.
+- `inst/include/zuarchive.h`: the public C99 header, which also defines
+  `zuar_status`, `zuar_format`, `zuar_entry_type` and `zuar_sink` for the
+  core (`zuar_core.h` includes it by a relative path);
+  `inst/include/zuarchive-r.h` adds `zuarchive_api()` through
+  `R_GetCCallable()`. `src/Makevars.in` archives the core's objects (not
+  `zuarchive.o`, not zukomp's) into `libzuarchive.a`, and
+  `src/install.libs.R` installs it to `lib${R_ARCH}`; a consumer links it
+  and then `libzukomp.a` (design §7). `tools/zuarchivelink/` is such a
+  consumer, driven by `tools/check-linking.sh` (and
+  `tools/check-linking.R`, its byte comparison with `archive_read()`),
+  which `tools/ci/platform.sh` runs on macOS, Windows and Ubuntu under
+  `platforms.yaml`. `C_zuarchive_capi_*` in `src/zuarchive.c` are test
+  probes driving the registered table (`test-capi.R`).
 - `ctest/` builds the core alone, against zukomp's installed
-  `libzukomp.a`. `tools/fuzz/zip.c`, `cfb.c` and `tar.c` build the three
+  `libzukomp.a`; `ctest/test_capi.c` includes `zuarchive.h` alone and
+  tests the C interface's refusals and lifecycle. `tools/fuzz/zip.c`, `cfb.c` and `tar.c` build the three
   readers under libFuzzer; each harness's oracle is in its header. The
   ZIP and tar harnesses compile zukomp's codecs from its source
   (`src/archive/*.c`) at the commit `fuzz.yaml` pins.
@@ -127,6 +149,10 @@ See [`.agents/design.md`](.agents/design.md) §4.
 
 ## Invariants that are easy to break
 
+- **Only `zuar_` and `zuarchive_` globals in `libzuarchive.a`**, none
+  needing R, and every core object compiled with `$(C_VISIBILITY)`, so a
+  consumer's shared object exports none of them
+  (`tools/check-symbols.sh --archive`, `--package`).
 - **No `Imports`** (design D5). Linking consumers must never load the R
   package.
 - **One miniz, and none of it exported.** miniz and the codecs come from
@@ -201,8 +227,11 @@ write-token callers pinned to the commit of `v1.48.1`):
 - `alloc-failure.yaml`: `alloc-failure.yml` over
   `tools/alloc-exercise.R`, weekly (Sunday 04:37 UTC), on dispatch and on
   `full-ci` pull requests.
+- `platforms.yaml`: `platforms.yml`, one job each on macOS, Windows and
+  Ubuntu running `tools/ci/platform.sh` (today `tools/check-linking.sh`,
+  the C interface's linking test), at both profiles.
 - `cran-release.yaml`: `cran-release.yml`.
 - `pkgdown.yaml`: the scaffold's own site build.
 
 The weekly slot is Saturday 15:00 UTC (R-CMD-check :07, native-checks :27,
-coverage :47, assurance :57).
+platforms :37, coverage :47, assurance :57).

@@ -428,6 +428,45 @@ C, through `R_RegisterCCallable` and a header in `inst/include`, and
 the same functions in `inst/lib/libzuarchive.a` for consumers that, like
 xlsxio, cannot take a function table: open from memory, list, find by
 name, read whole, read by chunk, close; plus `cfb_stream()`.
+*Decided 2026-12-03 (Stage 7), in zukomp's shape:*
+
+- `inst/include/zuarchive.h` is standalone C99 (`<stddef.h>` and
+  `<stdint.h>` only). It holds the statuses (`zuar_status`, the core's
+  values, now defined there once and included by `src/core/zuar_core.h`),
+  `zuar_format`, `zuar_entry_type`, `zuar_sink`, and the functions
+  `zuar_archive_open_mem()`, `_open_path()`, `_close()`, `_format()`,
+  `_count()`, `_entry_at()`, `_find()`, `_read()`, `_stream()`,
+  `_cfb_stream()`, `_free_bytes()`, `_limits_default()`,
+  `_abi_version()` and `zuar_status_string()`. The `zuar_` prefix is the
+  core's; `zuarchive_` is taken by the `.Call` glue.
+- Versioning as zukomp's: `ZUARCHIVE_ABI_VERSION` 1, bumped only on a
+  break; a `zuarchive_api_v1` table led by `abi_version` and
+  `struct_size`, appended to without a bump; `zuar_archive_limits` and
+  `zuar_archive_entry` led by a `struct_size` the caller sets, refused
+  (`ZUAR_E_ARG`) when smaller than the fields. `zuarchive_static_api()`
+  returns the table from the archive; `zuarchive.so` registers one
+  callable, `zuarchive_get_api(version)`, which `zuarchive_api()` in
+  `inst/include/zuarchive-r.h` resolves (NULL for another version). Both
+  are the same const table.
+- Ownership: the caller owns a `zuar_archive` and frees it with
+  `zuar_archive_close(&a)`, which sets `a` to `NULL`, so a second close is
+  a no-op and a call after it is `ZUAR_E_CLOSED`; a use through another
+  copy of the freed pointer cannot be detected and is documented. A memory
+  archive borrows the caller's bytes (not copied); a path archive holds its
+  file open until close, unlike the R handle, which reopens per use: a C
+  consumer opens once and reads many members. Buffers from
+  `zuar_archive_read()` and `cfb_stream()` are the caller's, freed with
+  `zuar_archive_free_bytes()`; an empty member is a valid pointer.
+- Semantics are the R readers': detection and the `format` rule of
+  `archive_open()` (a contradicting format is `ZUAR_E_ARG`, no magic and
+  no format `ZUAR_E_UNSUPPORTED`), the limits (`NULL` for
+  `archive_limits()`' defaults), the member checks, the chunking, names
+  byte for byte. `cfb_stream()` reads a stream whole by its path below the
+  root entry ("EncryptionInfo"), matched byte for byte as `archive_read()`
+  matches, where zuxlsx's `cfb.c` folded ASCII case; Office writes these
+  names exactly.
+- Threads: no function calls R, prints, aborts or jumps; one archive per
+  thread at a time.
 
 ## 6. Hostile input
 
@@ -614,6 +653,22 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   classed condition.
 - `tools/check-linking.sh` in the `zukomp` Stage 12b pattern: a fixture
   package that links `libzuarchive.a` with no `Imports`.
+  *Decided 2026-12-03 (Stage 7), how a consumer links:* `libzuarchive.a`
+  holds zuarchive's own objects only (the core, compiled once for
+  `zuarchive.so` and archived), not `libzukomp.a`. A consumer links
+  `<zuarchive>/lib${R_ARCH}/libzuarchive.a` and then
+  `<zukomp>/lib${R_ARCH}/libzukomp.a`, in that order (a one-pass linker
+  takes from an archive only what is undefined when it gets there), each
+  resolved by its `./configure` with `system.file("lib",
+  .Platform$r_arch, package = ...)`, as zuarchive resolves zukomp's;
+  `LinkingTo: zuarchive` alone, since `zuarchive.h` needs no zukomp
+  header. Merging zukomp's objects in would put a second miniz in a
+  binary that links both (zuxlsx). The cost: zuarchive must be rebuilt
+  when zukomp's archive changes, as any `LinkingTo` consumer is.
+  `tools/zuarchivelink` is that consumer, `tools/check-linking.sh` runs
+  it on macOS, Windows and Ubuntu (`tools/ci/platform.sh`,
+  `platforms.yaml`), and `tools/check-symbols.sh --archive` holds every
+  global the archive defines to `zuar_` or `zuarchive_`.
 
 Oracles, chosen per boundary on 2026-12-02 when the roadmap was written:
 

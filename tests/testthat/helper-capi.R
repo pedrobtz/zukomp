@@ -12,11 +12,12 @@ capi_status <- function(code) {
 }
 
 # mode: "read" (zuar_archive_read), "pull" (zuar_member_read in pieces
-# of chunk), "stream" (zuar_archive_stream with
+# of chunk; "pull_short" asks one byte less the second time), "stream"
+# (zuar_archive_stream with
 # chunk), "cfb" (zuar_archive_cfb_stream, name below the root), "list".
 capi <- function(src, name = "", mode = "read", chunk = 0,
                  limits = archive_limits()) {
-  modes <- c(read = 0L, stream = 1L, cfb = 2L, list = 3L, pull = 4L)
+  modes <- c(read = 0L, stream = 1L, cfb = 2L, list = 3L, pull = 4L, pull_short = 5L)
   out <- .Call(
     C_zuarchive_capi_read,
     src,

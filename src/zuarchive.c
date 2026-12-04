@@ -1352,7 +1352,8 @@ typedef struct {
     zuar_archive *a;
     SEXP src;      /* a raw vector or a path */
     SEXP name;     /* RAWSXP, the member name's bytes */
-    int mode;      /* 0 read, 1 stream, 2 cfb_stream, 3 list, 4 pull */
+    int mode;      /* 0 read, 1 stream, 2 cfb_stream, 3 list, 4 pull,
+                      5 pull with a short second piece (ragged's check) */
     size_t chunk;
     zuar_archive_limits limits;
     unsigned char *buf; /* malloc'd bytes read */
@@ -1407,7 +1408,9 @@ static void capi_cleanup(void *data, Rboolean jump)
 }
 
 /* Mode 4: the member pulled with zuar_member_read() in pieces of chunk
- * bytes, each passed to capi_sink() as a stream's chunk is. */
+ * bytes, each passed to capi_sink() as a stream's chunk is. Mode 5 asks
+ * for one byte less the second time, so the pieces are ragged on purpose
+ * and capi_sink()'s detector must say so (#60). */
 static zuar_status capi_pull(capi_call *c, size_t index)
 {
     zuar_status st;
@@ -1425,7 +1428,10 @@ static zuar_status capi_pull(capi_call *c, size_t index)
     }
     while (st == ZUAR_OK) {
         size_t got = 0;
-        st = c->api->member_read(c->member, c->piece, c->chunk, &got);
+        size_t ask = c->mode == 5 && c->nchunks == 1 && c->chunk > 1
+                         ? c->chunk - 1
+                         : c->chunk;
+        st = c->api->member_read(c->member, c->piece, ask, &got);
         if (st != ZUAR_OK || got == 0) {
             break;
         }
@@ -1524,7 +1530,7 @@ static SEXP capi_body(void *data)
         if (c->mode == 0) {
             c->status = c->api->read(c->a, index, &c->buf, &c->len);
             c->delivered = c->len;
-        } else if (c->mode == 4) {
+        } else if (c->mode == 4 || c->mode == 5) {
             c->status = capi_pull(c, index);
         } else if (c->mode == 1) {
             c->status = c->api->stream(c->a, index, c->chunk, capi_sink, c,
@@ -1541,7 +1547,7 @@ static SEXP capi_body(void *data)
     return capi_bytes(c);
 }
 
-/* list(status, bytes, delivered, chunks, ragged) for modes 0 to 2 and 4, or
+/* list(status, bytes, delivered, chunks, ragged) for modes 0 to 2, 4 and 5, or
  * list(status, name, size, compressed, type, mtime) for mode 3. src is a
  * raw vector or a path; name the member's bytes; limits five doubles. */
 SEXP zuarchive_capi_read(SEXP src, SEXP name, SEXP mode, SEXP chunk,

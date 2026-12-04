@@ -333,7 +333,7 @@ write_names <- function(names, n, format = "zip", call) {
   # A file whose name another name needs as a directory: archive_extract()
   # would refuse the whole archive (design section 6), so it is not
   # written (#54).
-  above <- which(utf8 %in% path_parents(utf8))
+  above <- which(is_parent_dir(utf8, utf8))
   if (length(above) > 0L) {
     i <- above[[1L]]
     refuse(

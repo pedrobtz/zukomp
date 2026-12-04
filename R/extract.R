@@ -189,7 +189,7 @@ archive_extract <- function(x, exdir, members = NULL, links = FALSE) {
       names[[i]]
     )
   }
-  above <- which(types != "directory" & rel %in% path_parents(rel))
+  above <- which(types != "directory" & is_parent_dir(rel, rel))
   if (length(above) > 0L) {
     i <- above[[1L]]
     refuse(
@@ -243,8 +243,9 @@ archive_extract <- function(x, exdir, members = NULL, links = FALSE) {
         reason = res$reason[[bad[[1L]]]]
       )
     }
-    dirs <- c(rel[types == "directory"], path_parents(rel))
-    kinds[sym] <- ifelse(res$resolved %in% dirs, 3L, 2L)
+    dir <- res$resolved %in% rel[types == "directory"] |
+      is_parent_dir(res$resolved, rel)
+    kinds[sym] <- ifelse(dir, 3L, 2L)
     targets[sym] <- utf8_raw(res$target)
   }
   for (i in which(types == "hardlink")) {

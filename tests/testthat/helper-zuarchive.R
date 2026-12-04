@@ -174,3 +174,20 @@ scrub_wd <- function(lines) {
   }
   gsub("<wd>\\\\", "<wd>/", lines, fixed = TRUE)
 }
+
+# The directories above each path, spelled out: "a/b/c" gives "a" and "a/b".
+# The oracle for is_parent_dir(); quadratic in a path's depth, so only for
+# short paths.
+naive_parents <- function(paths) {
+  parts <- strsplit(paths, "/", fixed = TRUE)
+  unique(unlist(lapply(parts, function(p) {
+    if (length(p) < 2L) {
+      return(character(0))
+    }
+    vapply(
+      seq_len(length(p) - 1L),
+      function(k) paste(p[seq_len(k)], collapse = "/"),
+      ""
+    )
+  })))
+}

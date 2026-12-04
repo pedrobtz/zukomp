@@ -735,3 +735,25 @@ test_that("an extraction interrupted mid-file removes the partial file and keeps
     expect_identical(read_bytes(file.path(fresh, "big.bin")), big)
   }
 })
+
+test_that("is_parent_dir() agrees with every parent spelled out, and is linear in depth", {
+  withr::local_seed(54)
+  # Parts that sort just before and after "/" (0x2F): "-", "." and "0".
+  parts <- c("a", "a-", "a.", "a0", "ab", "b", "é", "éa", "-", ".x")
+  for (round in 1:200) {
+    paths <- vapply(seq_len(sample.int(8L, 1L)), function(i) {
+      paste(sample(parts, sample.int(4L, 1L), replace = TRUE), collapse = "/")
+    }, "")
+    x <- c(paths, sample(parts, 3L))
+    expect_identical(
+      is_parent_dir(x, paths),
+      x %in% naive_parents(paths),
+      info = paste(paths, collapse = " | ")
+    )
+  }
+  expect_identical(is_parent_dir(character(0), "a/b"), logical(0))
+  expect_identical(is_parent_dir("a", character(0)), FALSE)
+  deep <- paste0(strrep("d/", 32767L), "x")
+  top <- paste0(strrep("d/", 32766L), "d")
+  expect_identical(is_parent_dir(c("d", top, deep, "e"), deep), c(TRUE, TRUE, FALSE, FALSE))
+})

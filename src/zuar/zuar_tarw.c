@@ -237,6 +237,10 @@ zuar_status zuar_tarw_add(zuar_tarw *w, const char *name, size_t name_len,
     if (st != ZUAR_OK) {
         return st;
     }
+    /* Only a regular file, as the ZIP writer (#50). */
+    if (zuar_fs_regular(src) != 1) {
+        return ZUAR_E_OPEN;
+    }
     errno = 0;
     w->src = zuar_fopen(src, "rb");
     if (w->src == NULL) {

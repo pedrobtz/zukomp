@@ -27,7 +27,7 @@
 #' time zone and a resolution of two seconds. zuarchive stores the UTC
 #' date and time of `mtime`, rounded down to an even second, and reads it
 #' back as UTC, so [archive_list()] returns it unchanged in any time zone.
-#' To date members as the files are, pass `mtime = file.mtime(files)`.
+#' To date members as the files are, pass `mtime = "file"`.
 #'
 #' **ZIP64.** The archive uses the ZIP64 records when it needs them, decided
 #' from the inputs before anything is written: when it has 65535 members or
@@ -38,7 +38,7 @@
 #' written in their plain form: no `..` component, no leading `/`, no
 #' backslash, colon or NUL, no empty or `.` component, no trailing `/`. They
 #' are stored in UTF-8, with the archive's UTF-8 flag set. A name can be used
-#' once.
+#' once, and cannot also be the directory of another (`"a"` and `"a/b"`).
 #'
 #' The archive is written to a temporary file beside `path` and renamed into
 #' place when it is complete, so a failure leaves no partial archive and
@@ -47,13 +47,16 @@
 #' @param path Where to write the archive: a single path. An existing file
 #'   there is replaced.
 #' @param files The files to archive: a character vector of paths. Each must
-#'   be a regular file; a directory is refused. May be empty, which writes
+#'   be a regular file (or a link to one); a directory, device, FIFO or
+#'   socket is refused before any file is opened. May be empty, which writes
 #'   an archive with no members.
 #' @param format `"zip"` or `"tar"`.
 #' @param names The member names, one per file: a character vector as long
 #'   as `files`. By default, the files' base names.
-#' @param mtime `"fixed"`, or the members' modification times: a `POSIXct`
-#'   of length one (for every member) or as long as `files`, from
+#' @param mtime `"fixed"`; `"file"`, each file's own modification time
+#'   ([file.mtime()]); or the members' modification times: a `POSIXct`
+#'   of length one (for every member) or as long as `files`. Either way
+#'   each time must lie from
 #'   1980-01-01 00:00:00 to 2107-12-31 23:59:58 UTC for ZIP, or from
 #'   1970-01-01 00:00:00 to 2242-03-16 12:56:31 UTC for tar.
 #' @param compression `NULL` for the format's default, or how members are
@@ -68,15 +71,18 @@
 #'
 #' * `zuarchive_error_path`: `path` is not a single path or names a
 #'   directory; `files` is not a character vector without `NA` or empty
-#'   strings, or names a directory; `names` is not a character vector as
+#'   strings, or names a directory, a device, a FIFO or a socket (anything
+#'   but a regular file, or a link to one); `names` is not a character vector as
 #'   long as `files`, or holds a name that is `NA`, empty, longer than 65535
 #'   bytes (in either format), not a safe relative path in its plain form,
-#'   or repeated.
+#'   repeated, or the directory of another name (`"a"` with `"a/b"`), which
+#'   [archive_extract()] would refuse.
 #' * `zuarchive_error_not_found`: a file in `files` does not exist or cannot
 #'   be read, or the directory `path` would go in does not exist.
 #' * `zuarchive_error_format`: `format`, `mtime` or `compression` is not
-#'   one of the values above, or `compression` is one the format cannot use
-#'   (`"deflate"` for tar); or a member cannot be represented in a ZIP
+#'   one of the values above (with `mtime = "file"`, a file dated outside
+#'   the format's range, named in the condition), or `compression` is one
+#'   the format cannot use (`"deflate"` for tar); or a member cannot be represented in a ZIP
 #'   archive as miniz writes one (a DEFLATE member of 4 GiB or more whose
 #'   compressed bytes would start past the first 4 GiB of the archive, or
 #'   incompressible data within a few hundred kilobytes under 4 GiB).
@@ -99,8 +105,7 @@
 #'
 #' # Dated as the files are, in a directory of the archive:
 #' archive_write(out, file.path(src, c("hello.txt", "data.csv")),
-#'   names = c("docs/hello.txt", "docs/data.csv"),
-#'   mtime = file.mtime(file.path(src, c("hello.txt", "data.csv"))))
+#'   names = c("docs/hello.txt", "docs/data.csv"), mtime = "file")
 #' archive_list(archive_open(out))
 #'
 #' # The same files as a tar archive:
@@ -121,7 +126,7 @@ archive_write <- function(
   format <- write_format(format, call = call)
   files <- write_sources(files, call = call)
   key <- write_names(names, length(files), format, call = call)
-  times <- write_times(mtime, length(files), format, call = call)
+  times <- write_times(mtime, length(files), format, files, names, call = call)
   deflate <- write_compression(compression, format, call = call)
 
   sizes <- file.size(files)
@@ -232,6 +237,22 @@ write_sources <- function(files, call) {
       )
     }
   }
+  # A device, FIFO or socket: opening a FIFO blocks, and a device such as
+  # /dev/zero measures 0 bytes and never ends. Refused before any is
+  # opened (#50).
+  odd <- which(.Call(C_zuarchive_regular, full) %in% FALSE)
+  if (length(odd) > 0L) {
+    i <- odd[[1L]]
+    zuarchive_abort(
+      "path",
+      sprintf(
+        "`files` names something that is not a regular file (a device, FIFO or socket): %s.",
+        shown(files[[i]])
+      ),
+      path = full[[i]],
+      call = call
+    )
+  }
   full
 }
 
@@ -309,23 +330,60 @@ write_names <- function(names, n, format = "zip", call) {
       member = names[[dup[[1L]]]]
     )
   }
+  # A file whose name another name needs as a directory: archive_extract()
+  # would refuse the whole archive (design section 6), so it is not
+  # written (#54).
+  above <- which(utf8 %in% path_parents(utf8))
+  if (length(above) > 0L) {
+    i <- above[[1L]]
+    refuse(
+      sprintf(
+        "Name %s is also the directory of another name: archive_extract() would refuse it.",
+        shown(names[[i]])
+      ),
+      member = names[[i]]
+    )
+  }
   key
 }
 
-# The members' times as whole seconds since 1970 UTC.
-write_times <- function(mtime, n, format = "zip", call) {
+# The members' times as whole seconds since 1970 UTC. `files` and `names`
+# are for mtime = "file", which reads each file's time and names the file
+# whose time the format cannot hold.
+write_times <- function(mtime, n, format = "zip", files = NULL,
+                        names = NULL, call) {
   fixed <- zuarchive_fixed_time
   if (identical(mtime, "fixed")) {
     return(rep(fixed, n))
   }
-  refuse <- function(message) {
+  from_file <- identical(mtime, "file")
+  if (from_file) {
+    mtime <- file.mtime(files)
+  }
+  refuse <- function(message, bad = NULL) {
+    if (from_file && length(bad) > 0L) {
+      i <- bad[[1L]]
+      zuarchive_abort(
+        "format",
+        sprintf(
+          "File %s was last modified at %s UTC, a time %s cannot hold: %s",
+          shown(files[[i]]),
+          format(mtime[[i]], tz = "UTC", usetz = FALSE),
+          if (identical(format, "tar")) "a tar header" else "a ZIP member",
+          message
+        ),
+        path = files[[i]],
+        member = names[[i]],
+        call = call
+      )
+    }
     zuarchive_abort("format", message, call = call)
   }
   if (inherits(mtime, "POSIXlt")) {
     mtime <- as.POSIXct(mtime)
   }
   if (!inherits(mtime, "POSIXct")) {
-    refuse("`mtime` must be \"fixed\" or a POSIXct of the members' times.")
+    refuse("`mtime` must be \"fixed\", \"file\" or a POSIXct of the members' times.")
   }
   if (!(length(mtime) == 1L || length(mtime) == n)) {
     refuse(sprintf(
@@ -337,20 +395,34 @@ write_times <- function(mtime, n, format = "zip", call) {
   secs <- floor(unclass(as.POSIXct(mtime)))
   attributes(secs) <- NULL
   if (anyNA(secs)) {
+    if (from_file) {
+      i <- which(is.na(secs))[[1L]]
+      zuarchive_abort(
+        "not_found",
+        sprintf("Cannot read the modification time of %s.", shown(files[[i]])),
+        path = files[[i]],
+        member = names[[i]],
+        call = call
+      )
+    }
     refuse("`mtime` must not hold NA.")
   }
   if (identical(format, "tar")) {
-    if (any(secs < 0 | secs > zuarchive_tar_last_time)) {
+    bad <- which(secs < 0 | secs > zuarchive_tar_last_time)
+    if (length(bad) > 0L) {
       refuse(paste0(
         "`mtime` must lie from 1970-01-01 00:00:00 to 2242-03-16 12:56:31 ",
         "UTC, the times the 11 octal digits of a tar header hold."
-      ))
+      ), bad)
     }
-  } else if (any(secs < fixed | secs > zuarchive_last_time)) {
-    refuse(paste0(
-      "`mtime` must lie from 1980-01-01 00:00:00 to 2107-12-31 23:59:58 ",
-      "UTC, the times a ZIP member's MS-DOS date and time can hold."
-    ))
+  } else {
+    bad <- which(secs < fixed | secs > zuarchive_last_time)
+    if (length(bad) > 0L) {
+      refuse(paste0(
+        "`mtime` must lie from 1980-01-01 00:00:00 to 2107-12-31 23:59:58 ",
+        "UTC, the times a ZIP member's MS-DOS date and time can hold."
+      ), bad)
+    }
   }
   rep_len(secs, n)
 }

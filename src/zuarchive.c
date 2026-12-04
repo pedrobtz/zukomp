@@ -1555,7 +1555,31 @@ SEXP zuarchive_capi_read(SEXP src, SEXP name, SEXP mode, SEXP chunk,
     return out;
 }
 
+/* For each path (character, as R passes paths to the core): 1 when it is
+ * a regular file, 0 when it is something else, NA when it cannot be
+ * examined. archive_write() refuses devices, FIFOs and sockets with it
+ * before opening any (#50). */
+SEXP zuarchive_regular(SEXP paths)
+{
+    R_xlen_t n;
+    SEXP out;
+
+    if (TYPEOF(paths) != STRSXP) {
+        return R_NilValue;
+    }
+    n = XLENGTH(paths);
+    out = PROTECT(Rf_allocVector(LGLSXP, n));
+    for (R_xlen_t i = 0; i < n; i++) {
+        SEXP p = STRING_ELT(paths, i);
+        int r = p == NA_STRING ? -1 : zuar_fs_is_regular(core_path(p));
+        LOGICAL(out)[i] = r < 0 ? NA_LOGICAL : r;
+    }
+    UNPROTECT(1);
+    return out;
+}
+
 static const R_CallMethodDef call_methods[] = {
+    {"zuarchive_regular", (DL_FUNC)&zuarchive_regular, 1},
     {"zuarchive_path_clean", (DL_FUNC)&zuarchive_path_clean, 2},
     {"zuarchive_zip_write", (DL_FUNC)&zuarchive_zip_write, 6},
     {"zuarchive_extract", (DL_FUNC)&zuarchive_extract, 8},

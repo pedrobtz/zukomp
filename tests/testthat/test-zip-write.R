@@ -502,3 +502,87 @@ test_that("the same file can be archived under several names, and names default 
   archive_write(out, file)
   expect_identical(archive_list(archive_open(out))$name, basename(file))
 })
+
+test_that("a name that is another name's directory is refused, as archive_extract() refuses it (#54)", {
+  dir <- withr::local_tempdir()
+  file <- member_files(dir, list(charToRaw("x")))
+  out <- file.path(dir, "o.zip")
+  for (format in c("zip", "tar")) {
+    cases <- list(
+      list(c("a", "a/b"), "a"),
+      list(c("a/b", "a"), "a"),
+      list(c("x", "a/b/c", "a/b"), "a/b")
+    )
+    for (case in cases) {
+      names <- case[[1]]
+      info <- paste(format, paste(names, collapse = " "))
+      err <- expect_error(
+        archive_write(out, rep(file, length(names)), format = format, names = names),
+        class = "zuarchive_error_path",
+        info = info
+      )
+      expect_identical(err$member, case[[2]], info = info)
+      expect_match(conditionMessage(err), "directory", fixed = TRUE, info = info)
+      expect_false(file.exists(out), info = info)
+    }
+    # A shared directory is no clash: "a/b" and "a/c" are written.
+    archive_write(out, c(file, file), format = format, names = c("a/b", "a/c"))
+    expect_identical(archive_list(archive_open(out))$name, c("a/b", "a/c"))
+    unlink(out)
+  }
+})
+
+test_that("a device, FIFO or socket in files is refused with _path before it is opened, in both formats (#50)", {
+  skip_on_os("windows")
+  dir <- withr::local_tempdir()
+  good <- member_files(dir, list(charToRaw("good")))
+  fifo <- file.path(dir, "fifo")
+  made <- system2("mkfifo", shQuote(fifo), stdout = FALSE, stderr = FALSE)
+  odd <- c("/dev/zero", "/dev/null", if (identical(made, 0L)) fifo)
+  for (format in c("zip", "tar")) {
+    for (f in odd) {
+      out <- file.path(dir, paste0("o.", format))
+      writeBin(charToRaw("before"), out)
+      err <- expect_error(
+        archive_write(out, c(good, f), format = format),
+        class = "zuarchive_error_path",
+        info = paste(format, f)
+      )
+      expect_identical(err$path, f, info = paste(format, f))
+      expect_match(conditionMessage(err), "regular file", fixed = TRUE)
+      # Nothing replaced.
+      expect_identical(read_bytes(out), charToRaw("before"), info = paste(format, f))
+    }
+  }
+  # A symbolic link to a regular file is that file.
+  link <- file.path(dir, "link")
+  file.symlink(good, link)
+  out <- file.path(dir, "l.zip")
+  archive_write(out, link)
+  expect_identical(archive_read(archive_open(out), "link"), charToRaw("good"))
+})
+
+test_that("a file measured empty that holds bytes is ZUAR_E_READ in the ZIP writer, as in tar's (#50)", {
+  # miniz never asks a member of size 0 for its bytes, so the writer's
+  # probe for a file longer than measured never ran: the member was
+  # written empty, with success. Driven at the .Call level, where the
+  # size is the caller's, as it is when a file grows between file.size()
+  # and the write.
+  dir <- withr::local_tempdir()
+  src <- file.path(dir, "six")
+  writeBin(charToRaw("abcdef"), src)
+  key <- list(charToRaw("six"))
+  for (deflate in c(TRUE, FALSE)) {
+    out <- file.path(dir, "o.zip")
+    res <- .Call(zuarchive:::C_zuarchive_zip_write, out, key, src, 0, 315532800, deflate)
+    expect_identical(res[[1L]], zuarchive_code("ZUAR_E_READ"), info = paste(deflate))
+    expect_identical(res[[2L]], 1, info = paste(deflate))
+  }
+  out <- file.path(dir, "o.tar")
+  res <- .Call(zuarchive:::C_zuarchive_tar_write, out, key, src, 0, 315532800)
+  expect_identical(res[[1L]], zuarchive_code("ZUAR_E_READ"))
+  # Measured right, both write it.
+  res <- .Call(zuarchive:::C_zuarchive_zip_write, file.path(dir, "r.zip"), key, src, 6, 315532800, TRUE)
+  expect_identical(res[[1L]], zuarchive_code("ZUAR_OK"))
+  expect_identical(archive_read(archive_open(file.path(dir, "r.zip")), "six"), charToRaw("abcdef"))
+})

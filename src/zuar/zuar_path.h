@@ -100,6 +100,12 @@ zuar_status zuar_fs_mkdirs(const char *root, const char *rel, size_t len,
  * anything is there already, a symbolic link included. */
 zuar_status zuar_fs_create(const char *path, FILE **out);
 
+/* zuar_fs_regular() from zuar_fs.h, for the R glue, which cannot include
+ * <windows.h>: 1 for a regular file (a link followed), 0 for anything
+ * else (a directory, a device, a FIFO, a socket), -1 when path cannot be
+ * examined. archive_write() refuses the 0s before opening anything (#50). */
+int zuar_fs_is_regular(const char *path);
+
 /* remove() under zuar_fs.h's path rule (UTF-16 on Windows, the bytes
  * elsewhere): 0 on success, -1 with errno set. */
 int zuar_fs_remove(const char *path);

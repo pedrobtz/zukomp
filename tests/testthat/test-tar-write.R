@@ -291,3 +291,37 @@ test_that("a written tar extracts back to the files it was written from", {
     expect_identical(got[[name]], corpus[[name]], info = name)
   }
 })
+
+test_that("mtime = \"file\" dates each member as its file is, in both formats (#55)", {
+  dir <- withr::local_tempdir()
+  files <- member_files(dir, list(charToRaw("a"), charToRaw("b"), charToRaw("c")))
+  when <- as.POSIXct(
+    c("2001-02-03 04:05:06", "2020-02-29 23:59:59", "1999-12-31 00:00:01"),
+    tz = "UTC"
+  ) + c(0.75, 0, 0.5)
+  Sys.setFileTime(files, when)
+  # The file system's own times, read back as R reads them: the oracle.
+  on_disk <- floor(as.numeric(file.mtime(files)))
+  out <- file.path(dir, "o")
+  archive_write(out, files, names = c("a", "b", "c"), mtime = "file")
+  expect_identical(as.numeric(archive_list(archive_open(out))$mtime), 2 * (on_disk %/% 2))
+  archive_write(out, files, names = c("a", "b", "c"), mtime = "file", format = "tar")
+  expect_identical(as.numeric(archive_list(archive_open(out))$mtime), on_disk)
+  # A file dated before what the format holds is refused with _format,
+  # naming the file.
+  Sys.setFileTime(files[[2]], as.POSIXct("1975-06-01", tz = "UTC"))
+  unlink(out)
+  err <- expect_error(
+    archive_write(out, files, names = c("a", "b", "c"), mtime = "file"),
+    class = "zuarchive_error_format"
+  )
+  expect_identical(err$path, files[[2]])
+  expect_identical(err$member, "b")
+  expect_false(file.exists(out))
+  # tar starts in 1970, so the same file is written there.
+  archive_write(out, files, names = c("a", "b", "c"), mtime = "file", format = "tar")
+  expect_identical(
+    as.numeric(archive_list(archive_open(out))$mtime)[[2]],
+    as.numeric(as.POSIXct("1975-06-01", tz = "UTC"))
+  )
+})

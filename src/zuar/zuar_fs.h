@@ -12,6 +12,10 @@
  * native encoding, as R's own file functions do; zuarchive.h's caller
  * UTF-8, which zuar_archive_open_path() checks.
  *
+ * The writers read only regular files (zuar_fs_regular()): opening a
+ * FIFO blocks, and a device such as /dev/zero measures 0 bytes and never
+ * ends (#50).
+ *
  * Static inline functions in a header rather than a source file, so the
  * fuzz harnesses, which compile one reader's source each, need nothing
  * more on their command line. */
@@ -21,6 +25,8 @@
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -92,10 +98,45 @@ static inline FILE *zuar_fopen(const char *path, const char *mode)
     errno = e;
     return f;
 }
+
+/* 1 when path names a regular file (a link is followed), 0 when it names
+ * something else, -1 when it cannot be examined (errno set). */
+static inline int zuar_fs_regular(const char *path)
+{
+    struct _stat64 sb;
+    wchar_t *w = zuar_wide_path(path);
+    int r, e;
+
+    if (w == NULL) {
+        return -1;
+    }
+    r = _wstat64(w, &sb);
+    e = errno;
+    free(w);
+    errno = e;
+    if (r != 0) {
+        return -1;
+    }
+    return (sb.st_mode & _S_IFMT) == _S_IFREG;
+}
 #else
 static inline FILE *zuar_fopen(const char *path, const char *mode)
 {
     return fopen(path, mode);
+}
+
+static inline int zuar_fs_regular(const char *path)
+{
+    struct stat sb;
+
+    if (path == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (stat(path, &sb) != 0) {
+        return -1;
+    }
+    return S_ISREG(sb.st_mode) ? 1 : 0;
 }
 #endif
 

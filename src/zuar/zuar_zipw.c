@@ -362,6 +362,11 @@ zuar_status zuar_zipw_add(zuar_zipw *w, const char *name, size_t name_len,
     memcpy(w->name, name, name_len);
     w->name[name_len] = '\0';
 
+    /* Only a regular file: a FIFO would block the open, a device never
+     * end (#50). */
+    if (zuar_fs_regular(src) != 1) {
+        return ZUAR_E_OPEN;
+    }
     errno = 0;
     w->src = zuar_fopen(src, "rb");
     if (w->src == NULL) {
@@ -379,6 +384,17 @@ zuar_status zuar_zipw_add(zuar_zipw *w, const char *name, size_t name_len,
     ok = mz_zip_writer_add_read_buf_callback(&w->mz, w->name, w_read, w,
                                              size, &t, NULL, 0, flags, NULL,
                                              0, NULL, 0);
+    /* miniz asks no more of the callback than the size it was given, and
+     * nothing at all of a member of size 0, so the probe in w_read() may
+     * never have run: a file measured empty that has grown, or one
+     * holding bytes past its measured size, is found here (#50). */
+    if (ok && !w->src_error && !w->src_longer && w->got == size) {
+        if (fgetc(w->src) != EOF) {
+            w->src_longer = 1;
+        } else if (ferror(w->src)) {
+            w->src_error = 1;
+        }
+    }
     fclose(w->src);
     w->src = NULL;
 

@@ -86,6 +86,11 @@ int zuar_fs_remove(const char *path)
 }
 #endif
 
+int zuar_fs_is_regular(const char *path)
+{
+    return zuar_fs_regular(path);
+}
+
 static int ascii_lower(int c)
 {
     return (c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c;

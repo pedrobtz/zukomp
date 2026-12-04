@@ -379,16 +379,31 @@ R:
   "deflate")`, returning `path` invisibly. `format = "tar"` is `_format`
   until Stage 5. `files` are regular files (a directory is `_path`), read
   once each, in order; a file that changes size while read is
-  `zuarchive_error`. `names` must already be in the clean form §6
+  `zuarchive_error`.
+  *Decided 2026-12-04 (review, #50):* a device, FIFO or socket in
+  `files` is `_path` too, refused before any file is opened (opening a
+  FIFO blocks; `/dev/zero` measures 0 bytes and never ends); a link to a
+  regular file is that file. Both writers then hold a source to its
+  measured size alike: the ZIP writer probes for a byte past it after
+  miniz is done, as tar's does, so a file measured empty that holds
+  bytes is `ZUAR_E_READ` (`_not_found`), not an empty member. `names` must already be in the clean form §6
   defines, checked with the portable rules (no Windows device rule, so
   the same call works on every OS); a duplicate, an unsafe name, or one
-  over 65535 bytes (the ZIP name field) is `_path`. `mtime = "fixed"`
-  stores 1980-01-01 00:00:00 (MS-DOS date `0x0021`, time 0), the
+  over 65535 bytes (the ZIP name field) is `_path`.
+  *Decided 2026-12-04 (review, #54):* so is a name that is also the
+  directory of another (`"a"` with `"a/b"`), in either format, because
+  `archive_extract()` refuses such an archive whole; names that differ
+  only in case or Unicode normalisation are still written, as the
+  portable rules compare bytes.
+  `mtime = "fixed"` stores 1980-01-01 00:00:00 (MS-DOS date `0x0021`, time 0), the
   earliest the format holds, so output depends on nothing but the bytes
   and names; `"file"` takes each file's modification time; a `POSIXct`
-  of length 1 or `length(files)` is used as given. Times are stored as
-  their UTC wall-clock time floored to an even second (the format's
-  resolution); outside 1980-01-01 to 2107-12-31 23:59:58 they are
+  of length 1 or `length(files)` is used as given.
+  *Decided 2026-12-04 (review, #55):* `"file"` is `file.mtime(files)`
+  through the same range checks, its refusal (`_format`) naming the file
+  whose time the format cannot hold; it was missing until then.
+  Times are stored as their UTC wall-clock time floored to an even
+  second (the format's resolution); outside 1980-01-01 to 2107-12-31 23:59:58 they are
   `_format`. `compression` is `"deflate"` (miniz level 6; members of
   three bytes or fewer, and empty ones, are stored, as miniz does) or
   `"stored"`. Each entry has the UTF-8 flag (bit 11) and sizes in the

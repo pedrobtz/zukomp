@@ -23,10 +23,14 @@
 #define ZUAR_FS_H
 
 #include <errno.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -137,6 +141,60 @@ static inline int zuar_fs_regular(const char *path)
         return -1;
     }
     return S_ISREG(sb.st_mode) ? 1 : 0;
+}
+#endif
+
+/* Up to n bytes of f at ofs into dst: the count read, fewer only at the
+ * end of the file or on a failure, which sets *err to 1. A positioned
+ * read (pread() on the descriptor) off Windows, so it moves no file
+ * offset: a reader opened before fork() reads the same bytes in parent
+ * and child (#56), which a seek then read on the shared offset did not.
+ * Windows has no fork(): it seeks and reads. The readers' only way into
+ * their file once it is open. */
+#if defined(_WIN32)
+static inline size_t zuar_read_at(FILE *f, uint64_t ofs, void *dst,
+                                  size_t n, int *err)
+{
+    size_t got;
+    if (ofs > (uint64_t)INT64_MAX || _fseeki64(f, (__int64)ofs, SEEK_SET) != 0) {
+        *err = 1;
+        return 0;
+    }
+    got = fread(dst, 1, n, f);
+    if (got < n && ferror(f)) {
+        *err = 1;
+    }
+    return got;
+}
+#else
+static inline size_t zuar_read_at(FILE *f, uint64_t ofs, void *dst,
+                                  size_t n, int *err)
+{
+    size_t got = 0;
+    int fd = fileno(f);
+
+    while (got < n) {
+        /* At most 1 GiB a call, well inside ssize_t. */
+        size_t want = n - got < ((size_t)1 << 30) ? n - got : (size_t)1 << 30;
+        ssize_t r;
+        if (ofs + got > (uint64_t)INT64_MAX) {
+            *err = 1;
+            break;
+        }
+        r = pread(fd, (unsigned char *)dst + got, want, (off_t)(ofs + got));
+        if (r < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            *err = 1;
+            break;
+        }
+        if (r == 0) {
+            break;
+        }
+        got += (size_t)r;
+    }
+    return got;
 }
 #endif
 

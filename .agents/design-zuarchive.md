@@ -482,6 +482,13 @@ name, read whole, read by chunk, close; plus `cfb_stream()`.
   names exactly.
 - Threads: no function calls R, prints, aborts or jumps; one archive per
   thread at a time.
+- *Decided 2026-12-04 (review, #56), fork:* the readers read a path
+  archive with `pread()` (`zuar_read_at()` in `src/core/zuar_fs.h`), never
+  seek then read, so an archive opened before `fork()` reads right in
+  parent and child alike: they share the descriptor, and with it the
+  offset a seek moves. Positioned reads were chosen over reopening in the
+  child or refusing there, because they need no state and cost nothing;
+  Windows, with no `fork()`, keeps seek and read.
 - *Decided 2026-12-04 (review, #48), re-entry:* a sink must not call
   back into the archive feeding it, since each reader streams through
   buffers of its own (a nested call freed or overwrote them: a use after

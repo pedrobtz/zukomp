@@ -116,13 +116,12 @@ static size_t read_at(void *opaque, mz_uint64 ofs, void *buf, size_t n)
         memcpy(buf, z->mem + ofs, n);
         return n;
     }
-    if (zuar_fseek(z->file, (zuar_off)ofs, SEEK_SET) != 0) {
-        z->io_error = 1;
-        return 0;
-    }
-    got = fread(buf, 1, n, z->file);
-    if (got < n && ferror(z->file)) {
-        z->io_error = 1;
+    {
+        int err = 0;
+        got = zuar_read_at(z->file, ofs, buf, n, &err);
+        if (err) {
+            z->io_error = 1;
+        }
     }
     return got;
 }

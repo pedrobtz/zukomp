@@ -34,6 +34,12 @@
  * only look at what open read and may be called. (Each reader streams
  * through buffers of its own, which a nested call would overwrite.)
  *
+ * fork(). A path archive reads its file with positioned reads (pread()),
+ * which move no file offset, so an archive opened before fork() reads the
+ * same bytes in the parent and in the child, each on its own; each
+ * process still closes its own copy. (Windows has no fork(): there it
+ * seeks and reads.)
+ *
  * Copyright (c) 2026 zuarchive authors. MIT licensed; see LICENSE.
  */
 #ifndef ZUARCHIVE_H

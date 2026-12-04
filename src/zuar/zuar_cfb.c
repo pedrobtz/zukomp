@@ -125,12 +125,12 @@ static zuar_status read_at(zuar_cfb *c, uint64_t ofs, unsigned char *dst,
         memcpy(dst, c->mem + ofs, n);
         return ZUAR_OK;
     }
-    if (zuar_fseek(c->file, (zuar_off)ofs, SEEK_SET) != 0) {
-        return ZUAR_E_READ;
-    }
-    got = fread(dst, 1, n, c->file);
-    if (got != n) {
-        return ferror(c->file) ? ZUAR_E_READ : ZUAR_E_MALFORMED;
+    {
+        int err = 0;
+        got = zuar_read_at(c->file, ofs, dst, n, &err);
+        if (got != n) {
+            return err ? ZUAR_E_READ : ZUAR_E_MALFORMED;
+        }
     }
     return ZUAR_OK;
 }

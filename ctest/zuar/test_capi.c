@@ -7,10 +7,21 @@
  * check passes. Run from ctest/ (make -C ctest), so the fixtures are at
  * ../tests/testthat/fixtures; the mutation build (ctest/mutation_main.c)
  * runs elsewhere and passes their absolute path as ZUAR_FIXTURES. */
+#if !defined(_WIN32)
+/* fork() and waitpid(), for test_fork(). */
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if !defined(_WIN32)
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #include <zuarchive.h>
 
@@ -490,6 +501,101 @@ static void test_reentry(void)
     CHECK(strcmp(zuar_status_string(ZUAR_E_BUSY), "unknown status") != 0);
 }
 
+/* ---- a path archive across fork() (#56) ----------------------------------
+ *
+ * Opened, then forked: parent and child share the descriptor and, with
+ * seek-then-read, its file offset, so a seek in one and a read in the
+ * other interleaved (wrong bytes with ZUAR_OK from tar, ZUAR_E_CRC or
+ * _MALFORMED from ZIP). Reads are positioned now. The oracle: every
+ * member's bytes, read by four children and the parent at once, many
+ * times, equal to what the parent read before the fork. */
+#if !defined(_WIN32)
+static int fork_reads(zuar_archive *a, size_t n, unsigned char **want,
+                      const size_t *want_len)
+{
+    int bad = 0;
+    for (int rep = 0; rep < 40; rep++) {
+        for (size_t i = 0; i < n; i++) {
+            unsigned char *out = NULL;
+            size_t len = 0;
+            if (zuar_archive_read(a, i, &out, &len) != ZUAR_OK ||
+                len != want_len[i] ||
+                (len > 0 && memcmp(out, want[i], len) != 0)) {
+                bad++;
+            }
+            zuar_archive_free_bytes(out);
+        }
+    }
+    return bad;
+}
+
+static void fork_one(const char *path)
+{
+    enum { KIDS = 4 };
+    zuar_archive *a = NULL;
+    size_t n = 0;
+    unsigned char **want;
+    size_t *want_len;
+    pid_t kids[KIDS];
+    int bad_kids = 0, bad_parent;
+
+    CHECK(zuar_archive_open_path(&a, path, ZUAR_FORMAT_NONE, NULL) ==
+          ZUAR_OK);
+    if (a == NULL) {
+        return;
+    }
+    CHECK(zuar_archive_count(a, &n) == ZUAR_OK);
+    want = calloc(n + 1, sizeof *want);
+    want_len = calloc(n + 1, sizeof *want_len);
+    for (size_t i = 0; i < n; i++) {
+        zuar_archive_entry e;
+        e.struct_size = (uint32_t)sizeof e;
+        CHECK(zuar_archive_entry_at(a, i, &e) == ZUAR_OK);
+        CHECK(zuar_archive_read(a, i, &want[i], &want_len[i]) == ZUAR_OK);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    for (int k = 0; k < KIDS; k++) {
+        kids[k] = fork();
+        if (kids[k] == 0) {
+            _exit(fork_reads(a, n, want, want_len) == 0 ? 0 : 1);
+        }
+        CHECK(kids[k] > 0);
+    }
+    bad_parent = fork_reads(a, n, want, want_len);
+    for (int k = 0; k < KIDS; k++) {
+        int ws = 0;
+        if (kids[k] > 0 && (waitpid(kids[k], &ws, 0) != kids[k] ||
+                            !WIFEXITED(ws) || WEXITSTATUS(ws) != 0)) {
+            bad_kids++;
+        }
+    }
+    CHECK(bad_parent == 0);
+    CHECK(bad_kids == 0);
+    if (bad_parent != 0 || bad_kids != 0) {
+        fprintf(stderr, "  fork: %s: parent %d bad reads, %d children\n",
+                path, bad_parent, bad_kids);
+    }
+    for (size_t i = 0; i < n; i++) {
+        zuar_archive_free_bytes(want[i]);
+    }
+    free(want);
+    free(want_len);
+    zuar_archive_close(&a);
+}
+#endif
+
+static void test_fork(void)
+{
+#if !defined(_WIN32)
+    fork_one(ZIP_WINDOW);
+    fork_one(ZIP_ZSTD);
+    fork_one(TAR_USTAR);
+    fork_one(TAR_GZ);
+    fork_one(CFB_V3);
+#endif
+}
+
 static void test_argument_refusals(void)
 {
     zuar_archive *a = NULL;
@@ -965,6 +1071,7 @@ int main(void)
     test_pull();
     test_utf8_paths();
     test_reentry();
+    test_fork();
     printf("zuar_capi_test: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

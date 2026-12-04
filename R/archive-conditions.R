@@ -96,8 +96,26 @@ abort_status <- function(
   errors <- zuarchive_codes()
   errors <- errors[startsWith(names(errors), "ZUAR_E_")]
   name <- names(errors)[match(status, errors)]
+  # A status no case below words: still a zuarchive_error, with no
+  # subclass, so a caller's handler sees it (#52).
+  unexpected <- function() {
+    zuarchive_abort(
+      NULL,
+      sprintf(
+        paste0(
+          "zuarchive's C core refused with status %s while reading %s. ",
+          "This is a bug in zuarchive: please report it."
+        ),
+        if (is.na(name)) as.character(status) else name,
+        if (is.na(path)) "the archive" else encodeString(path, quote = "\"")
+      ),
+      path = path,
+      member = member,
+      call = call
+    )
+  }
   if (is.na(name)) {
-    stop("internal error: unexpected status ", status, call. = FALSE)
+    unexpected()
   }
   shown <- if (is.na(path)) "the archive" else encodeString(path, quote = "\"")
   what <- if (is.null(member)) {
@@ -298,7 +316,7 @@ abort_status <- function(
       paste0("Cannot write ", what, " as a ZIP member.")
     ),
     ZUAR_E_NOMEM = stop("zuarchive: out of memory", call. = FALSE),
-    stop("internal error: unexpected status ", status, call. = FALSE)
+    unexpected()
   )
 }
 

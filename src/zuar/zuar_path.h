@@ -63,8 +63,8 @@ zuar_status zuar_path_clean(const char *name, size_t len, int windows,
  * zuar_fs_mkdirs() never lets be links.
  *
  * On ZUAR_OK, rel_out (at least tlen + 1 bytes) holds the target in its
- * plain form ("../" repeated, then the names joined by "/"), the link's
- * new contents, and resolved (at least mlen + tlen + 2 bytes) the path it
+ * plain form ("../" repeated, then the names joined by "/"; "." for the
+ * link's own directory), the link's new contents, and resolved (at least mlen + tlen + 2 bytes) the path it
  * points to from the root; both NUL-terminated, with their lengths. */
 zuar_status zuar_link_resolve(const char *member, size_t mlen,
                               const char *target, size_t tlen, int windows,

@@ -432,9 +432,14 @@ zuar_status zuar_link_resolve(const char *member, size_t mlen,
         }
         i = j + 1;
     }
-    /* Drop the last "/" of rel_out ("../" alone stays ".."). */
+    /* Drop the last "/" of rel_out ("../" alone stays ".."). A target
+     * that is the link's own directory (".", "./", "././/") has neither a
+     * ".." nor a name: its plain form is ".", as bsdtar and GNU tar write
+     * it, never the empty string, which no link can hold (#52). */
     if (ro > 0) {
         ro--;
+    } else {
+        rel_out[ro++] = '.';
     }
     rel_out[ro] = '\0';
     resolved[o] = '\0';

@@ -528,3 +528,42 @@ test_that("a device or FIFO member is _format, and a broken ZIP link target refu
   expect_identical(err$written, character(0))
   expect_identical(list.files(parent, all.files = TRUE, recursive = TRUE), character(0))
 })
+
+test_that("a symbolic link to its own directory is written as \".\" (#52)", {
+  # zuar_link_resolve() accepted "." from a member below the root but gave
+  # an empty plain form, which C then refused as ZUAR_E_ARG: an unclassed
+  # "internal error". bsdtar and GNU tar write such a link as ".".
+  for (dot in c(".", "./", "././/")) {
+    got <- zuarchive:::resolve_links("d/l", dot, windows = FALSE)
+    expect_true(got$ok, info = dot)
+    expect_identical(got$target, ".", info = dot)
+    expect_identical(got$resolved, "d", info = dot)
+    x <- list(
+      tar = tar_build(
+        tar_entry("d/", type = "5"),
+        tar_entry("d/f", "file"),
+        tar_entry("d/l", type = "2", link = dot)
+      ),
+      zip = zip_build(list(zip_member("d/f", charToRaw("file")), zip_symlink("d/l", dot)))
+    )
+    for (fmt in names(x)) {
+      info <- paste(dot, fmt)
+      ex <- file.path(withr::local_tempdir(), "out")
+      if (!can_symlink()) {
+        expect_error(archive_extract(x[[fmt]], ex, links = TRUE), class = "zuarchive_error_path")
+        next
+      }
+      remove_links_on_exit(file.path(ex, "d/l"))
+      written <- archive_extract(x[[fmt]], ex, links = TRUE)
+      expect_true(file.path(ex, "d/l") %in% written, info = info)
+      expect_symlink(file.path(ex, "d/l"), ".")
+      expect_identical(read_bytes(file.path(ex, "d/l/f")), charToRaw("file"), info = info)
+    }
+  }
+})
+
+test_that("a status the R layer has no words for is still a zuarchive_error (#52)", {
+  err <- expect_error(abort_status(zuarchive_code("ZUAR_E_ARG")), class = "zuarchive_error")
+  expect_null(err[["kind"]])
+  expect_error(abort_status(9999L), class = "zuarchive_error")
+})

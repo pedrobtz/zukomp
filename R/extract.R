@@ -65,7 +65,11 @@
 #'
 #' @return The paths written, invisibly: `exdir` joined with each extracted
 #'   member's cleaned name, in the archive's order. Directory and link
-#'   members are included.
+#'   members are included. A member is written under the UTF-8 bytes of
+#'   its name in every locale; off Windows, in a locale that is not UTF-8,
+#'   a path whose name is not ASCII is returned as a native string holding
+#'   those bytes, so that [file.exists()] and the rest of R's file
+#'   functions find the file.
 #'
 #' @section Conditions:
 #' Every refusal is an error of class `zuarchive_error` and a subclass.
@@ -185,7 +189,7 @@ archive_extract <- function(x, exdir, members = NULL, links = FALSE) {
       names[[i]]
     )
   }
-  above <- which(types != "directory" & rel %in% path_parents(rel))
+  above <- which(types != "directory" & is_parent_dir(rel, rel))
   if (length(above) > 0L) {
     i <- above[[1L]]
     refuse(
@@ -208,11 +212,11 @@ archive_extract <- function(x, exdir, members = NULL, links = FALSE) {
   sym <- which(types == "symlink")
   if (length(sym) > 0L) {
     stored <- if (identical(fmt, "tar")) {
-      lapply(enc2utf8(stored_link[sym]), charToRaw)
+      utf8_raw(stored_link[sym])
     } else {
       # A ZIP link's target is its bytes, read and checked as any member.
       lapply(sym, function(i) {
-        res <- .Call(C_zuarchive_zip_read, z, charToRaw(enc2utf8(names[[i]])))
+        res <- .Call(C_zuarchive_zip_read, z, utf8_raw(names[[i]])[[1L]])
         if (res[[1L]] != zuarchive_code("ZUAR_OK")) {
           tryCatch(
             abort_status(res[[1L]], path = path, call = call, member = names[[i]], format = fmt),
@@ -239,9 +243,10 @@ archive_extract <- function(x, exdir, members = NULL, links = FALSE) {
         reason = res$reason[[bad[[1L]]]]
       )
     }
-    dirs <- c(rel[types == "directory"], path_parents(rel))
-    kinds[sym] <- ifelse(res$resolved %in% dirs, 3L, 2L)
-    targets[sym] <- lapply(enc2utf8(res$target), charToRaw)
+    dir <- res$resolved %in% rel[types == "directory"] |
+      is_parent_dir(res$resolved, rel)
+    kinds[sym] <- ifelse(dir, 3L, 2L)
+    targets[sym] <- utf8_raw(res$target)
   }
   for (i in which(types == "hardlink")) {
     to <- clean_paths(stored_link[[i]])
@@ -260,13 +265,13 @@ archive_extract <- function(x, exdir, members = NULL, links = FALSE) {
   }
 
   dir <- extract_exdir(exdir, call = call)
-  written <- file.path(exdir, rel)
+  written <- extract_paths(exdir, rel)
   out <- .Call(
     C_zuarchive_extract,
     z,
     dir,
     as.integer(take - 1L),
-    lapply(names, function(n) charToRaw(enc2utf8(n))),
+    utf8_raw(names),
     lapply(rel, charToRaw),
     as.integer(kinds),
     sources,
@@ -309,10 +314,11 @@ archive_extract <- function(x, exdir, members = NULL, links = FALSE) {
     if (status == zuarchive_code("ZUAR_E_CHANGED")) {
       zuarchive_abort(
         "format",
-        sprintf(
-          "The archive %s changed while it was being extracted.",
-          shown(if (is.na(path)) "in memory" else path)
-        ),
+        if (is.na(path)) {
+          "The archive in memory changed while it was being extracted."
+        } else {
+          sprintf("The archive %s changed while it was being extracted.", shown(path))
+        },
         path = path,
         written = done,
         call = call
@@ -343,7 +349,20 @@ extract_selection <- function(listed, members, path, call) {
       call = call
     )
   }
-  want <- enc2utf8(members)
+  want <- as_utf8(members)
+  bad <- which(is.na(want) | !validUTF8(want))
+  if (length(bad) > 0L) {
+    zuarchive_abort(
+      "path",
+      sprintf(
+        "`members` holds %s, which has no UTF-8 form in this locale: no member is named so.",
+        shown(members[[bad[[1L]]]])
+      ),
+      path = path,
+      member = members[[bad[[1L]]]],
+      call = call
+    )
+  }
   dup <- which(duplicated(want))
   if (length(dup) > 0L) {
     zuarchive_abort(
@@ -356,20 +375,52 @@ extract_selection <- function(listed, members, path, call) {
   }
   # Byte for byte, as archive_read() finds a member.
   key <- function(x) vapply(x, function(s) paste(charToRaw(s), collapse = ""), "")
-  have <- key(enc2utf8(listed))
+  have <- key(as_utf8(listed))
   asked <- key(want)
   missing <- which(!asked %in% have)
   if (length(missing) > 0L) {
     m <- members[[missing[[1L]]]]
     zuarchive_abort(
       "not_found",
-      sprintf("No member of %s is named %s.", shown(if (is.na(path)) "the archive" else path), shown(m)),
+      sprintf(
+        "No member of %s is named %s.",
+        if (is.na(path)) "the archive" else shown(path),
+        shown(m)
+      ),
       path = path,
       member = m,
       call = call
     )
   }
   which(have %in% asked)
+}
+
+# The paths of the members written, as R's file functions will find them
+# (#51). C creates each member under the UTF-8 bytes of its cleaned name,
+# in every locale, so an archive extracts to the same names everywhere.
+# In a UTF-8 locale, and on Windows (where R converts a UTF-8 string to
+# the wide name the core created), file.path() names those files. Off
+# Windows in a locale that is not UTF-8, R would translate a UTF-8 path to
+# the native encoding before using it, naming another file, or none; there
+# a path whose name is not ASCII is returned as the bytes on disk, exdir's
+# native ones and the name's UTF-8 ones, as a native string, which R hands
+# to the file system unchanged ("bytes" would be refused by file.exists()).
+extract_paths <- function(exdir, rel) {
+  out <- file.path(exdir, rel)
+  if (.Platform$OS.type == "windows" || isTRUE(l10n_info()[["UTF-8"]])) {
+    return(out)
+  }
+  wide <- !is_ascii(rel)
+  if (any(wide)) {
+    root <- c(charToRaw(enc2native(exdir)), charToRaw("/"))
+    out[wide] <- vapply(
+      rel[wide],
+      function(r) rawToChar(c(root, charToRaw(r))),
+      "",
+      USE.NAMES = FALSE
+    )
+  }
+  out
 }
 
 # exdir as an absolute path to an existing directory, created if needed.

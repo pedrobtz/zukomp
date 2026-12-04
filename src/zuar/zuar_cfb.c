@@ -125,12 +125,12 @@ static zuar_status read_at(zuar_cfb *c, uint64_t ofs, unsigned char *dst,
         memcpy(dst, c->mem + ofs, n);
         return ZUAR_OK;
     }
-    if (zuar_fseek(c->file, (zuar_off)ofs, SEEK_SET) != 0) {
-        return ZUAR_E_READ;
-    }
-    got = fread(dst, 1, n, c->file);
-    if (got != n) {
-        return ferror(c->file) ? ZUAR_E_READ : ZUAR_E_MALFORMED;
+    {
+        int err = 0;
+        got = zuar_read_at(c->file, ofs, dst, n, &err);
+        if (got != n) {
+            return err ? ZUAR_E_READ : ZUAR_E_MALFORMED;
+        }
     }
     return ZUAR_OK;
 }
@@ -697,6 +697,138 @@ static zuar_status load_tree(zuar_cfb *c)
     return st;
 }
 
+/* ---- ownership: no two streams share a sector (#53) --------------------
+ *
+ * The ZIP reader refuses overlapping members before anything is inflated
+ * (design section 6, the "better zip bomb"); this is the same rule for a
+ * Compound File, checked at open. Every regular sector belongs to at most
+ * one of the directory's chain, the mini-FAT's, the mini stream's and the
+ * streams of the cutoff or more; every mini sector to at most one stream
+ * under the cutoff. A sector claimed twice is ZUAR_E_MALFORMED, so N
+ * streams aliasing S bytes cannot hand over N x S. A stream's chain is
+ * walked here only as far as its size needs and only while it holds:
+ * a chain that leaves the file, loops on itself or ends early is still
+ * refused when that stream is read (with nothing handed over), not here,
+ * so listing such a file works as before. Each sector is visited at most
+ * once in all, so the walk costs no more than the file's size. */
+static int bit_test(const unsigned char *bits, uint64_t s)
+{
+    return (bits[s / 8u] >> (s % 8u)) & 1u;
+}
+
+static void bit_set(unsigned char *bits, uint64_t s)
+{
+    bits[s / 8u] |= (unsigned char)(1u << (s % 8u));
+}
+
+/* Claims c->chain[0..n) in owned: ZUAR_E_MALFORMED for one already
+ * claimed. */
+static zuar_status claim(const zuar_cfb *c, unsigned char *owned, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        if (bit_test(owned, c->chain[i])) {
+            return ZUAR_E_MALFORMED;
+        }
+        bit_set(owned, c->chain[i]);
+    }
+    return ZUAR_OK;
+}
+
+/* A structure's chain (the directory's, the mini-FAT's), walked whole as
+ * load_tables() walked it, claimed. */
+static zuar_status claim_chain(zuar_cfb *c, unsigned char *owned,
+                               uint32_t start, uint64_t want)
+{
+    size_t n = 0;
+    zuar_status st = fat_chain(c, start, want, &n);
+    return st != ZUAR_OK ? st : claim(c, owned, n);
+}
+
+/* The start of a stream's chain, as far as it holds and its size needs,
+ * into c->chain: k sectors (mini sectors when mini), none twice. */
+static zuar_status stream_walk(zuar_cfb *c, const zuar_cfb_entry *e,
+                               int mini, size_t *k_out)
+{
+    uint64_t unit = mini ? MINI : c->ss;
+    uint64_t want = (e->size + unit - 1u) / unit;
+    uint32_t s = e->start;
+    size_t k = 0;
+    zuar_status st = ZUAR_OK;
+
+    while ((uint64_t)k < want) {
+        if (mini) {
+            uint64_t take = e->size - (uint64_t)k * MINI;
+            if (take > MINI) {
+                take = MINI;
+            }
+            if ((uint64_t)s * MINI + take > c->mini_size) {
+                break;
+            }
+        } else if (!sector_ok(c, s) || (size_t)s >= c->fat_len) {
+            break;
+        }
+        if ((st = chain_room(c, k + 1)) != ZUAR_OK) {
+            break;
+        }
+        if (seen_test_set(c->seen, s)) {
+            break;
+        }
+        c->chain[k++] = s;
+        if (mini) {
+            if ((uint64_t)k == want || (size_t)s >= c->minifat_len) {
+                break;
+            }
+            s = c->minifat[s];
+        } else {
+            s = c->fat[s];
+        }
+    }
+    seen_clear(c->seen, c->chain, k);
+    *k_out = k;
+    return st;
+}
+
+static zuar_status check_owners(zuar_cfb *c, const unsigned char *h)
+{
+    unsigned char *owned = NULL, *owned_mini = NULL;
+    uint64_t mini_count = c->mini_size / MINI + 1u;
+    zuar_status st = ZUAR_OK;
+
+    owned = calloc((size_t)(c->n_sectors / 8u + 1u), 1);
+    owned_mini = calloc((size_t)(mini_count / 8u + 1u), 1);
+    if (owned == NULL || owned_mini == NULL) {
+        st = ZUAR_E_NOMEM;
+    }
+    if (st == ZUAR_OK) {
+        st = claim_chain(c, owned, rd32(h + 0x30), 0);
+    }
+    if (st == ZUAR_OK && rd32(h + 0x3C) != FREESECT) {
+        st = claim_chain(c, owned, rd32(h + 0x3C), 0);
+    }
+    for (size_t i = 0; st == ZUAR_OK && i < c->n_mini_sectors; i++) {
+        if (bit_test(owned, c->mini_sectors[i])) {
+            st = ZUAR_E_MALFORMED;
+        } else {
+            bit_set(owned, c->mini_sectors[i]);
+        }
+    }
+    for (size_t i = 0; st == ZUAR_OK && i < c->n; i++) {
+        const zuar_cfb_entry *e = &c->entries[i];
+        int mini = e->size < CUTOFF;
+        size_t k = 0;
+        if (e->type != ZUAR_TYPE_FILE || e->size == 0) {
+            continue;
+        }
+        st = stream_walk(c, e, mini, &k);
+        if (st == ZUAR_OK) {
+            st = claim(c, mini ? owned_mini : owned, k);
+        }
+    }
+    free(owned);
+    free(owned_mini);
+    return st;
+}
+
 static zuar_status load(zuar_cfb *c)
 {
     unsigned char h[HEADER_SIZE];
@@ -729,7 +861,10 @@ static zuar_status load(zuar_cfb *c)
     if ((st = load_tables(c, h)) != ZUAR_OK) {
         return st;
     }
-    return load_tree(c);
+    if ((st = load_tree(c)) != ZUAR_OK) {
+        return st;
+    }
+    return check_owners(c, h);
 }
 
 zuar_status zuar_cfb_open(zuar_cfb **out, const unsigned char *mem,

@@ -2,6 +2,7 @@
 # platforms.yml runs tools/ci/platform.sh once per runner. Today that is the
 # C interface's linking test, tools/check-linking.sh: a fixture package
 # links libzuarchive.a and libzukomp.a and reads archive_read()'s bytes.
+# The Ubuntu job also runs both C suites (ctest/) under ASan and UBSan.
 #
 # Linux runs it here too, as a third job: each OS links the archives its own
 # way, and an Ubuntu runner is not the scarce kind a macOS one is. Whether a

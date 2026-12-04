@@ -18,7 +18,8 @@ archive_write(
 there is replaced.}
 
 \item{files}{The files to archive: a character vector of paths. Each must
-be a regular file; a directory is refused. May be empty, which writes
+be a regular file (or a link to one); a directory, device, FIFO or
+socket is refused before any file is opened. May be empty, which writes
 an archive with no members.}
 
 \item{format}{\code{"zip"} or \code{"tar"}.}
@@ -26,8 +27,10 @@ an archive with no members.}
 \item{names}{The member names, one per file: a character vector as long
 as \code{files}. By default, the files' base names.}
 
-\item{mtime}{\code{"fixed"}, or the members' modification times: a \code{POSIXct}
-of length one (for every member) or as long as \code{files}, from
+\item{mtime}{\code{"fixed"}; \code{"file"}, each file's own modification time
+(\code{\link[=file.mtime]{file.mtime()}}); or the members' modification times: a \code{POSIXct}
+of length one (for every member) or as long as \code{files}. Either way
+each time must lie from
 1980-01-01 00:00:00 to 2107-12-31 23:59:58 UTC for ZIP, or from
 1970-01-01 00:00:00 to 2242-03-16 12:56:31 UTC for tar.}
 
@@ -68,7 +71,7 @@ not compressed: compress the whole archive with another tool if needed.
 time zone and a resolution of two seconds. zuarchive stores the UTC
 date and time of \code{mtime}, rounded down to an even second, and reads it
 back as UTC, so \code{\link[=archive_list]{archive_list()}} returns it unchanged in any time zone.
-To date members as the files are, pass \code{mtime = file.mtime(files)}.
+To date members as the files are, pass \code{mtime = "file"}.
 
 \strong{ZIP64.} The archive uses the ZIP64 records when it needs them, decided
 from the inputs before anything is written: when it has 65535 members or
@@ -79,7 +82,7 @@ add up to that much. Otherwise it is a plain ZIP that any reader opens.
 written in their plain form: no \code{..} component, no leading \code{/}, no
 backslash, colon or NUL, no empty or \code{.} component, no trailing \code{/}. They
 are stored in UTF-8, with the archive's UTF-8 flag set. A name can be used
-once.
+once, and cannot also be the directory of another (\code{"a"} and \code{"a/b"}).
 
 The archive is written to a temporary file beside \code{path} and renamed into
 place when it is complete, so a failure leaves no partial archive and
@@ -91,15 +94,18 @@ Each refusal is an error of class \code{zuarchive_error} and a subclass:
 \itemize{
 \item \code{zuarchive_error_path}: \code{path} is not a single path or names a
 directory; \code{files} is not a character vector without \code{NA} or empty
-strings, or names a directory; \code{names} is not a character vector as
+strings, or names a directory, a device, a FIFO or a socket (anything
+but a regular file, or a link to one); \code{names} is not a character vector as
 long as \code{files}, or holds a name that is \code{NA}, empty, longer than 65535
 bytes (in either format), not a safe relative path in its plain form,
-or repeated.
+repeated, or the directory of another name (\code{"a"} with \code{"a/b"}), which
+\code{\link[=archive_extract]{archive_extract()}} would refuse.
 \item \code{zuarchive_error_not_found}: a file in \code{files} does not exist or cannot
 be read, or the directory \code{path} would go in does not exist.
 \item \code{zuarchive_error_format}: \code{format}, \code{mtime} or \code{compression} is not
-one of the values above, or \code{compression} is one the format cannot use
-(\code{"deflate"} for tar); or a member cannot be represented in a ZIP
+one of the values above (with \code{mtime = "file"}, a file dated outside
+the format's range, named in the condition), or \code{compression} is one
+the format cannot use (\code{"deflate"} for tar); or a member cannot be represented in a ZIP
 archive as miniz writes one (a DEFLATE member of 4 GiB or more whose
 compressed bytes would start past the first 4 GiB of the archive, or
 incompressible data within a few hundred kilobytes under 4 GiB).
@@ -122,8 +128,7 @@ archive_list(archive_open(out))
 
 # Dated as the files are, in a directory of the archive:
 archive_write(out, file.path(src, c("hello.txt", "data.csv")),
-  names = c("docs/hello.txt", "docs/data.csv"),
-  mtime = file.mtime(file.path(src, c("hello.txt", "data.csv"))))
+  names = c("docs/hello.txt", "docs/data.csv"), mtime = "file")
 archive_list(archive_open(out))
 
 # The same files as a tar archive:

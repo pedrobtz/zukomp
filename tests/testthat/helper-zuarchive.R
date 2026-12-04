@@ -163,3 +163,31 @@ compile_probe <- function(code, flags = character(), strict = TRUE) {
     stderr = TRUE
   ))
 }
+
+# A snapshot's `transform`: the working directory, as a message shows it
+# (normalised, and escaped by encodeString() where Windows has
+# backslashes), becomes "<wd>", so a snapshot reads the same everywhere.
+scrub_wd <- function(lines) {
+  wd <- normalizePath(getwd(), mustWork = FALSE)
+  for (form in unique(c(encodeString(wd), wd, normalizePath(wd, "/", FALSE)))) {
+    lines <- gsub(form, "<wd>", lines, fixed = TRUE)
+  }
+  gsub("<wd>\\\\", "<wd>/", lines, fixed = TRUE)
+}
+
+# The directories above each path, spelled out: "a/b/c" gives "a" and "a/b".
+# The oracle for is_parent_dir(); quadratic in a path's depth, so only for
+# short paths.
+naive_parents <- function(paths) {
+  parts <- strsplit(paths, "/", fixed = TRUE)
+  unique(unlist(lapply(parts, function(p) {
+    if (length(p) < 2L) {
+      return(character(0))
+    }
+    vapply(
+      seq_len(length(p) - 1L),
+      function(k) paste(p[seq_len(k)], collapse = "/"),
+      ""
+    )
+  })))
+}

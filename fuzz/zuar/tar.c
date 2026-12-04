@@ -45,6 +45,10 @@
  *     zuar_tarw_header() (the writer's header code) with its data, and the
  *     new archive read back, gives the same names, sizes, whole-second
  *     times and bytes.
+ *   - the path route (tools/fuzz/path_route.h, #61): about half the
+ *     inputs, and every replayed one, are also written to a file and
+ *     opened by path, which must give the memory route's status,
+ *     listing, checks and streamed bytes;
  *
  * A broken property calls __builtin_trap(), which libFuzzer reports as a
  * crash with the input that caused it.
@@ -61,6 +65,7 @@
 #include "zuar_codec.h"
 #include "zuar_tar.h"
 #include "zuar_tarw.h"
+#include "path_route.h"
 
 #include <zukomp.h>
 
@@ -341,6 +346,51 @@ static int decode_whole(zuar_outer outer, const uint8_t *data, size_t size,
     return 1;
 }
 
+/* The path route against the memory route (path_route.h). */
+static void check_path_route(const uint8_t *data, size_t size)
+{
+    zuar_tar *m = NULL, *p = NULL;
+    const char *path;
+    zuar_status sm, sp;
+    size_t n, i;
+
+    if (!route_wanted(data, size) || (path = route_file(data, size)) == NULL) {
+        return;
+    }
+    sm = zuar_tar_open(&m, data, size, NULL, &LIMITS);
+    sp = zuar_tar_open(&p, NULL, 0, path, &LIMITS);
+    REQUIRE(sm == sp);
+    if (sm == ZUAR_OK) {
+        n = zuar_tar_count(m);
+        REQUIRE(zuar_tar_count(p) == n);
+        for (i = 0; i < n; i++) {
+            const zuar_tar_entry *a = zuar_tar_entry_at(m, i);
+            const zuar_tar_entry *b = zuar_tar_entry_at(p, i);
+            zuar_status c = zuar_tar_check(m, i);
+            REQUIRE(a->name_len == b->name_len &&
+                    memcmp(a->name, b->name, a->name_len) == 0);
+            REQUIRE(a->link_len == b->link_len &&
+                    memcmp(a->link, b->link, a->link_len) == 0);
+            REQUIRE(a->size == b->size && a->stored == b->stored &&
+                    a->data_ofs == b->data_ofs && a->type == b->type &&
+                    a->sparse == b->sparse && a->typeflag == b->typeflag &&
+                    route_same_double(a->mtime, b->mtime));
+            REQUIRE(zuar_tar_check(p, i) == c);
+            if (c == ZUAR_OK) {
+                route_digest da, db;
+                uint64_t ga = 0, gb = 0;
+                route_digest_init(&da);
+                route_digest_init(&db);
+                REQUIRE(zuar_tar_stream(m, i, 0, route_sink, &da, &ga) ==
+                        zuar_tar_stream(p, i, 0, route_sink, &db, &gb));
+                REQUIRE(ga == gb && da.n == db.n && da.h == db.h);
+            }
+        }
+    }
+    zuar_tar_close(m);
+    zuar_tar_close(p);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     static unsigned char header[ZUAR_TARW_HEADER_MAX];
@@ -356,6 +406,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     unsigned char *decoded = NULL;
     const uint8_t *tar = data;
     size_t tar_n = size;
+
+    check_path_route(data, size);
 
     if (st != ZUAR_OK) {
         REQUIRE(t == NULL);

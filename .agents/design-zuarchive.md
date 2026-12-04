@@ -379,16 +379,31 @@ R:
   "deflate")`, returning `path` invisibly. `format = "tar"` is `_format`
   until Stage 5. `files` are regular files (a directory is `_path`), read
   once each, in order; a file that changes size while read is
-  `zuarchive_error`. `names` must already be in the clean form §6
+  `zuarchive_error`.
+  *Decided 2026-12-04 (review, #50):* a device, FIFO or socket in
+  `files` is `_path` too, refused before any file is opened (opening a
+  FIFO blocks; `/dev/zero` measures 0 bytes and never ends); a link to a
+  regular file is that file. Both writers then hold a source to its
+  measured size alike: the ZIP writer probes for a byte past it after
+  miniz is done, as tar's does, so a file measured empty that holds
+  bytes is `ZUAR_E_READ` (`_not_found`), not an empty member. `names` must already be in the clean form §6
   defines, checked with the portable rules (no Windows device rule, so
   the same call works on every OS); a duplicate, an unsafe name, or one
-  over 65535 bytes (the ZIP name field) is `_path`. `mtime = "fixed"`
-  stores 1980-01-01 00:00:00 (MS-DOS date `0x0021`, time 0), the
+  over 65535 bytes (the ZIP name field) is `_path`.
+  *Decided 2026-12-04 (review, #54):* so is a name that is also the
+  directory of another (`"a"` with `"a/b"`), in either format, because
+  `archive_extract()` refuses such an archive whole; names that differ
+  only in case or Unicode normalisation are still written, as the
+  portable rules compare bytes.
+  `mtime = "fixed"` stores 1980-01-01 00:00:00 (MS-DOS date `0x0021`, time 0), the
   earliest the format holds, so output depends on nothing but the bytes
   and names; `"file"` takes each file's modification time; a `POSIXct`
-  of length 1 or `length(files)` is used as given. Times are stored as
-  their UTC wall-clock time floored to an even second (the format's
-  resolution); outside 1980-01-01 to 2107-12-31 23:59:58 they are
+  of length 1 or `length(files)` is used as given.
+  *Decided 2026-12-04 (review, #55):* `"file"` is `file.mtime(files)`
+  through the same range checks, its refusal (`_format`) naming the file
+  whose time the format cannot hold; it was missing until then.
+  Times are stored as their UTC wall-clock time floored to an even
+  second (the format's resolution); outside 1980-01-01 to 2107-12-31 23:59:58 they are
   `_format`. `compression` is `"deflate"` (miniz level 6; members of
   three bytes or fewer, and empty ones, are stored, as miniz does) or
   `"stored"`. Each entry has the UTF-8 flag (bit 11) and sizes in the
@@ -467,6 +482,28 @@ name, read whole, read by chunk, close; plus `cfb_stream()`.
   names exactly.
 - Threads: no function calls R, prints, aborts or jumps; one archive per
   thread at a time.
+- *Decided 2026-12-04 (review, #56), fork:* the readers read a path
+  archive with `pread()` (`zuar_read_at()` in `src/core/zuar_fs.h`), never
+  seek then read, so an archive opened before `fork()` reads right in
+  parent and child alike: they share the descriptor, and with it the
+  offset a seek moves. Positioned reads were chosen over reopening in the
+  child or refusing there, because they need no state and cost nothing;
+  Windows, with no `fork()`, keeps seek and read.
+- *Decided 2026-12-04 (review, #48), re-entry:* a sink must not call
+  back into the archive feeding it, since each reader streams through
+  buffers of its own (a nested call freed or overwrote them: a use after
+  free, or a Compound File stream returning the wrong bytes with
+  `ZUAR_OK`). While a stream runs, `_read()`, `_stream()`,
+  `_cfb_stream()`, `_member_open()` and `zuar_member_read()` on that
+  archive return `ZUAR_E_BUSY` (status 26, appended to the enum, no ABI
+  bump) and do nothing; `zuar_archive_close()` sets the caller's pointer
+  to `NULL` and frees the archive when the stream returns. Refusing was
+  chosen over per-call buffers because a close from a sink would still
+  free the reader under the stream. The cost: a sink that leaves by
+  `longjmp` leaves the archive busy, and its close cannot tell that from
+  a close inside a sink, so the archive is not freed; nothing in the
+  package or zuxlsx jumps out of a sink, and the header says to stop a
+  stream by returning nonzero.
 
 *Decided 2026-12-03 (Stage 8, maintainer), a pull reader:* zuxlsx's
 xlsxio suspends Expat after each row and pulls the next bytes of a member
@@ -545,6 +582,24 @@ its workbooks.
   file name there is bytes, and in a locale that is not UTF-8 the file
   system's are the native ones, which is what R's own file functions
   pass. A C consumer passes UTF-8, which is the same in a UTF-8 locale.
+- *Decided 2026-12-04 (review, #49 and #51), member names in other
+  locales:* a member name (to write, to read, to select for extraction,
+  a link target) reaches C as UTF-8 through `as_utf8()` in `R/paths.R`,
+  never `enc2utf8()`, which in a locale that is not UTF-8 turns a byte it
+  cannot convert into the text `<c3>` and so stored or looked up another
+  name, silently. A string marked UTF-8 or latin1 is taken as marked; a
+  native one is converted from the locale's encoding, and where that
+  fails (the C locale's ASCII has no byte above 127) its bytes are taken
+  when they are well-formed UTF-8, as a file system holds such a name
+  (`utils::tar()` keeps them too); anything else is `_path`. Extraction
+  writes a member under the UTF-8 bytes of its name in every locale (so
+  an archive extracts to the same names everywhere), and in a locale
+  that is not UTF-8, off Windows, returns such a path as a native string
+  holding those bytes, which R's file functions pass on unchanged, so
+  `file.exists()` finds what was written; a UTF-8 string there would be
+  translated to the native encoding first and name another file, and
+  `"bytes"` is refused by `file.exists()`. The alternative, writing
+  native names, would refuse every non-ASCII member in the C locale.
 
 ## 6. Hostile input
 
@@ -620,6 +675,14 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   checked with `lstat()`: a link or file in the way is `_path`. On a
   case-insensitive file system two names differing in case are caught by
   the exclusive create of the second.
+  *Decided 2026-12-04 (review, #47):* Windows has no `lstat()`, and
+  `_wstat64()` follows links, so there a component is a directory only
+  when `GetFileAttributesW()` says so without
+  `FILE_ATTRIBUTE_REPARSE_POINT`: a symbolic link or junction among the
+  directories is `_path`, as on POSIX. This is also what stops a tar's
+  links meeting on a case-folding file system (`a/b/c/x -> ../../y`, then
+  `A/B/C/X/l2`): the folded `X` is the link, refused before anything is
+  written through it, so R's byte comparisons need no case folding.
 - **Conditions:** `zuarchive_error` with subclasses `_format`,
   `_malformed`, `_encrypted`, `_limit`, `_path`, `_crc`, `_not_found`,
   matching the vocabulary `anydoc` exposes, so a document converter can
@@ -633,6 +696,11 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   is `_limit`. Conditions are raised by one internal helper,
   `zuarchive_abort()`, in base R (D5: no cli or rlang); C returns
   status codes.
+  *Decided 2026-12-04 (review, #52):* a status the R layer has no words
+  for (the core's `ZUAR_E_ARG`, a code it does not know) is a bug in
+  zuarchive, and is raised as `zuarchive_error` with no subclass saying
+  so, not a bare `stop()`, so a caller's handler sees every refusal; out
+  of memory stays R's own error.
 - *Decided 2026-12-02 (Stage 2), the ZIP reader:* miniz (from
   `libzukomp.a`) finds and walks the central directory, ZIP64 included;
   zuarchive's `src/core/zuar_zip.c` does the rest. A path and a raw
@@ -689,6 +757,17 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   the file. A sector the bytes do not wholly hold is unreadable: a
   truncated last sector is not padded with zeros. A stream's child id
   is ignored.
+  *Decided 2026-12-04 (review, #53):* no two streams share a sector, as
+  no two ZIP members may overlap. At open, after the tree, every regular
+  sector is claimed by at most one of the directory's chain, the
+  mini-FAT's, the mini stream's and the chains of the streams of 4096
+  bytes or more, and every mini sector by at most one smaller stream; a
+  sector claimed twice is `_malformed`, so N streams aliasing S bytes
+  cannot hand over N x S (bounded until then only by `max_total`). A
+  stream's chain is followed here only as far as its size needs and
+  while it holds: one that leaves the file, loops or ends early is still
+  refused when that stream is read, so such a file lists as before. Each
+  sector is visited once, so the check costs no more than the file.
 - *Decided 2026-12-02 (Stage 5), the tar reader:* `src/core/zuar_tar.c`,
   zuarchive's own C following Go's `archive/tar` reader. A path and a
   raw vector go through one `read_at()`, as for Compound Files. At open,

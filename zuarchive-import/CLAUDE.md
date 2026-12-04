@@ -248,7 +248,8 @@ write-token callers pinned to the commit of `v1.48.1`):
   `full-ci` pull requests.
 - `platforms.yaml`: `platforms.yml`, one job each on macOS, Windows and
   Ubuntu running `tools/ci/platform.sh` (today `tools/check-linking.sh`,
-  the C interface's linking test), at both profiles.
+  the C interface's linking test, and on Ubuntu both ctest suites under
+  ASan and UBSan), at both profiles.
 - `revdep.yaml`: `revdep.yml`, building each consumer in
   `tools/revdep/consumers.txt` (today zuxlsx's `zuarchive-backend`) against
   this checkout and running its suite; on pull requests that touch what a

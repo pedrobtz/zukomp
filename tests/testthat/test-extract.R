@@ -196,12 +196,18 @@ test_that("nothing is overwritten: an existing file, and a link in the way, are 
   expect_identical(err$written, character(0))
   expect_identical(read_bytes(file.path(exdir, "a.txt")), charToRaw("old"))
 
-  skip_on_os("windows")
   # A symbolic link among the directories, pointing out of exdir: not
-  # followed, so nothing lands where it points.
+  # followed, so nothing lands where it points. On Windows a junction
+  # stands in where the process may not make a symbolic link (#47).
   outside <- withr::local_tempdir()
   exdir <- withr::local_tempdir()
-  file.symlink(outside, file.path(exdir, "d"))
+  link <- file.path(exdir, "d")
+  remove_links_on_exit(link)
+  made <- suppressWarnings(file.symlink(outside, link))
+  if (!made && .Platform$OS.type == "windows") {
+    made <- Sys.junction(outside, link)
+  }
+  expect_true(made)
   err <- expect_error(
     archive_extract(bytes, exdir, members = "d/b.txt"),
     class = "zuarchive_error_path"
@@ -209,10 +215,45 @@ test_that("nothing is overwritten: an existing file, and a link in the way, are 
   expect_identical(err$member, "d/b.txt")
   expect_identical(tree(outside), character(0))
   # A link where the file goes.
+  skip_if_not(can_symlink(), "this process cannot make symbolic links")
   exdir <- withr::local_tempdir()
   file.symlink(file.path(outside, "target"), file.path(exdir, "a.txt"))
   expect_error(archive_extract(bytes, exdir, members = "a.txt"), class = "zuarchive_error_path")
   expect_identical(tree(outside), character(0))
+})
+
+test_that("links meeting through a folded name never put a file outside exdir (#47)", {
+  # a/b/c/x is a link to a/y, legal. A/B/C/X/l2 is judged by its letters:
+  # four down, four up, so inside. Where the file system folds case,
+  # A/B/C/X is the link x, and ../../../../t from a/y is two levels above
+  # exdir. The link must be refused there, and is harmless elsewhere.
+  skip_if_not(can_symlink(), "this process cannot make symbolic links")
+  bytes <- tar_build(
+    tar_entry("a/", type = "5"),
+    tar_entry("a/b/", type = "5"),
+    tar_entry("a/b/c/", type = "5"),
+    tar_entry("a/y/", type = "5"),
+    tar_entry("a/b/c/x", type = "2", link = "../../y"),
+    tar_entry("A/B/C/X/l2", type = "2", link = "../../../../t"),
+    tar_entry("A/B/C/X/L2/evil", charToRaw("escaped"))
+  )
+  parent <- withr::local_tempdir()
+  dir.create(file.path(parent, "t"))
+  exdir <- file.path(parent, "w", "out")
+  remove_links_on_exit(file.path(exdir, c("a/b/c/x", "A/B/C/X/l2")))
+  got <- tryCatch(archive_extract(bytes, exdir, links = TRUE), error = identity)
+  if (inherits(got, "error")) {
+    expect_s3_class(got, "zuarchive_error_path")
+  }
+  expect_identical(tree(file.path(parent, "t")), character(0))
+  outside <- setdiff(
+    list.files(parent, recursive = TRUE, all.files = TRUE, include.dirs = TRUE),
+    c("t", "w", "w/out")
+  )
+  expect_true(all(startsWith(outside, "w/out/")), info = paste(outside, collapse = " "))
+  if (case_insensitive(parent)) {
+    expect_s3_class(got, "zuarchive_error_path")
+  }
 })
 
 test_that("two names one file system folds together are refused, not overwritten", {
@@ -527,4 +568,192 @@ test_that("a device or FIFO member is _format, and a broken ZIP link target refu
   expect_identical(err$member, "l")
   expect_identical(err$written, character(0))
   expect_identical(list.files(parent, all.files = TRUE, recursive = TRUE), character(0))
+})
+
+test_that("a symbolic link to its own directory is written as \".\" (#52)", {
+  # zuar_link_resolve() accepted "." from a member below the root but gave
+  # an empty plain form, which C then refused as ZUAR_E_ARG: an unclassed
+  # "internal error". bsdtar and GNU tar write such a link as ".".
+  for (dot in c(".", "./", "././/")) {
+    got <- zuarchive:::resolve_links("d/l", dot, windows = FALSE)
+    expect_true(got$ok, info = dot)
+    expect_identical(got$target, ".", info = dot)
+    expect_identical(got$resolved, "d", info = dot)
+    x <- list(
+      tar = tar_build(
+        tar_entry("d/", type = "5"),
+        tar_entry("d/f", "file"),
+        tar_entry("d/l", type = "2", link = dot)
+      ),
+      zip = zip_build(list(zip_member("d/f", charToRaw("file")), zip_symlink("d/l", dot)))
+    )
+    for (fmt in names(x)) {
+      info <- paste(dot, fmt)
+      ex <- file.path(withr::local_tempdir(), "out")
+      if (!can_symlink()) {
+        expect_error(archive_extract(x[[fmt]], ex, links = TRUE), class = "zuarchive_error_path")
+        next
+      }
+      remove_links_on_exit(file.path(ex, "d/l"))
+      written <- archive_extract(x[[fmt]], ex, links = TRUE)
+      expect_true(file.path(ex, "d/l") %in% written, info = info)
+      expect_symlink(file.path(ex, "d/l"), ".")
+      expect_identical(read_bytes(file.path(ex, "d/l/f")), charToRaw("file"), info = info)
+    }
+  }
+})
+
+test_that("a status the R layer has no words for is still a zuarchive_error (#52)", {
+  err <- expect_error(abort_status(zuarchive_code("ZUAR_E_ARG")), class = "zuarchive_error")
+  expect_null(err[["kind"]])
+  expect_error(abort_status(9999L), class = "zuarchive_error")
+})
+
+
+test_that("a native name with bytes above 127 keeps them in the C locale, written and looked up (#49)", {
+  skip_on_os("windows")
+  # Not enc2utf8()'s "<c3><a9>": the bytes of the name as the file system
+  # holds them. The oracle is the archive's bytes themselves, and a
+  # lookup by the same native string.
+  dir <- withr::local_tempdir()
+  src <- file.path(dir, "src")
+  dir.create(src)
+  name <- "caf\xc3\xa9.txt" # native, as list.files() returns it
+  writeBin(charToRaw("e\n"), file.path(src, name))
+  want <- c(charToRaw("caf"), as.raw(c(0xc3, 0xa9)), charToRaw(".txt"))
+  has <- function(hay, needle) {
+    n <- length(needle)
+    any(vapply(seq_len(length(hay) - n + 1L), function(i) identical(hay[i:(i + n - 1L)], needle), NA))
+  }
+  local({
+    withr::local_locale(c(LC_CTYPE = "C"))
+    for (fmt in c("zip", "tar")) {
+      out <- file.path(dir, paste0("o.", fmt))
+      files <- list.files(src, full.names = TRUE)
+      expect_identical(Encoding(basename(files)), "unknown")
+      archive_write(out, files, format = fmt)
+      bytes <- read_bytes(out)
+      expect_true(has(bytes, want), info = fmt)
+      expect_false(has(bytes, charToRaw("<c3>")), info = fmt)
+      z <- archive_open(out)
+      expect_identical(charToRaw(archive_list(z)$name), want, info = fmt)
+      # The same native string finds the member, by every route.
+      expect_identical(archive_read(z, name), charToRaw("e\n"), info = fmt)
+      got <- raw(0)
+      archive_stream(z, name, function(chunk) got <<- c(got, chunk))
+      expect_identical(got, charToRaw("e\n"), info = fmt)
+      ex <- file.path(dir, paste0("x", fmt))
+      written <- archive_extract(z, ex, members = name)
+      expect_identical(length(written), 1L, info = fmt)
+      expect_identical(list.files(ex), name, info = fmt)
+    }
+    # A native string that is not UTF-8 either has no UTF-8 form here:
+    # refused, never stored as other bytes.
+    expect_error(
+      archive_write(file.path(dir, "bad.zip"), list.files(src, full.names = TRUE), names = "caf\xe9"),
+      class = "zuarchive_error_path"
+    )
+    expect_false(file.exists(file.path(dir, "bad.zip")))
+    expect_error(archive_read(archive_open(file.path(dir, "o.zip")), "caf\xe9"), class = "zuarchive_error_path")
+  })
+})
+
+test_that("in a Latin-1 locale a native name is converted from Latin-1, and the extracted paths name the files (#49, #51)", {
+  skip_on_os("windows")
+  latin1 <- c("en_US.ISO8859-1", "en_US.ISO-8859-1", "en_US.iso88591", "de_DE.ISO8859-1")
+  ok <- latin1[vapply(latin1, function(l) {
+    old <- Sys.getlocale("LC_CTYPE")
+    on.exit(Sys.setlocale("LC_CTYPE", old))
+    nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", l)))
+  }, NA)]
+  skip_if(length(ok) == 0L, "no Latin-1 locale on this system")
+  dir <- withr::local_tempdir()
+  z <- zip_of(list("dir/caf\u00e9.txt" = charToRaw("e\n"), "plain.txt" = charToRaw("p\n")))
+  local({
+    withr::local_locale(c(LC_CTYPE = ok[[1]]))
+    # A Latin-1 native name: written as its UTF-8 form.
+    src <- file.path(dir, "f")
+    writeBin(charToRaw("x"), src)
+    out <- file.path(dir, "l.zip")
+    archive_write(out, src, names = "caf\xe9")
+    expect_identical(charToRaw(archive_list(archive_open(out))$name), as.raw(c(0x63, 0x61, 0x66, 0xc3, 0xa9)))
+    expect_identical(archive_read(archive_open(out), "caf\xe9"), charToRaw("x"))
+    # The extracted paths name the files R's own functions see (#51).
+    ex <- file.path(dir, "out")
+    r <- archive_extract(z, ex)
+    expect_true(all(file.exists(r)))
+    expect_identical(unname(sapply(r, function(p) rawToChar(read_bytes(p)))), c("e\n", "p\n"))
+  })
+  # On disk, the member's UTF-8 bytes, as in every other locale.
+  expect_true(file.exists(file.path(dir, "out", "dir", "caf\u00e9.txt")))
+})
+
+test_that("in the C locale the extracted paths name the files, without a warning (#51)", {
+  skip_on_os("windows")
+  dir <- withr::local_tempdir()
+  z <- zip_of(list("caf\u00e9.txt" = charToRaw("e\n"), "\u65e5/\u672c.txt" = charToRaw("j\n")))
+  local({
+    withr::local_locale(c(LC_CTYPE = "C"))
+    r <- archive_extract(z, file.path(dir, "out"))
+    expect_no_warning(expect_true(all(file.exists(r))))
+    expect_identical(read_bytes(r[[1]]), charToRaw("e\n"))
+  })
+})
+
+test_that("an extraction interrupted mid-file removes the partial file and keeps the rest (#59)", {
+  # The output file's interrupt check runs every 8 MiB. The test seam makes
+  # the first one raise, which leaves the .Call by the longjmp an
+  # interrupt takes: extract_cleanup() must close and remove big.bin.
+  # The archive comes from archive_write() (whose bytes test-zip-write.R
+  # holds to unzip and bsdtar), not zip_of(): its CRC loop in R over 9 MiB
+  # took over 12 minutes under gctorture.
+  withr::local_seed(59)
+  big <- as.raw(sample.int(256L, 9 * 2^20, replace = TRUE) - 1L)
+  src <- withr::local_tempdir()
+  writeBin(charToRaw("first"), file.path(src, "a.txt"))
+  writeBin(big, file.path(src, "big.bin"))
+  writeBin(charToRaw("after"), file.path(src, "c.txt"))
+  path <- withr::local_tempfile(fileext = ".zip")
+  archive_write(path, file.path(src, c("a.txt", "big.bin", "c.txt")), compression = "stored")
+  bytes <- read_bytes(path)
+  for (x in list(bytes, path)) {
+    exdir <- withr::local_tempdir()
+    withr::defer(.Call(zuarchive:::C_zuarchive_test_tick, 0L))
+    .Call(zuarchive:::C_zuarchive_test_tick, 1L)
+    expect_error(archive_extract(x, exdir), "a tick raised")
+    # The member before is whole; the interrupted one and the one after are
+    # not there at all.
+    expect_identical(tree(exdir), "a.txt")
+    expect_identical(read_bytes(file.path(exdir, "a.txt")), charToRaw("first"))
+    # Nothing is left in the way: the same exdir takes the rest, and a
+    # fresh one takes everything.
+    archive_extract(x, exdir, members = c("big.bin", "c.txt"))
+    expect_identical(read_bytes(file.path(exdir, "big.bin")), big)
+    fresh <- withr::local_tempdir()
+    archive_extract(x, fresh)
+    expect_identical(tree(fresh), c("a.txt", "big.bin", "c.txt"))
+    expect_identical(read_bytes(file.path(fresh, "big.bin")), big)
+  }
+})
+
+test_that("is_parent_dir() agrees with every parent spelled out, and is linear in depth", {
+  withr::local_seed(54)
+  # Parts that sort just before and after "/" (0x2F): "-", "." and "0".
+  parts <- c("a", "a-", "a.", "a0", "ab", "b", "é", "éa", "-", ".x")
+  for (round in 1:200) {
+    paths <- vapply(seq_len(sample.int(8L, 1L)), function(i) {
+      paste(sample(parts, sample.int(4L, 1L), replace = TRUE), collapse = "/")
+    }, "")
+    x <- c(paths, sample(parts, 3L))
+    expect_identical(
+      is_parent_dir(x, paths),
+      x %in% naive_parents(paths),
+      info = paste(paths, collapse = " | ")
+    )
+  }
+  expect_identical(is_parent_dir(character(0), "a/b"), logical(0))
+  expect_identical(is_parent_dir("a", character(0)), FALSE)
+  deep <- paste0(strrep("d/", 32767L), "x")
+  top <- paste0(strrep("d/", 32766L), "d")
+  expect_identical(is_parent_dir(c("d", top, deep, "e"), deep), c(TRUE, TRUE, FALSE, FALSE))
 })

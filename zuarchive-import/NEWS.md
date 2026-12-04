@@ -79,6 +79,36 @@
   on every platform, locale and time zone; no host-dependent field is
   written. A failed write leaves `path` as it was.
 
+## Fixes from the critical review
+
+* `archive_write()` refuses a device, FIFO or socket in `files` with
+  `zuarchive_error_path` before opening anything (it could block or write
+  bytes it never measured), and a file that grows while it is written is
+  a read error (#50).
+* `archive_write()` refuses a name that is also the directory of another
+  (`"a"` and `"a/b"`), which `archive_extract()` would refuse (#54).
+* `archive_write(mtime = "file")` dates each member as its file is
+  modified; a time the format cannot hold is `zuarchive_error_format`
+  naming the file (#55).
+* Member names reach the C core as UTF-8 in any locale, so a name read
+  in the C or a Latin-1 locale finds its member, and `archive_extract()`
+  returns paths `file.exists()` finds there (#49, #51).
+* A symbolic link to its own directory is written as `"."` (#52), and a
+  status the R layer has no words for is still a `zuarchive_error` (#52).
+* Compound File streams that share a sector are
+  `zuarchive_error_malformed` at open, so a small file can no longer hand
+  over its bytes once per stream that points at them (#53).
+* On Windows a symbolic link or junction among extraction's directories
+  is refused with `zuarchive_error_path`, as on other systems (#47).
+* Three refusals named the wrong thing: a raw vector's archive was quoted
+  as "the archive" or "in memory", and a refusal with no member said
+  `is named .` (#58).
+* C interface: a sink that calls back into the archive it is fed from
+  gets the new `ZUAR_E_BUSY` (appended to `zuar_status`) instead of
+  freeing the reader under the stream; its close waits for the stream to
+  end (#48). Path archives read at an offset with `pread()`, so a forked
+  child no longer moves its parent's file offset (#56).
+
 ## C interface
 
 * `inst/include/zuarchive.h` lets other packages open a ZIP, tar or

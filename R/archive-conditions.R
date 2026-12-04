@@ -96,8 +96,26 @@ abort_status <- function(
   errors <- zuarchive_codes()
   errors <- errors[startsWith(names(errors), "ZUAR_E_")]
   name <- names(errors)[match(status, errors)]
+  # A status no case below words: still a zuarchive_error, with no
+  # subclass, so a caller's handler sees it (#52).
+  unexpected <- function() {
+    zuarchive_abort(
+      NULL,
+      sprintf(
+        paste0(
+          "zuarchive's C core refused with status %s while reading %s. ",
+          "This is a bug in zuarchive: please report it."
+        ),
+        if (is.na(name)) as.character(status) else name,
+        if (is.na(path)) "the archive" else encodeString(path, quote = "\"")
+      ),
+      path = path,
+      member = member,
+      call = call
+    )
+  }
   if (is.na(name)) {
-    stop("internal error: unexpected status ", status, call. = FALSE)
+    unexpected()
   }
   shown <- if (is.na(path)) "the archive" else encodeString(path, quote = "\"")
   what <- if (is.null(member)) {
@@ -225,7 +243,8 @@ abort_status <- function(
     ZUAR_E_PRIVILEGE = abort(
       "path",
       paste0(
-        "Cannot create the symbolic link ",
+        "Cannot create ",
+        if (is.null(member)) "a symbolic link from " else "the symbolic link ",
         what,
         ": this process may not create symbolic links (on Windows, that ",
         "takes the SeCreateSymbolicLinkPrivilege privilege or Developer ",
@@ -245,21 +264,25 @@ abort_status <- function(
     ),
     ZUAR_E_NO_MEMBER = abort(
       "not_found",
-      paste0(
-        "No member of ",
-        shown,
-        " is named ",
-        encodeString(member, quote = "\""),
-        "."
-      )
+      if (is.null(member)) {
+        paste0("No member of ", shown, " has the name asked for.")
+      } else {
+        paste0(
+          "No member of ",
+          shown,
+          " is named ",
+          encodeString(member, quote = "\""),
+          "."
+        )
+      }
     ),
     ZUAR_E_DUPLICATE = abort(
       "malformed",
       paste0(
         "More than one member of ",
         shown,
-        " is named ",
-        encodeString(member, quote = "\""),
+        if (is.null(member)) " has one name" else
+          paste0(" is named ", encodeString(member, quote = "\"")),
         if (cfb) " (names differing only in case are one name)",
         "; readers disagree on which ",
         "one that name means, so zuarchive reads neither."
@@ -298,7 +321,7 @@ abort_status <- function(
       paste0("Cannot write ", what, " as a ZIP member.")
     ),
     ZUAR_E_NOMEM = stop("zuarchive: out of memory", call. = FALSE),
-    stop("internal error: unexpected status ", status, call. = FALSE)
+    unexpected()
   )
 }
 

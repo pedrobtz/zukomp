@@ -1314,6 +1314,10 @@ static void test_link_resolve(void)
         {"d/e/l", "../f", 0, ZUAR_PATH_OK, "../f", "d/f"},
         {"d/l", "./e//f/", 0, ZUAR_PATH_OK, "e/f", "d/e/f"},
         {"d/l", "../d", 0, ZUAR_PATH_OK, "../d", "d"},
+        /* The link's own directory: "." in plain form, never "" (#52). */
+        {"d/l", ".", 0, ZUAR_PATH_OK, ".", "d"},
+        {"d/l", "./", 0, ZUAR_PATH_OK, ".", "d"},
+        {"d/e/l", "././/", 0, ZUAR_PATH_OK, ".", "d/e"},
         {"l", "../f", 0, ZUAR_PATH_OUTSIDE, "", ""},
         {"d/l", "../../f", 0, ZUAR_PATH_OUTSIDE, "", ""},
         {"d/l", "..", 0, ZUAR_PATH_OUTSIDE, "", ""},

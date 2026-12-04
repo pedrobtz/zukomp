@@ -25,6 +25,12 @@ struct zuar_archive {
     zuar_cfb *cfb;
     zuar_tar *tar;
     zuar_member *members; /* the members open on it, a list */
+    /* 1 while a stream runs (zuar_archive_stream(), and _read() through
+     * it): a sink that calls back in is refused with ZUAR_E_BUSY, since
+     * the reader's buffers are the running stream's (#48). close_pending
+     * is a close called meanwhile, done once the stream returns. */
+    int busy;
+    int close_pending;
 };
 
 /* A member being pulled (zuar_archive_member_open()). A ZIP member keeps
@@ -211,6 +217,13 @@ void zuar_archive_close(zuar_archive **a)
     if (a == NULL || *a == NULL) {
         return;
     }
+    /* From a sink: the running stream still uses the reader, so the
+     * archive is freed when it returns (zuar_archive_stream()). */
+    if ((*a)->busy) {
+        (*a)->close_pending = 1;
+        *a = NULL;
+        return;
+    }
     /* Members still open lose their archive: every later read of them is
      * ZUAR_E_CLOSED, and zuar_member_close() frees what is left. */
     while ((*a)->members != NULL) {
@@ -326,17 +339,27 @@ zuar_status zuar_archive_stream(zuar_archive *a, size_t index, size_t chunk,
     if (a == NULL) {
         return ZUAR_E_CLOSED;
     }
+    if (a->busy) {
+        return ZUAR_E_BUSY;
+    }
     if (sink == NULL || index >= archive_count(a)) {
         return ZUAR_E_ARG;
     }
     /* Each reader's stream runs the member's checks itself. */
+    a->busy = 1;
     st = a->zip != NULL
              ? zuar_zip_stream(a->zip, index, chunk, sink, ctx, &got)
          : a->cfb != NULL
              ? zuar_cfb_stream(a->cfb, index, chunk, sink, ctx, &got)
              : zuar_tar_stream(a->tar, index, chunk, sink, ctx, &got);
+    a->busy = 0;
     if (delivered != NULL) {
         *delivered = got;
+    }
+    if (a->close_pending) {
+        /* Closed from the sink: now nothing uses it. */
+        a->close_pending = 0;
+        zuar_archive_close(&a);
     }
     return st;
 }
@@ -382,6 +405,9 @@ zuar_status zuar_archive_read(zuar_archive *a, size_t index,
 
     if (a == NULL) {
         return ZUAR_E_CLOSED;
+    }
+    if (a->busy) {
+        return ZUAR_E_BUSY;
     }
     if (out == NULL || len == NULL || index >= archive_count(a)) {
         return ZUAR_E_ARG;
@@ -432,6 +458,9 @@ zuar_status zuar_archive_cfb_stream(zuar_archive *a, const char *name,
     if (a == NULL) {
         return ZUAR_E_CLOSED;
     }
+    if (a->busy) {
+        return ZUAR_E_BUSY;
+    }
     if (a->cfb == NULL || name == NULL || len == 0 || out == NULL ||
         out_len == NULL) {
         return ZUAR_E_ARG;
@@ -477,6 +506,9 @@ zuar_status zuar_archive_member_open(zuar_archive *a, size_t index,
     }
     if (a == NULL) {
         return ZUAR_E_CLOSED;
+    }
+    if (a->busy) {
+        return ZUAR_E_BUSY;
     }
     if (out == NULL || index >= archive_count(a)) {
         return ZUAR_E_ARG;
@@ -530,6 +562,10 @@ zuar_status zuar_member_read(zuar_member *m, unsigned char *buf, size_t cap,
     }
     if (m->err != ZUAR_OK) {
         return m->err;
+    }
+    /* Not sticky: the member reads once the stream has returned. */
+    if (m->a->busy) {
+        return ZUAR_E_BUSY;
     }
     if (m->zip != NULL) {
         st = zuar_zip_member_read(m->zip, buf, cap, got);
@@ -599,6 +635,7 @@ const char *zuar_status_string(zuar_status status)
     case ZUAR_E_UNWRITABLE: return "a member the ZIP writer cannot represent";
     case ZUAR_E_COMPRESSED: return "a compression around the tar not read";
     case ZUAR_E_PRIVILEGE: return "a symbolic link the process may not create";
+    case ZUAR_E_BUSY: return "the archive is in a call that has not returned";
     }
     return "unknown status";
 }

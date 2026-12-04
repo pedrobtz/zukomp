@@ -197,3 +197,22 @@ test_that("a refused member hands over the same bytes however it is chunked", {
   }
   expect_gt(checked, 5L)
 })
+
+test_that("the probe's ragged detector fires on a short piece before the last (#60)", {
+  # pull_short asks zuar_member_read() for chunk - 1 bytes the second
+  # time: a short middle piece, which `ragged` must report. The bytes are
+  # still whole, and a short last piece alone is not ragged.
+  want <- as.raw(seq_len(100) %% 256)
+  bytes <- zip_of(list("m.bin" = want))
+  short <- capi(bytes, "m.bin", mode = "pull_short", chunk = 7)
+  expect_identical(short$status, "ZUAR_OK")
+  expect_identical(short$bytes, want)
+  expect_true(short$ragged)
+  full <- capi(bytes, "m.bin", mode = "pull", chunk = 7)
+  expect_identical(full$bytes, want)
+  expect_false(full$ragged)
+  # 13 bytes in pieces of 7 then 6: the short piece is the last.
+  two <- zip_of(list("m.bin" = want[1:13]))
+  expect_false(capi(two, "m.bin", mode = "pull_short", chunk = 7)$ragged)
+  expect_identical(capi(two, "m.bin", mode = "pull_short", chunk = 7)$chunks, 2)
+})

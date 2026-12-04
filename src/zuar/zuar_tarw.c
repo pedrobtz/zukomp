@@ -1,3 +1,10 @@
+#if !defined(_WIN32)
+/* pread() and fileno() for zuar_fs.h's zuar_read_at(), with a 64-bit
+ * off_t on 32-bit Linux. */
+#define _FILE_OFFSET_BITS 64
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 /* See zuar_tarw.h. No R headers. The header layout is POSIX.1-2017's
  * "ustar Interchange Format" and "pax Interchange Format" (pax extended
  * header records "%d %s=%s\n"). */
@@ -236,6 +243,10 @@ zuar_status zuar_tarw_add(zuar_tarw *w, const char *name, size_t name_len,
                           name_len, size, mtime);
     if (st != ZUAR_OK) {
         return st;
+    }
+    /* Only a regular file, as the ZIP writer (#50). */
+    if (zuar_fs_regular(src) != 1) {
+        return ZUAR_E_OPEN;
     }
     errno = 0;
     w->src = zuar_fopen(src, "rb");

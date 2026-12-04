@@ -278,7 +278,8 @@ SEXP zuarchive_codes(void)
         "ZUAR_PATH_ABSOLUTE", "ZUAR_PATH_COLON", "ZUAR_PATH_DOTDOT",
         "ZUAR_PATH_RESERVED", "ZUAR_PATH_TRAILING", "ZUAR_PATH_OUTSIDE",
         "ZUAR_E_COMPRESSED", "ZUAR_E_PRIVILEGE", "ZUAR_TYPE_HARDLINK",
-        "ZUAR_TYPE_OTHER",  "ZUAR_TAR_NAME_MAX", "ZUAR_TAR_BLOCK"};
+        "ZUAR_TYPE_OTHER",  "ZUAR_TAR_NAME_MAX", "ZUAR_TAR_BLOCK",
+        "ZUAR_E_BUSY"};
     static const int values[] = {
         ZUAR_OK,          ZUAR_E_ARG,       ZUAR_E_OPEN,
         ZUAR_E_READ,      ZUAR_E_NOMEM,     ZUAR_E_CHANGED,
@@ -296,7 +297,8 @@ SEXP zuarchive_codes(void)
         ZUAR_PATH_ABSOLUTE, ZUAR_PATH_COLON, ZUAR_PATH_DOTDOT,
         ZUAR_PATH_RESERVED, ZUAR_PATH_TRAILING, ZUAR_PATH_OUTSIDE,
         ZUAR_E_COMPRESSED, ZUAR_E_PRIVILEGE, ZUAR_TYPE_HARDLINK,
-        ZUAR_TYPE_OTHER,  (int)ZUAR_TAR_NAME_MAX, (int)ZUAR_TAR_BLOCK};
+        ZUAR_TYPE_OTHER,  (int)ZUAR_TAR_NAME_MAX, (int)ZUAR_TAR_BLOCK,
+        ZUAR_E_BUSY};
     const int n = (int)(sizeof values / sizeof values[0]);
     SEXP out = PROTECT(Rf_allocVector(INTSXP, n));
     SEXP nm = PROTECT(Rf_allocVector(STRSXP, n));
@@ -582,6 +584,26 @@ SEXP zuarchive_zip_list(SEXP handle)
     return zip_run(&c, list_body);
 }
 
+/* Every interrupt check goes through tick(). A test can make the n-th
+ * tick from now raise an R error instead (zuarchive_test_tick), which
+ * leaves the .Call by the same longjmp an interrupt takes, so the cleanup
+ * an interrupt runs is testable (#59). 0 (the default) never raises. */
+static int tick_raise = 0;
+
+static void tick(void)
+{
+    R_CheckUserInterrupt();
+    if (tick_raise > 0 && --tick_raise == 0) {
+        Rf_error("zuarchive test: a tick raised, as an interrupt would");
+    }
+}
+
+SEXP zuarchive_test_tick(SEXP n)
+{
+    tick_raise = Rf_asInteger(n) == NA_INTEGER ? 0 : Rf_asInteger(n);
+    return R_NilValue;
+}
+
 typedef struct {
     unsigned char *dst;
     size_t size, pos, since;
@@ -600,7 +622,7 @@ static int read_sink(void *ctx, const unsigned char *buf, size_t n)
     r->since += n;
     if (r->since >= ((size_t)1 << 23)) {
         r->since = 0;
-        R_CheckUserInterrupt();
+        tick();
     }
     return 0;
 }
@@ -698,6 +720,79 @@ SEXP zuarchive_zip_stream(SEXP handle, SEXP name, SEXP callback,
     return zip_run(&c, stream_body);
 }
 
+/* ---- Directory names (#54) --------------------------------------------
+ *
+ * For each of x (UTF-8 strings), TRUE when it is the directory of one of
+ * paths: some path starts with x followed by "/". Each x is sorted as if
+ * "/" were appended, with the paths, in byte order; the paths that start
+ * with "x/" then come straight after it, so the first path after it
+ * decides. qsort() and memcmp() cost what the bytes do whatever their
+ * shared prefix: R's radix sort of strings recurses once per shared byte
+ * and overflowed the C stack on a name 32767 directories deep. */
+typedef struct {
+    const char *p;
+    size_t n;
+    int x; /* 1 for an x, read with a "/" after its bytes */
+    R_xlen_t at;
+} pd_key;
+
+static int pd_byte(const pd_key *k, size_t i)
+{
+    if (i < k->n) return (unsigned char)k->p[i];
+    if (k->x && i == k->n) return '/';
+    return -1;
+}
+
+static int pd_cmp(const void *va, const void *vb)
+{
+    const pd_key *a = va, *b = vb;
+    size_t m = a->n < b->n ? a->n : b->n, i;
+    int c = m > 0 ? memcmp(a->p, b->p, m) : 0;
+    if (c != 0) return c < 0 ? -1 : 1;
+    for (i = m;; i++) {
+        int ca = pd_byte(a, i), cb = pd_byte(b, i);
+        if (ca != cb) return ca < cb ? -1 : 1;
+        if (ca < 0) break;
+    }
+    /* Equal: an x first, so a path equal to "x/" is found after it; then
+     * by position, so the order does not depend on qsort(). */
+    if (a->x != b->x) return a->x ? -1 : 1;
+    return a->at < b->at ? -1 : (a->at > b->at);
+}
+
+SEXP zuarchive_parent_dirs(SEXP x, SEXP paths)
+{
+    R_xlen_t nx = XLENGTH(x), np = XLENGTH(paths), n = 0, i, next;
+    pd_key *k;
+    SEXP out = PROTECT(Rf_allocVector(LGLSXP, nx));
+    int *o = LOGICAL(out);
+
+    for (i = 0; i < nx; i++) o[i] = 0;
+    k = (pd_key *)R_alloc((size_t)(nx + np) + 1, sizeof(pd_key));
+    for (i = 0; i < nx + np; i++) {
+        SEXP s = i < nx ? STRING_ELT(x, i) : STRING_ELT(paths, i - nx);
+        if (s == NA_STRING) continue;
+        k[n].p = CHAR(s);
+        k[n].n = (size_t)LENGTH(s);
+        k[n].x = i < nx;
+        k[n].at = i < nx ? i : i - nx;
+        n++;
+    }
+    if (n > 1) qsort(k, (size_t)n, sizeof(pd_key), pd_cmp);
+    next = -1; /* the first path after position i, -1 for none */
+    for (i = n - 1; i >= 0; i--) {
+        if (!k[i].x) {
+            next = i;
+            continue;
+        }
+        if (next >= 0 && k[next].n > k[i].n && k[next].p[k[i].n] == '/' &&
+            (k[i].n == 0 || memcmp(k[next].p, k[i].p, k[i].n) == 0))
+            o[k[i].at] = 1;
+    }
+    UNPROTECT(1);
+    return out;
+}
+
 /* ---- Member paths (roadmap Stage 3) ----------------------------------
  *
  * list(status, reason, path) for each of names, a list of raw vectors
@@ -761,7 +856,7 @@ SEXP zuarchive_path_clean(SEXP names, SEXP windows)
 static void check_interrupt(void *ctx)
 {
     (void)ctx;
-    R_CheckUserInterrupt();
+    tick();
 }
 
 /* ---- ZIP writing (roadmap Stage 3) -----------------------------------
@@ -925,7 +1020,7 @@ static int file_sink(void *ctx, const unsigned char *buf, size_t n)
     c->since += n;
     if (c->since >= ((uint64_t)1 << 23)) {
         c->since = 0;
-        R_CheckUserInterrupt();
+        tick();
     }
     return 0;
 }
@@ -1330,7 +1425,8 @@ typedef struct {
     zuar_archive *a;
     SEXP src;      /* a raw vector or a path */
     SEXP name;     /* RAWSXP, the member name's bytes */
-    int mode;      /* 0 read, 1 stream, 2 cfb_stream, 3 list, 4 pull */
+    int mode;      /* 0 read, 1 stream, 2 cfb_stream, 3 list, 4 pull,
+                      5 pull with a short second piece (ragged's check) */
     size_t chunk;
     zuar_archive_limits limits;
     unsigned char *buf; /* malloc'd bytes read */
@@ -1385,7 +1481,9 @@ static void capi_cleanup(void *data, Rboolean jump)
 }
 
 /* Mode 4: the member pulled with zuar_member_read() in pieces of chunk
- * bytes, each passed to capi_sink() as a stream's chunk is. */
+ * bytes, each passed to capi_sink() as a stream's chunk is. Mode 5 asks
+ * for one byte less the second time, so the pieces are ragged on purpose
+ * and capi_sink()'s detector must say so (#60). */
 static zuar_status capi_pull(capi_call *c, size_t index)
 {
     zuar_status st;
@@ -1403,7 +1501,10 @@ static zuar_status capi_pull(capi_call *c, size_t index)
     }
     while (st == ZUAR_OK) {
         size_t got = 0;
-        st = c->api->member_read(c->member, c->piece, c->chunk, &got);
+        size_t ask = c->mode == 5 && c->nchunks == 1 && c->chunk > 1
+                         ? c->chunk - 1
+                         : c->chunk;
+        st = c->api->member_read(c->member, c->piece, ask, &got);
         if (st != ZUAR_OK || got == 0) {
             break;
         }
@@ -1502,7 +1603,7 @@ static SEXP capi_body(void *data)
         if (c->mode == 0) {
             c->status = c->api->read(c->a, index, &c->buf, &c->len);
             c->delivered = c->len;
-        } else if (c->mode == 4) {
+        } else if (c->mode == 4 || c->mode == 5) {
             c->status = capi_pull(c, index);
         } else if (c->mode == 1) {
             c->status = c->api->stream(c->a, index, c->chunk, capi_sink, c,
@@ -1519,7 +1620,7 @@ static SEXP capi_body(void *data)
     return capi_bytes(c);
 }
 
-/* list(status, bytes, delivered, chunks, ragged) for modes 0 to 2 and 4, or
+/* list(status, bytes, delivered, chunks, ragged) for modes 0 to 2, 4 and 5, or
  * list(status, name, size, compressed, type, mtime) for mode 3. src is a
  * raw vector or a path; name the member's bytes; limits five doubles. */
 SEXP zuarchive_capi_read(SEXP src, SEXP name, SEXP mode, SEXP chunk,
@@ -1555,7 +1656,33 @@ SEXP zuarchive_capi_read(SEXP src, SEXP name, SEXP mode, SEXP chunk,
     return out;
 }
 
+/* For each path (character, as R passes paths to the core): 1 when it is
+ * a regular file, 0 when it is something else, NA when it cannot be
+ * examined. archive_write() refuses devices, FIFOs and sockets with it
+ * before opening any (#50). */
+SEXP zuarchive_regular(SEXP paths)
+{
+    R_xlen_t n;
+    SEXP out;
+
+    if (TYPEOF(paths) != STRSXP) {
+        return R_NilValue;
+    }
+    n = XLENGTH(paths);
+    out = PROTECT(Rf_allocVector(LGLSXP, n));
+    for (R_xlen_t i = 0; i < n; i++) {
+        SEXP p = STRING_ELT(paths, i);
+        int r = p == NA_STRING ? -1 : zuar_fs_is_regular(core_path(p));
+        LOGICAL(out)[i] = r < 0 ? NA_LOGICAL : r;
+    }
+    UNPROTECT(1);
+    return out;
+}
+
 static const R_CallMethodDef call_methods[] = {
+    {"zuarchive_regular", (DL_FUNC)&zuarchive_regular, 1},
+    {"zuarchive_parent_dirs", (DL_FUNC)&zuarchive_parent_dirs, 2},
+    {"zuarchive_test_tick", (DL_FUNC)&zuarchive_test_tick, 1},
     {"zuarchive_path_clean", (DL_FUNC)&zuarchive_path_clean, 2},
     {"zuarchive_zip_write", (DL_FUNC)&zuarchive_zip_write, 6},
     {"zuarchive_extract", (DL_FUNC)&zuarchive_extract, 8},

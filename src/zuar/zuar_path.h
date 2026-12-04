@@ -63,8 +63,8 @@ zuar_status zuar_path_clean(const char *name, size_t len, int windows,
  * zuar_fs_mkdirs() never lets be links.
  *
  * On ZUAR_OK, rel_out (at least tlen + 1 bytes) holds the target in its
- * plain form ("../" repeated, then the names joined by "/"), the link's
- * new contents, and resolved (at least mlen + tlen + 2 bytes) the path it
+ * plain form ("../" repeated, then the names joined by "/"; "." for the
+ * link's own directory), the link's new contents, and resolved (at least mlen + tlen + 2 bytes) the path it
  * points to from the root; both NUL-terminated, with their lengths. */
 zuar_status zuar_link_resolve(const char *member, size_t mlen,
                               const char *target, size_t tlen, int windows,
@@ -91,14 +91,22 @@ char *zuar_path_join(const char *root, const char *rel, size_t len);
  * component at a time: all of them when last is 1, all but the last
  * component when it is 0 (the directories a file needs). A component that
  * exists already must be a directory, not a symbolic link to one
- * (ZUAR_E_EXISTS otherwise): it is checked with lstat(), so a link planted
- * on the way cannot redirect the extraction. */
+ * (ZUAR_E_EXISTS otherwise): it is checked with lstat(), and on Windows
+ * with GetFileAttributesW() refusing any reparse point (a symbolic link or
+ * a junction), so a link planted on the way cannot redirect the
+ * extraction. */
 zuar_status zuar_fs_mkdirs(const char *root, const char *rel, size_t len,
                            int last);
 
 /* Creates the file at path for writing, failing with ZUAR_E_EXISTS if
  * anything is there already, a symbolic link included. */
 zuar_status zuar_fs_create(const char *path, FILE **out);
+
+/* zuar_fs_regular() from zuar_fs.h, for the R glue, which cannot include
+ * <windows.h>: 1 for a regular file (a link followed), 0 for anything
+ * else (a directory, a device, a FIFO, a socket), -1 when path cannot be
+ * examined. archive_write() refuses the 0s before opening anything (#50). */
+int zuar_fs_is_regular(const char *path);
 
 /* remove() under zuar_fs.h's path rule (UTF-16 on Windows, the bytes
  * elsewhere): 0 on success, -1 with errno set. */

@@ -21,6 +21,8 @@
  * -1 with errno set, as the call it stands for. */
 #if defined(_WIN32)
 #include <direct.h>
+#include <fcntl.h>
+#include <io.h>
 
 static int zuar_mkdir(const char *p)
 {
@@ -36,19 +38,21 @@ static int zuar_mkdir(const char *p)
     return r;
 }
 
-/* 1 when p is a directory, 0 when it is something else or nothing. No
- * lstat() on Windows: a junction or directory link is followed. */
+/* 1 when p is a directory, 0 when it is something else or nothing. As
+ * lstat() does elsewhere, a link is not a directory here: a symbolic
+ * link, a junction or any other reparse point is refused, so extraction
+ * never writes through one (#47). */
 static int zuar_is_dir(const char *p)
 {
-    struct _stat64 sb;
     wchar_t *w = zuar_wide_path(p);
-    int r;
+    DWORD a;
     if (w == NULL) {
         return 0;
     }
-    r = _wstat64(w, &sb) == 0 && (sb.st_mode & _S_IFMT) == _S_IFDIR;
+    a = GetFileAttributesW(w);
     free(w);
-    return r;
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+           (a & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
 }
 
 int zuar_fs_remove(const char *path)
@@ -85,6 +89,11 @@ int zuar_fs_remove(const char *path)
     return remove(path);
 }
 #endif
+
+int zuar_fs_is_regular(const char *path)
+{
+    return zuar_fs_regular(path);
+}
 
 static int ascii_lower(int c)
 {
@@ -286,8 +295,53 @@ zuar_status zuar_fs_create(const char *path, FILE **out)
     }
     errno = 0;
 #if defined(_WIN32)
-    /* "x": C11's exclusive creation, which the UCRT supports. */
-    f = zuar_fopen(path, "wbx");
+    {
+        /* Not _wfopen(path, "wbx"): its exclusive creation follows a
+         * dangling symbolic link and creates the target, outside exdir.
+         * CREATE_NEW with FILE_FLAG_OPEN_REPARSE_POINT acts on the link
+         * itself, so any link, junction or file at path is EEXIST, as
+         * O_CREAT | O_EXCL is elsewhere (#47, #63). */
+        wchar_t *w = zuar_wide_path(path);
+        if (w != NULL) {
+            HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                                   FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+            if (h == INVALID_HANDLE_VALUE) {
+                DWORD le = GetLastError();
+                if (le == ERROR_FILE_EXISTS || le == ERROR_ALREADY_EXISTS) {
+                    errno = EEXIST;
+                } else if (le == ERROR_ACCESS_DENIED &&
+                           GetFileAttributesW(w) != INVALID_FILE_ATTRIBUTES) {
+                    /* A directory, or a link to one, holds the name. */
+                    errno = EEXIST;
+                } else if (le == ERROR_NOT_ENOUGH_MEMORY || le == ERROR_OUTOFMEMORY) {
+                    errno = ENOMEM;
+                } else if (le == ERROR_PATH_NOT_FOUND || le == ERROR_FILE_NOT_FOUND) {
+                    errno = ENOENT;
+                } else {
+                    errno = EACCES;
+                }
+            } else {
+                int fd = _open_osfhandle((intptr_t)h, _O_WRONLY | _O_BINARY);
+                if (fd < 0) {
+                    e = errno;
+                    CloseHandle(h);
+                    DeleteFileW(w);
+                    errno = e;
+                } else {
+                    f = _fdopen(fd, "wb");
+                    if (f == NULL) {
+                        e = errno;
+                        _close(fd);
+                        DeleteFileW(w);
+                        errno = e;
+                    }
+                }
+            }
+            e = errno;
+            free(w);
+            errno = e;
+        }
+    }
 #else
     {
         /* O_EXCL with O_CREAT also refuses a symbolic link, dangling or
@@ -432,9 +486,14 @@ zuar_status zuar_link_resolve(const char *member, size_t mlen,
         }
         i = j + 1;
     }
-    /* Drop the last "/" of rel_out ("../" alone stays ".."). */
+    /* Drop the last "/" of rel_out ("../" alone stays ".."). A target
+     * that is the link's own directory (".", "./", "././/") has neither a
+     * ".." nor a name: its plain form is ".", as bsdtar and GNU tar write
+     * it, never the empty string, which no link can hold (#52). */
     if (ro > 0) {
         ro--;
+    } else {
+        rel_out[ro++] = '.';
     }
     rel_out[ro] = '\0';
     resolved[o] = '\0';

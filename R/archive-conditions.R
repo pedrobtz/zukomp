@@ -243,7 +243,8 @@ abort_status <- function(
     ZUAR_E_PRIVILEGE = abort(
       "path",
       paste0(
-        "Cannot create the symbolic link ",
+        "Cannot create ",
+        if (is.null(member)) "a symbolic link from " else "the symbolic link ",
         what,
         ": this process may not create symbolic links (on Windows, that ",
         "takes the SeCreateSymbolicLinkPrivilege privilege or Developer ",
@@ -263,21 +264,25 @@ abort_status <- function(
     ),
     ZUAR_E_NO_MEMBER = abort(
       "not_found",
-      paste0(
-        "No member of ",
-        shown,
-        " is named ",
-        encodeString(member, quote = "\""),
-        "."
-      )
+      if (is.null(member)) {
+        paste0("No member of ", shown, " has the name asked for.")
+      } else {
+        paste0(
+          "No member of ",
+          shown,
+          " is named ",
+          encodeString(member, quote = "\""),
+          "."
+        )
+      }
     ),
     ZUAR_E_DUPLICATE = abort(
       "malformed",
       paste0(
         "More than one member of ",
         shown,
-        " is named ",
-        encodeString(member, quote = "\""),
+        if (is.null(member)) " has one name" else
+          paste0(" is named ", encodeString(member, quote = "\"")),
         if (cfb) " (names differing only in case are one name)",
         "; readers disagree on which ",
         "one that name means, so zuarchive reads neither."

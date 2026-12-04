@@ -313,10 +313,11 @@ archive_extract <- function(x, exdir, members = NULL, links = FALSE) {
     if (status == zuarchive_code("ZUAR_E_CHANGED")) {
       zuarchive_abort(
         "format",
-        sprintf(
-          "The archive %s changed while it was being extracted.",
-          shown(if (is.na(path)) "in memory" else path)
-        ),
+        if (is.na(path)) {
+          "The archive in memory changed while it was being extracted."
+        } else {
+          sprintf("The archive %s changed while it was being extracted.", shown(path))
+        },
         path = path,
         written = done,
         call = call
@@ -380,7 +381,11 @@ extract_selection <- function(listed, members, path, call) {
     m <- members[[missing[[1L]]]]
     zuarchive_abort(
       "not_found",
-      sprintf("No member of %s is named %s.", shown(if (is.na(path)) "the archive" else path), shown(m)),
+      sprintf(
+        "No member of %s is named %s.",
+        if (is.na(path)) "the archive" else shown(path),
+        shown(m)
+      ),
       path = path,
       member = m,
       call = call

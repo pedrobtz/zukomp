@@ -163,3 +163,14 @@ compile_probe <- function(code, flags = character(), strict = TRUE) {
     stderr = TRUE
   ))
 }
+
+# A snapshot's `transform`: the working directory, as a message shows it
+# (normalised, and escaped by encodeString() where Windows has
+# backslashes), becomes "<wd>", so a snapshot reads the same everywhere.
+scrub_wd <- function(lines) {
+  wd <- normalizePath(getwd(), mustWork = FALSE)
+  for (form in unique(c(encodeString(wd), wd, normalizePath(wd, "/", FALSE)))) {
+    lines <- gsub(form, "<wd>", lines, fixed = TRUE)
+  }
+  gsub("<wd>\\\\", "<wd>/", lines, fixed = TRUE)
+}

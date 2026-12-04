@@ -27,6 +27,10 @@
  *     first byte, and memory has no read errors), with ZUAR_E_MALFORMED;
  *   - the three readings agree on the status and the bytes, and a fixed
  *     chunking hands over pieces of exactly that size but the last.
+ *   - the path route (tools/fuzz/path_route.h, #61): about half the
+ *     inputs, and every replayed one, are also written to a file and
+ *     opened by path, which must give the memory route's status,
+ *     listing, checks and streamed bytes;
  *
  * A broken property calls __builtin_trap(), which libFuzzer reports as a
  * crash with the input that caused it.
@@ -40,6 +44,7 @@
 #include <string.h>
 
 #include "zuar_cfb.h"
+#include "path_route.h"
 
 #ifdef ZUAR_FUZZ_MAIN
 static const char *current_input = "";
@@ -247,6 +252,48 @@ static void straddle(const uint8_t *data, size_t size, int which, double at,
     REQUIRE(c == NULL);
 }
 
+/* The path route against the memory route (path_route.h). */
+static void check_path_route(const uint8_t *data, size_t size)
+{
+    zuar_cfb *m = NULL, *p = NULL;
+    const char *path;
+    zuar_status sm, sp;
+    size_t n, i;
+
+    if (!route_wanted(data, size) || (path = route_file(data, size)) == NULL) {
+        return;
+    }
+    sm = zuar_cfb_open(&m, data, size, NULL, &LIMITS);
+    sp = zuar_cfb_open(&p, NULL, 0, path, &LIMITS);
+    REQUIRE(sm == sp);
+    if (sm == ZUAR_OK) {
+        n = zuar_cfb_count(m);
+        REQUIRE(zuar_cfb_count(p) == n);
+        for (i = 0; i < n; i++) {
+            const zuar_cfb_entry *a = zuar_cfb_entry_at(m, i);
+            const zuar_cfb_entry *b = zuar_cfb_entry_at(p, i);
+            zuar_status c = zuar_cfb_check(m, i);
+            REQUIRE(a->name_len == b->name_len &&
+                    memcmp(a->name, b->name, a->name_len) == 0);
+            REQUIRE(a->size == b->size && a->type == b->type &&
+                    a->start == b->start && a->has_mtime == b->has_mtime &&
+                    route_same_double(a->mtime, b->mtime));
+            REQUIRE(zuar_cfb_check(p, i) == c);
+            if (c == ZUAR_OK) {
+                route_digest da, db;
+                uint64_t ga = 0, gb = 0;
+                route_digest_init(&da);
+                route_digest_init(&db);
+                REQUIRE(zuar_cfb_stream(m, i, 0, route_sink, &da, &ga) ==
+                        zuar_cfb_stream(p, i, 0, route_sink, &db, &gb));
+                REQUIRE(ga == gb && da.n == db.n && da.h == db.h);
+            }
+        }
+    }
+    zuar_cfb_close(m);
+    zuar_cfb_close(p);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     zuar_cfb *c = NULL;
@@ -254,6 +301,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t n, root_len = 0, idx;
     const char *root = NULL;
     double total = 0;
+
+    check_path_route(data, size);
 
     if (st != ZUAR_OK) {
         REQUIRE(c == NULL);

@@ -36,6 +36,10 @@
  *     push stream's bytes exactly, otherwise a prefix of them; a piece
  *     is short only at the end, and a call after the end or a failure
  *     returns the same again with nothing.
+ *   - the path route (tools/fuzz/path_route.h, #61): about half the
+ *     inputs, and every replayed one, are also written to a file and
+ *     opened by path, which must give the memory route's status,
+ *     listing, checks and streamed bytes;
  *
  * A broken property calls __builtin_trap(), which libFuzzer reports as a
  * crash with the input that caused it.
@@ -51,6 +55,7 @@
 #include <string.h>
 
 #include "zuar_zip.h"
+#include "path_route.h"
 
 #ifdef ZUAR_FUZZ_MAIN
 static const char *current_input = "";
@@ -318,8 +323,53 @@ static void check_archive(zuar_zip *z)
     REQUIRE(total <= LIMITS.max_total);
 }
 
+/* The path route against the memory route (path_route.h). */
+static void check_path_route(const uint8_t *data, size_t size)
+{
+    zuar_zip *m = NULL, *p = NULL;
+    const char *path;
+    zuar_status sm, sp;
+    size_t n, i;
+
+    if (!route_wanted(data, size) || (path = route_file(data, size)) == NULL) {
+        return;
+    }
+    sm = zuar_zip_open(&m, data, size, NULL, &LIMITS);
+    sp = zuar_zip_open(&p, NULL, 0, path, &LIMITS);
+    REQUIRE(sm == sp);
+    if (sm == ZUAR_OK) {
+        n = zuar_zip_count(m);
+        REQUIRE(zuar_zip_count(p) == n);
+        for (i = 0; i < n; i++) {
+            const zuar_zip_entry *a = zuar_zip_entry_at(m, i);
+            const zuar_zip_entry *b = zuar_zip_entry_at(p, i);
+            zuar_status c = zuar_zip_check(m, i);
+            REQUIRE(a->name_len == b->name_len &&
+                    memcmp(a->name, b->name, a->name_len) == 0);
+            REQUIRE(a->size == b->size && a->compressed == b->compressed &&
+                    a->header_ofs == b->header_ofs && a->crc == b->crc &&
+                    a->method == b->method && a->type == b->type &&
+                    route_same_double(a->mtime, b->mtime));
+            REQUIRE(zuar_zip_check(p, i) == c);
+            if (c == ZUAR_OK) {
+                route_digest da, db;
+                uint64_t ga = 0, gb = 0;
+                route_digest_init(&da);
+                route_digest_init(&db);
+                REQUIRE(zuar_zip_stream(m, i, 0, route_sink, &da, &ga) ==
+                        zuar_zip_stream(p, i, 0, route_sink, &db, &gb));
+                REQUIRE(ga == gb && da.n == db.n && da.h == db.h);
+            }
+        }
+    }
+    zuar_zip_close(m);
+    zuar_zip_close(p);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
+
+    check_path_route(data, size);
     zuar_zip *z = NULL;
     zuar_status s = zuar_zip_open(&z, data, size, NULL, &LIMITS);
 

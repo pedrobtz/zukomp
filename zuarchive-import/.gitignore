@@ -60,3 +60,5 @@ ctest/zuar_ctest
 ctest/zuar_capi_test
 /.check-linking/
 ctest/mutation-build/
+ctest/zuar_ctest_san
+ctest/zuar_capi_test_san

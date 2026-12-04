@@ -409,7 +409,7 @@ extract_paths <- function(exdir, rel) {
   if (.Platform$OS.type == "windows" || isTRUE(l10n_info()[["UTF-8"]])) {
     return(out)
   }
-  wide <- grepl("[^\001-\177]", rel, useBytes = TRUE)
+  wide <- !is_ascii(rel)
   if (any(wide)) {
     root <- c(charToRaw(enc2native(exdir)), charToRaw("/"))
     out[wide] <- vapply(

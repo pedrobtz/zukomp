@@ -16,11 +16,19 @@
 #     they are well-formed UTF-8, as a file system holds such a name.
 # The result is checked with validUTF8() by the caller, which refuses NA
 # and ill-formed strings with _path.
+# TRUE for each string whose bytes are all below 0x80 (NA gives TRUE for
+# "NA"; callers mask it). A byte test, not grepl(): under a failed
+# allocation R's regex engine errors "Out of memory" or crashes inside TRE
+# instead of raising R's own condition (alloc-failure on #82).
+is_ascii <- function(x) {
+  vapply(x, function(s) all(charToRaw(s) < as.raw(128L)), NA, USE.NAMES = FALSE)
+}
+
 as_utf8 <- function(x) {
   x <- as.character(x)
   out <- x
   enc <- Encoding(x)
-  ascii <- !is.na(x) & !grepl("[^\001-\177]", x, useBytes = TRUE)
+  ascii <- !is.na(x) & is_ascii(x)
   native <- !is.na(x) & !ascii & enc == "unknown"
   if (any(native) && !isTRUE(l10n_info()[["UTF-8"]])) {
     conv <- iconv(x[native], "", "UTF-8")

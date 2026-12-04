@@ -23,7 +23,11 @@ to write those that stay inside \code{exdir}, as described above.}
 \value{
 The paths written, invisibly: \code{exdir} joined with each extracted
 member's cleaned name, in the archive's order. Directory and link
-members are included.
+members are included. A member is written under the UTF-8 bytes of
+its name in every locale; off Windows, in a locale that is not UTF-8,
+a path whose name is not ASCII is returned as a native string holding
+those bytes, so that \code{\link[=file.exists]{file.exists()}} and the rest of R's file
+functions find the file.
 }
 \description{
 \code{archive_extract()} writes members of a ZIP or tar archive under a

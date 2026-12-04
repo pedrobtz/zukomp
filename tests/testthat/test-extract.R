@@ -699,3 +699,36 @@ test_that("in the C locale the extracted paths name the files, without a warning
     expect_identical(read_bytes(r[[1]]), charToRaw("e\n"))
   })
 })
+
+test_that("an extraction interrupted mid-file removes the partial file and keeps the rest (#59)", {
+  # The output file's interrupt check runs every 8 MiB. The test seam makes
+  # the first one raise, which leaves the .Call by the longjmp an
+  # interrupt takes: extract_cleanup() must close and remove big.bin.
+  withr::local_seed(59)
+  big <- as.raw(sample.int(256L, 9 * 2^20, replace = TRUE) - 1L)
+  bytes <- zip_of(list(
+    "a.txt" = charToRaw("first"),
+    "big.bin" = big,
+    "c.txt" = charToRaw("after")
+  ))
+  path <- withr::local_tempfile(fileext = ".zip")
+  writeBin(bytes, path)
+  for (x in list(bytes, path)) {
+    exdir <- withr::local_tempdir()
+    withr::defer(.Call(zuarchive:::C_zuarchive_test_tick, 0L))
+    .Call(zuarchive:::C_zuarchive_test_tick, 1L)
+    expect_error(archive_extract(x, exdir), "a tick raised")
+    # The member before is whole; the interrupted one and the one after are
+    # not there at all.
+    expect_identical(tree(exdir), "a.txt")
+    expect_identical(read_bytes(file.path(exdir, "a.txt")), charToRaw("first"))
+    # Nothing is left in the way: the same exdir takes the rest, and a
+    # fresh one takes everything.
+    archive_extract(x, exdir, members = c("big.bin", "c.txt"))
+    expect_identical(read_bytes(file.path(exdir, "big.bin")), big)
+    fresh <- withr::local_tempdir()
+    archive_extract(x, fresh)
+    expect_identical(tree(fresh), c("a.txt", "big.bin", "c.txt"))
+    expect_identical(read_bytes(file.path(fresh, "big.bin")), big)
+  }
+})

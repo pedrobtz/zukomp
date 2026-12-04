@@ -584,6 +584,26 @@ SEXP zuarchive_zip_list(SEXP handle)
     return zip_run(&c, list_body);
 }
 
+/* Every interrupt check goes through tick(). A test can make the n-th
+ * tick from now raise an R error instead (zuarchive_test_tick), which
+ * leaves the .Call by the same longjmp an interrupt takes, so the cleanup
+ * an interrupt runs is testable (#59). 0 (the default) never raises. */
+static int tick_raise = 0;
+
+static void tick(void)
+{
+    R_CheckUserInterrupt();
+    if (tick_raise > 0 && --tick_raise == 0) {
+        Rf_error("zuarchive test: a tick raised, as an interrupt would");
+    }
+}
+
+SEXP zuarchive_test_tick(SEXP n)
+{
+    tick_raise = Rf_asInteger(n) == NA_INTEGER ? 0 : Rf_asInteger(n);
+    return R_NilValue;
+}
+
 typedef struct {
     unsigned char *dst;
     size_t size, pos, since;
@@ -602,7 +622,7 @@ static int read_sink(void *ctx, const unsigned char *buf, size_t n)
     r->since += n;
     if (r->since >= ((size_t)1 << 23)) {
         r->since = 0;
-        R_CheckUserInterrupt();
+        tick();
     }
     return 0;
 }
@@ -763,7 +783,7 @@ SEXP zuarchive_path_clean(SEXP names, SEXP windows)
 static void check_interrupt(void *ctx)
 {
     (void)ctx;
-    R_CheckUserInterrupt();
+    tick();
 }
 
 /* ---- ZIP writing (roadmap Stage 3) -----------------------------------
@@ -927,7 +947,7 @@ static int file_sink(void *ctx, const unsigned char *buf, size_t n)
     c->since += n;
     if (c->since >= ((uint64_t)1 << 23)) {
         c->since = 0;
-        R_CheckUserInterrupt();
+        tick();
     }
     return 0;
 }
@@ -1582,6 +1602,7 @@ SEXP zuarchive_regular(SEXP paths)
 
 static const R_CallMethodDef call_methods[] = {
     {"zuarchive_regular", (DL_FUNC)&zuarchive_regular, 1},
+    {"zuarchive_test_tick", (DL_FUNC)&zuarchive_test_tick, 1},
     {"zuarchive_path_clean", (DL_FUNC)&zuarchive_path_clean, 2},
     {"zuarchive_zip_write", (DL_FUNC)&zuarchive_zip_write, 6},
     {"zuarchive_extract", (DL_FUNC)&zuarchive_extract, 8},

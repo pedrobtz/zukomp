@@ -439,3 +439,52 @@ test_that("every hostile tar archive is refused with its subclass, and extracts 
     }
   }
 })
+
+test_that("Compound File streams sharing sectors are refused as _malformed at open, as overlapping ZIP members are (#53)", {
+  # Two streams of 10200 bytes (regular sectors) and two of 100 (mini
+  # sectors), then pointed at one another's bytes. Each alias would read
+  # another stream's bytes (N aliases of S bytes give N x S of output),
+  # so the file is refused before any stream is read, from memory and
+  # from a path alike.
+  big <- as.raw(rep(1:255, 40))
+  x <- cfb_build(list(A = big, B = as.raw(rep(7, 10200)), m = as.raw(1:100), n = as.raw(101:200)))
+  at <- function(bytes, name) cfb_entry_at(bytes, name)
+  start <- function(bytes, name) cfb_le32(bytes, at(bytes, name) + 0x74)
+  # The unpatched file reads, so each patch below is what is refused.
+  z <- archive_open(x)
+  expect_identical(archive_read(z, "Root Entry/B"), as.raw(rep(7, 10200)))
+  cases <- list(
+    # B starts where A starts.
+    same_start = cfb_put32(x, at(x, "B") + 0x74, start(x, "A")),
+    # B joins A's chain five sectors in, and is short enough to end there.
+    joins = local({
+      y <- cfb_put32(x, at(x, "B") + 0x74, start(x, "A") + 5)
+      cfb_put32(y, at(y, "B") + 0x78, 4096)
+    }),
+    # n starts at m's mini sector.
+    mini = cfb_put32(x, at(x, "n") + 0x74, start(x, "m")),
+    # B starts in the directory's own chain.
+    directory = local({
+      y <- cfb_put32(x, at(x, "B") + 0x74, cfb_le32(x, 0x30))
+      cfb_put32(y, at(y, "B") + 0x78, 4096)
+    })
+  )
+  for (name in names(cases)) {
+    path <- withr::local_tempfile(fileext = ".cfb")
+    writeBin(cases[[name]], path)
+    for (src in list(cases[[name]], path)) {
+      expect_error(archive_list(archive_open(src)), class = "zuarchive_error_malformed", info = name)
+      expect_error(
+        archive_read(archive_open(src), "Root Entry/A"),
+        class = "zuarchive_error_malformed",
+        info = name
+      )
+    }
+    # The C interface refuses it at open too.
+    expect_identical(
+      capi(cases[[name]], mode = "list")$status,
+      "ZUAR_E_MALFORMED",
+      info = name
+    )
+  }
+})

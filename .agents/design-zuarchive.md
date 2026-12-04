@@ -742,6 +742,17 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   the file. A sector the bytes do not wholly hold is unreadable: a
   truncated last sector is not padded with zeros. A stream's child id
   is ignored.
+  *Decided 2026-12-04 (review, #53):* no two streams share a sector, as
+  no two ZIP members may overlap. At open, after the tree, every regular
+  sector is claimed by at most one of the directory's chain, the
+  mini-FAT's, the mini stream's and the chains of the streams of 4096
+  bytes or more, and every mini sector by at most one smaller stream; a
+  sector claimed twice is `_malformed`, so N streams aliasing S bytes
+  cannot hand over N x S (bounded until then only by `max_total`). A
+  stream's chain is followed here only as far as its size needs and
+  while it holds: one that leaves the file, loops or ends early is still
+  refused when that stream is read, so such a file lists as before. Each
+  sector is visited once, so the check costs no more than the file.
 - *Decided 2026-12-02 (Stage 5), the tar reader:* `src/core/zuar_tar.c`,
   zuarchive's own C following Go's `archive/tar` reader. A path and a
   raw vector go through one `read_at()`, as for Compound Files. At open,

@@ -6,7 +6,7 @@
 \alias{zuarchive-package}
 \title{zuarchive: Read and Write ZIP and Tar Archives, and Read Compound Files}
 \description{
-Reads and writes ZIP and tar archives, and reads Compound File Binary ('OLE2') files, member by member, from a path or from bytes held in memory. Every input is treated as hostile: entry counts, member sizes, total output and compression ratios are bounded by configurable limits, and member paths are sanitised so that extraction never writes outside its target directory. Writing is reproducible: the same inputs give the same bytes on every platform. A C interface lets other packages link the readers and writers directly.
+Reads and writes ZIP and tar archives, and reads Compound File Binary files (Object Linking and Embedding, OLE2), member by member, from a path or from bytes held in memory. Every input is treated as hostile: entry counts, member sizes, total output and compression ratios are bounded by configurable limits, and member paths are sanitised so that extraction never writes outside its target directory. Writing is reproducible: the same inputs give the same bytes on every platform. A C interface lets other packages link the readers and writers directly.
 }
 \seealso{
 Useful links:

@@ -68,8 +68,8 @@
 #'   members are included. A member is written under the UTF-8 bytes of
 #'   its name in every locale; off Windows, in a locale that is not UTF-8,
 #'   a path whose name is not ASCII is returned as a native string holding
-#'   those bytes, so that [file.exists()] and the rest of R's file
-#'   functions find the file.
+#'   those bytes, so that [file.exists()] and the other file functions
+#'   of R find the file.
 #'
 #' @section Conditions:
 #' Every refusal is an error of class `zuarchive_error` and a subclass.

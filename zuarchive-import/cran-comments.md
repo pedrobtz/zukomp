@@ -28,3 +28,11 @@ The package links miniz and the gzip, zstd and lz4 codecs statically from
 zukomp's `libzukomp.a` (`LinkingTo: zukomp`); zukomp is not loaded at run
 time and is not in `Imports`. The package installs its own static library,
 `lib${R_ARCH}/libzuarchive.a`, for packages that link its C interface.
+
+## Method References
+
+There are no published references describing the methods in this
+package. It implements published file formats: PKWARE's ZIP
+specification (APPNOTE.TXT), POSIX ustar and pax, and Microsoft's
+Compound File Binary format ([MS-CFB]), which the help pages cite where
+they apply.

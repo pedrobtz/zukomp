@@ -575,6 +575,24 @@ its workbooks.
   file name there is bytes, and in a locale that is not UTF-8 the file
   system's are the native ones, which is what R's own file functions
   pass. A C consumer passes UTF-8, which is the same in a UTF-8 locale.
+- *Decided 2026-12-04 (review, #49 and #51), member names in other
+  locales:* a member name (to write, to read, to select for extraction,
+  a link target) reaches C as UTF-8 through `as_utf8()` in `R/paths.R`,
+  never `enc2utf8()`, which in a locale that is not UTF-8 turns a byte it
+  cannot convert into the text `<c3>` and so stored or looked up another
+  name, silently. A string marked UTF-8 or latin1 is taken as marked; a
+  native one is converted from the locale's encoding, and where that
+  fails (the C locale's ASCII has no byte above 127) its bytes are taken
+  when they are well-formed UTF-8, as a file system holds such a name
+  (`utils::tar()` keeps them too); anything else is `_path`. Extraction
+  writes a member under the UTF-8 bytes of its name in every locale (so
+  an archive extracts to the same names everywhere), and in a locale
+  that is not UTF-8, off Windows, returns such a path as a native string
+  holding those bytes, which R's file functions pass on unchanged, so
+  `file.exists()` finds what was written; a UTF-8 string there would be
+  translated to the native encoding first and name another file, and
+  `"bytes"` is refused by `file.exists()`. The alternative, writing
+  native names, would refuse every non-ASCII member in the C locale.
 
 ## 6. Hostile input
 

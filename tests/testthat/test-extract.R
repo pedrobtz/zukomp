@@ -567,3 +567,94 @@ test_that("a status the R layer has no words for is still a zuarchive_error (#52
   expect_null(err[["kind"]])
   expect_error(abort_status(9999L), class = "zuarchive_error")
 })
+
+
+test_that("a native name with bytes above 127 keeps them in the C locale, written and looked up (#49)", {
+  skip_on_os("windows")
+  # Not enc2utf8()'s "<c3><a9>": the bytes of the name as the file system
+  # holds them. The oracle is the archive's bytes themselves, and a
+  # lookup by the same native string.
+  dir <- withr::local_tempdir()
+  src <- file.path(dir, "src")
+  dir.create(src)
+  name <- "caf\xc3\xa9.txt" # native, as list.files() returns it
+  writeBin(charToRaw("e\n"), file.path(src, name))
+  want <- c(charToRaw("caf"), as.raw(c(0xc3, 0xa9)), charToRaw(".txt"))
+  has <- function(hay, needle) {
+    n <- length(needle)
+    any(vapply(seq_len(length(hay) - n + 1L), function(i) identical(hay[i:(i + n - 1L)], needle), NA))
+  }
+  local({
+    withr::local_locale(c(LC_CTYPE = "C"))
+    for (fmt in c("zip", "tar")) {
+      out <- file.path(dir, paste0("o.", fmt))
+      files <- list.files(src, full.names = TRUE)
+      expect_identical(Encoding(basename(files)), "unknown")
+      archive_write(out, files, format = fmt)
+      bytes <- read_bytes(out)
+      expect_true(has(bytes, want), info = fmt)
+      expect_false(has(bytes, charToRaw("<c3>")), info = fmt)
+      z <- archive_open(out)
+      expect_identical(charToRaw(archive_list(z)$name), want, info = fmt)
+      # The same native string finds the member, by every route.
+      expect_identical(archive_read(z, name), charToRaw("e\n"), info = fmt)
+      got <- raw(0)
+      archive_stream(z, name, function(chunk) got <<- c(got, chunk))
+      expect_identical(got, charToRaw("e\n"), info = fmt)
+      ex <- file.path(dir, paste0("x", fmt))
+      written <- archive_extract(z, ex, members = name)
+      expect_identical(length(written), 1L, info = fmt)
+      expect_identical(list.files(ex), name, info = fmt)
+    }
+    # A native string that is not UTF-8 either has no UTF-8 form here:
+    # refused, never stored as other bytes.
+    expect_error(
+      archive_write(file.path(dir, "bad.zip"), list.files(src, full.names = TRUE), names = "caf\xe9"),
+      class = "zuarchive_error_path"
+    )
+    expect_false(file.exists(file.path(dir, "bad.zip")))
+    expect_error(archive_read(archive_open(file.path(dir, "o.zip")), "caf\xe9"), class = "zuarchive_error_path")
+  })
+})
+
+test_that("in a Latin-1 locale a native name is converted from Latin-1, and the extracted paths name the files (#49, #51)", {
+  skip_on_os("windows")
+  latin1 <- c("en_US.ISO8859-1", "en_US.ISO-8859-1", "en_US.iso88591", "de_DE.ISO8859-1")
+  ok <- latin1[vapply(latin1, function(l) {
+    old <- Sys.getlocale("LC_CTYPE")
+    on.exit(Sys.setlocale("LC_CTYPE", old))
+    nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", l)))
+  }, NA)]
+  skip_if(length(ok) == 0L, "no Latin-1 locale on this system")
+  dir <- withr::local_tempdir()
+  z <- zip_of(list("dir/caf\u00e9.txt" = charToRaw("e\n"), "plain.txt" = charToRaw("p\n")))
+  local({
+    withr::local_locale(c(LC_CTYPE = ok[[1]]))
+    # A Latin-1 native name: written as its UTF-8 form.
+    src <- file.path(dir, "f")
+    writeBin(charToRaw("x"), src)
+    out <- file.path(dir, "l.zip")
+    archive_write(out, src, names = "caf\xe9")
+    expect_identical(charToRaw(archive_list(archive_open(out))$name), as.raw(c(0x63, 0x61, 0x66, 0xc3, 0xa9)))
+    expect_identical(archive_read(archive_open(out), "caf\xe9"), charToRaw("x"))
+    # The extracted paths name the files R's own functions see (#51).
+    ex <- file.path(dir, "out")
+    r <- archive_extract(z, ex)
+    expect_true(all(file.exists(r)))
+    expect_identical(unname(sapply(r, function(p) rawToChar(read_bytes(p)))), c("e\n", "p\n"))
+  })
+  # On disk, the member's UTF-8 bytes, as in every other locale.
+  expect_true(file.exists(file.path(dir, "out", "dir", "caf\u00e9.txt")))
+})
+
+test_that("in the C locale the extracted paths name the files, without a warning (#51)", {
+  skip_on_os("windows")
+  dir <- withr::local_tempdir()
+  z <- zip_of(list("caf\u00e9.txt" = charToRaw("e\n"), "\u65e5/\u672c.txt" = charToRaw("j\n")))
+  local({
+    withr::local_locale(c(LC_CTYPE = "C"))
+    r <- archive_extract(z, file.path(dir, "out"))
+    expect_no_warning(expect_true(all(file.exists(r))))
+    expect_identical(read_bytes(r[[1]]), charToRaw("e\n"))
+  })
+})

@@ -359,7 +359,19 @@ member_key <- function(name, call = sys.call(-1L)) {
       call = call
     )
   }
-  charToRaw(enc2utf8(name))
+  utf8 <- as_utf8(name)
+  if (is.na(utf8) || !validUTF8(utf8)) {
+    zuarchive_abort(
+      "path",
+      sprintf(
+        "`name` %s has no UTF-8 form in this locale, so no member is named so.",
+        shown(name)
+      ),
+      member = name,
+      call = call
+    )
+  }
+  charToRaw(utf8)
 }
 
 as_text <- function(bytes, name, path, call) {

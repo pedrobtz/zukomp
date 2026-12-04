@@ -272,8 +272,8 @@ write_names <- function(names, n, format = "zip", call) {
   if (anyNA(names) || !all(nzchar(names))) {
     refuse("`names` must not hold NA or an empty string.")
   }
-  utf8 <- enc2utf8(names)
-  bad <- which(!validUTF8(utf8))
+  utf8 <- as_utf8(names)
+  bad <- which(is.na(utf8) | !validUTF8(utf8))
   if (length(bad) > 0L) {
     refuse(
       sprintf("Name %s is not valid in its encoding.", shown(names[[bad[[1L]]]])),

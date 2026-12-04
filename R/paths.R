@@ -87,32 +87,16 @@ clean_paths <- function(names, windows = .Platform$OS.type == "windows") {
 }
 
 # TRUE for each x that is the directory of a path in `paths`: "a" for "a/b"
-# and for "a/b/c". In byte order the paths that start with "x/" come straight
-# after "x/", so the first path after it decides. One sort, so a name 32767
-# directories deep costs what its bytes do; pasting every parent of it, as
-# this once did, was quadratic in its depth (158 s for one 65535-byte name).
+# and for "a/b/c", compared as UTF-8 bytes. zuarchive_parent_dirs() in
+# src/zuarchive.c sorts once, so a name 32767 directories deep costs what its
+# bytes do; pasting every parent of it, as this once did, was quadratic in
+# its depth (158 s for one 65535-byte name).
 is_parent_dir <- function(x, paths) {
-  if (length(x) == 0L || length(paths) == 0L) {
-    return(logical(length(x)))
-  }
-  # Compared as UTF-8 bytes, which is the order the argument above needs:
-  # the radix sort refuses an unmarked non-ASCII string, and startsWith()
-  # refuses bytes, so the prefix test is substr() and ==, which take bytes.
-  all <- enc2utf8(c(paste0(x, "/"), paths))
-  Encoding(all) <- "bytes"
-  n <- length(all)
-  is_path <- rep(c(FALSE, TRUE), c(length(x), length(paths)))
-  o <- order(all, method = "radix")
-  sorted <- all[o]
-  path <- is_path[o]
-  # The position of the first path after each position, n + 1 for none.
-  nxt <- rev(cummin(rev(ifelse(path, seq_len(n), n + 1L))))
-  after <- c(nxt[-1L], n + 1L)
-  hit <- !path & after <= n &
-    substr(sorted[pmin(after, n)], 1L, nchar(sorted, "bytes")) == sorted
-  out <- logical(n)
-  out[o] <- hit
-  out[seq_along(x)]
+  .Call(
+    C_zuarchive_parent_dirs,
+    enc2utf8(as.character(x)),
+    enc2utf8(as.character(paths))
+  )
 }
 
 # A name or path for a message, quoted and escaped.

@@ -720,6 +720,79 @@ SEXP zuarchive_zip_stream(SEXP handle, SEXP name, SEXP callback,
     return zip_run(&c, stream_body);
 }
 
+/* ---- Directory names (#54) --------------------------------------------
+ *
+ * For each of x (UTF-8 strings), TRUE when it is the directory of one of
+ * paths: some path starts with x followed by "/". Each x is sorted as if
+ * "/" were appended, with the paths, in byte order; the paths that start
+ * with "x/" then come straight after it, so the first path after it
+ * decides. qsort() and memcmp() cost what the bytes do whatever their
+ * shared prefix: R's radix sort of strings recurses once per shared byte
+ * and overflowed the C stack on a name 32767 directories deep. */
+typedef struct {
+    const char *p;
+    size_t n;
+    int x; /* 1 for an x, read with a "/" after its bytes */
+    R_xlen_t at;
+} pd_key;
+
+static int pd_byte(const pd_key *k, size_t i)
+{
+    if (i < k->n) return (unsigned char)k->p[i];
+    if (k->x && i == k->n) return '/';
+    return -1;
+}
+
+static int pd_cmp(const void *va, const void *vb)
+{
+    const pd_key *a = va, *b = vb;
+    size_t m = a->n < b->n ? a->n : b->n, i;
+    int c = m > 0 ? memcmp(a->p, b->p, m) : 0;
+    if (c != 0) return c < 0 ? -1 : 1;
+    for (i = m;; i++) {
+        int ca = pd_byte(a, i), cb = pd_byte(b, i);
+        if (ca != cb) return ca < cb ? -1 : 1;
+        if (ca < 0) break;
+    }
+    /* Equal: an x first, so a path equal to "x/" is found after it; then
+     * by position, so the order does not depend on qsort(). */
+    if (a->x != b->x) return a->x ? -1 : 1;
+    return a->at < b->at ? -1 : (a->at > b->at);
+}
+
+SEXP zuarchive_parent_dirs(SEXP x, SEXP paths)
+{
+    R_xlen_t nx = XLENGTH(x), np = XLENGTH(paths), n = 0, i, next;
+    pd_key *k;
+    SEXP out = PROTECT(Rf_allocVector(LGLSXP, nx));
+    int *o = LOGICAL(out);
+
+    for (i = 0; i < nx; i++) o[i] = 0;
+    k = (pd_key *)R_alloc((size_t)(nx + np) + 1, sizeof(pd_key));
+    for (i = 0; i < nx + np; i++) {
+        SEXP s = i < nx ? STRING_ELT(x, i) : STRING_ELT(paths, i - nx);
+        if (s == NA_STRING) continue;
+        k[n].p = CHAR(s);
+        k[n].n = (size_t)LENGTH(s);
+        k[n].x = i < nx;
+        k[n].at = i < nx ? i : i - nx;
+        n++;
+    }
+    if (n > 1) qsort(k, (size_t)n, sizeof(pd_key), pd_cmp);
+    next = -1; /* the first path after position i, -1 for none */
+    for (i = n - 1; i >= 0; i--) {
+        if (!k[i].x) {
+            next = i;
+            continue;
+        }
+        if (next >= 0 && k[next].n > k[i].n && k[next].p[k[i].n] == '/' &&
+            (k[i].n == 0 || memcmp(k[next].p, k[i].p, k[i].n) == 0))
+            o[k[i].at] = 1;
+    }
+    UNPROTECT(1);
+    return out;
+}
+
 /* ---- Member paths (roadmap Stage 3) ----------------------------------
  *
  * list(status, reason, path) for each of names, a list of raw vectors
@@ -1608,6 +1681,7 @@ SEXP zuarchive_regular(SEXP paths)
 
 static const R_CallMethodDef call_methods[] = {
     {"zuarchive_regular", (DL_FUNC)&zuarchive_regular, 1},
+    {"zuarchive_parent_dirs", (DL_FUNC)&zuarchive_parent_dirs, 2},
     {"zuarchive_test_tick", (DL_FUNC)&zuarchive_test_tick, 1},
     {"zuarchive_path_clean", (DL_FUNC)&zuarchive_path_clean, 2},
     {"zuarchive_zip_write", (DL_FUNC)&zuarchive_zip_write, 6},

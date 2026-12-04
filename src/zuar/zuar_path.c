@@ -21,6 +21,8 @@
  * -1 with errno set, as the call it stands for. */
 #if defined(_WIN32)
 #include <direct.h>
+#include <fcntl.h>
+#include <io.h>
 
 static int zuar_mkdir(const char *p)
 {
@@ -293,8 +295,53 @@ zuar_status zuar_fs_create(const char *path, FILE **out)
     }
     errno = 0;
 #if defined(_WIN32)
-    /* "x": C11's exclusive creation, which the UCRT supports. */
-    f = zuar_fopen(path, "wbx");
+    {
+        /* Not _wfopen(path, "wbx"): its exclusive creation follows a
+         * dangling symbolic link and creates the target, outside exdir.
+         * CREATE_NEW with FILE_FLAG_OPEN_REPARSE_POINT acts on the link
+         * itself, so any link, junction or file at path is EEXIST, as
+         * O_CREAT | O_EXCL is elsewhere (#47, #63). */
+        wchar_t *w = zuar_wide_path(path);
+        if (w != NULL) {
+            HANDLE h = CreateFileW(w, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                                   FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+            if (h == INVALID_HANDLE_VALUE) {
+                DWORD le = GetLastError();
+                if (le == ERROR_FILE_EXISTS || le == ERROR_ALREADY_EXISTS) {
+                    errno = EEXIST;
+                } else if (le == ERROR_ACCESS_DENIED &&
+                           GetFileAttributesW(w) != INVALID_FILE_ATTRIBUTES) {
+                    /* A directory, or a link to one, holds the name. */
+                    errno = EEXIST;
+                } else if (le == ERROR_NOT_ENOUGH_MEMORY || le == ERROR_OUTOFMEMORY) {
+                    errno = ENOMEM;
+                } else if (le == ERROR_PATH_NOT_FOUND || le == ERROR_FILE_NOT_FOUND) {
+                    errno = ENOENT;
+                } else {
+                    errno = EACCES;
+                }
+            } else {
+                int fd = _open_osfhandle((intptr_t)h, _O_WRONLY | _O_BINARY);
+                if (fd < 0) {
+                    e = errno;
+                    CloseHandle(h);
+                    DeleteFileW(w);
+                    errno = e;
+                } else {
+                    f = _fdopen(fd, "wb");
+                    if (f == NULL) {
+                        e = errno;
+                        _close(fd);
+                        DeleteFileW(w);
+                        errno = e;
+                    }
+                }
+            }
+            e = errno;
+            free(w);
+            errno = e;
+        }
+    }
 #else
     {
         /* O_EXCL with O_CREAT also refuses a symbolic link, dangling or

@@ -25,6 +25,15 @@
  * archives may be used on distinct threads at once; one archive must be
  * used by one thread at a time.
  *
+ * Re-entry. A sink (zuar_archive_stream()) must not call back into the
+ * archive it is being fed from: while the call that feeds it runs,
+ * zuar_archive_read(), _stream(), _cfb_stream(), _member_open() and
+ * zuar_member_read() of a member of that archive return ZUAR_E_BUSY and
+ * do nothing; zuar_archive_close() sets the caller's pointer to NULL at
+ * once and frees the archive when that call returns. The other functions
+ * only look at what open read and may be called. (Each reader streams
+ * through buffers of its own, which a nested call would overwrite.)
+ *
  * Copyright (c) 2026 zuarchive authors. MIT licensed; see LICENSE.
  */
 #ifndef ZUARCHIVE_H
@@ -72,7 +81,9 @@ typedef enum {
     ZUAR_E_EXISTS = 22,     /* the extraction target exists already */
     ZUAR_E_UNWRITABLE = 23, /* a member the ZIP writer cannot represent */
     ZUAR_E_COMPRESSED = 24, /* bzip2, xz or compress around a tar: not read */
-    ZUAR_E_PRIVILEGE = 25   /* a symbolic link the process may not create */
+    ZUAR_E_PRIVILEGE = 25,  /* a symbolic link the process may not create */
+    ZUAR_E_BUSY = 26        /* the archive is in a call that has not
+                               returned: a sink called back into it */
 } zuar_status;
 
 /* What the bytes are. ZUAR_FORMAT_NONE asks the open functions to detect
@@ -218,8 +229,11 @@ zuar_status zuar_archive_read(zuar_archive *a, size_t index,
    after its last byte, so on ZUAR_E_CRC the sink has seen every byte; a
    Compound File stream's chain is checked before its first byte, so on
    ZUAR_E_MALFORMED it has seen none. ZUAR_E_ARG for sink NULL or index
-   past the end. A sink that leaves by longjmp leaves the archive for
-   zuar_archive_close() only. */
+   past the end. A sink that leaves by longjmp leaves the archive busy for
+   good: every later call but zuar_archive_close() is ZUAR_E_BUSY, and
+   that close cannot tell the jump from a close called inside a sink, so
+   it does not free the archive. Return from a sink with a nonzero value to
+   stop the stream instead. */
 zuar_status zuar_archive_stream(zuar_archive *a, size_t index, size_t chunk,
                                 zuar_sink sink, void *ctx,
                                 uint64_t *delivered);

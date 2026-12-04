@@ -278,7 +278,8 @@ SEXP zuarchive_codes(void)
         "ZUAR_PATH_ABSOLUTE", "ZUAR_PATH_COLON", "ZUAR_PATH_DOTDOT",
         "ZUAR_PATH_RESERVED", "ZUAR_PATH_TRAILING", "ZUAR_PATH_OUTSIDE",
         "ZUAR_E_COMPRESSED", "ZUAR_E_PRIVILEGE", "ZUAR_TYPE_HARDLINK",
-        "ZUAR_TYPE_OTHER",  "ZUAR_TAR_NAME_MAX", "ZUAR_TAR_BLOCK"};
+        "ZUAR_TYPE_OTHER",  "ZUAR_TAR_NAME_MAX", "ZUAR_TAR_BLOCK",
+        "ZUAR_E_BUSY"};
     static const int values[] = {
         ZUAR_OK,          ZUAR_E_ARG,       ZUAR_E_OPEN,
         ZUAR_E_READ,      ZUAR_E_NOMEM,     ZUAR_E_CHANGED,
@@ -296,7 +297,8 @@ SEXP zuarchive_codes(void)
         ZUAR_PATH_ABSOLUTE, ZUAR_PATH_COLON, ZUAR_PATH_DOTDOT,
         ZUAR_PATH_RESERVED, ZUAR_PATH_TRAILING, ZUAR_PATH_OUTSIDE,
         ZUAR_E_COMPRESSED, ZUAR_E_PRIVILEGE, ZUAR_TYPE_HARDLINK,
-        ZUAR_TYPE_OTHER,  (int)ZUAR_TAR_NAME_MAX, (int)ZUAR_TAR_BLOCK};
+        ZUAR_TYPE_OTHER,  (int)ZUAR_TAR_NAME_MAX, (int)ZUAR_TAR_BLOCK,
+        ZUAR_E_BUSY};
     const int n = (int)(sizeof values / sizeof values[0]);
     SEXP out = PROTECT(Rf_allocVector(INTSXP, n));
     SEXP nm = PROTECT(Rf_allocVector(STRSXP, n));

@@ -41,6 +41,8 @@ static int checks = 0;
 #define ZIP_ZSTD FIXTURES "codecs/zstd.zip" /* text.txt 8100, random.bin */
 #define ZIP_ZSTD_STORED FIXTURES "codecs/zstd-stored.zip" /* the same */
 #define TAR_GZ FIXTURES "codecs/gnu.tar.gz" /* tree/data.bin 1500 */
+#define CFB_BIG "Root Entry/WordDocument" /* 10000 bytes, in CFB_V3 */
+#define CFB_OTHER "Root Entry/ObjectPool/_1234/Contents" /* 5000 */
 
 static const char HELLO_ZIP[] = "zuarchive fixture\n";
 
@@ -118,7 +120,7 @@ static void test_table(void)
 static void test_status_strings(void)
 {
     int i, j;
-    for (i = 0; i <= ZUAR_E_PRIVILEGE; i++) {
+    for (i = 0; i <= ZUAR_E_BUSY; i++) {
         const char *s = zuar_status_string((zuar_status)i);
         CHECK(s != NULL && s[0] != '\0');
         CHECK(strcmp(s, "unknown status") != 0);
@@ -126,7 +128,7 @@ static void test_status_strings(void)
             CHECK(strcmp(s, zuar_status_string((zuar_status)j)) != 0);
         }
     }
-    CHECK(strcmp(zuar_status_string((zuar_status)(ZUAR_E_PRIVILEGE + 1)),
+    CHECK(strcmp(zuar_status_string((zuar_status)(ZUAR_E_BUSY + 1)),
                  "unknown status") == 0);
     CHECK(strcmp(zuar_status_string((zuar_status)-1), "unknown status") == 0);
 }
@@ -326,6 +328,166 @@ static void test_lifecycle(void)
     (void)alias;
     zuar_archive_free_bytes(NULL);
     free(zip);
+}
+
+/* ---- a sink that calls back into the archive it is fed from (#48) ----
+ *
+ * Each reader keeps per-reader scratch (ZIP's push member and chunk, tar's
+ * chunk, the Compound File reader's sector buffer and chain) that a stream
+ * uses across sink calls, so a sink that called back into the same
+ * archive freed or overwrote it under the outer call: a use after free
+ * under ASan, or a Compound File stream returning ZUAR_OK with the wrong
+ * bytes. Every such call is now ZUAR_E_BUSY, and a close from the sink is
+ * put off until the outer call returns. The oracle: the documented status
+ * for each inner call, and the outer stream's bytes equal to a plain read
+ * of the same member; run under ASan (platform.sh) for the rest. */
+typedef struct {
+    zuar_archive **pa;
+    size_t other;  /* a member for the inner call */
+    zuar_member *m; /* a member opened before the stream */
+    int mode;
+    int calls;
+    zuar_status inner, inner2;
+    unsigned char *buf;
+    size_t len, cap;
+} reenter;
+
+static int reenter_sink(void *ctx, const unsigned char *buf, size_t n)
+{
+    reenter *r = (reenter *)ctx;
+    zuar_archive *a = *r->pa;
+
+    if (r->calls++ == 0) {
+        unsigned char *out = NULL, piece[16];
+        size_t len = 0, got = 7;
+        zuar_member *m = NULL;
+        collect c;
+        memset(&c, 0, sizeof c);
+        switch (r->mode) {
+        case 0:
+            r->inner = zuar_archive_read(a, r->other, &out, &len);
+            r->inner2 = out == NULL && len == 0 ? ZUAR_OK : ZUAR_E_ARG;
+            break;
+        case 1:
+            r->inner = zuar_archive_stream(a, r->other, 0, collect_sink, &c,
+                                           NULL);
+            r->inner2 = c.calls == 0 ? ZUAR_OK : ZUAR_E_ARG;
+            break;
+        case 2:
+            r->inner = zuar_archive_member_open(a, r->other, &m);
+            r->inner2 = m == NULL ? ZUAR_OK : ZUAR_E_ARG;
+            zuar_member_close(&m);
+            break;
+        case 3:
+            r->inner = zuar_member_read(r->m, piece, sizeof piece, &got);
+            r->inner2 = got == 0 ? ZUAR_OK : ZUAR_E_ARG;
+            break;
+        case 4:
+            r->inner = zuar_archive_cfb_stream(a, "x", 1, &out, &len);
+            r->inner2 = out == NULL ? ZUAR_OK : ZUAR_E_ARG;
+            break;
+        default:
+            /* Close: the caller's pointer is NULL at once, the archive
+             * freed once the outer call returns. */
+            zuar_archive_close(r->pa);
+            r->inner = *r->pa == NULL ? ZUAR_E_BUSY : ZUAR_E_ARG;
+            r->inner2 = ZUAR_OK;
+            break;
+        }
+        zuar_archive_free_bytes(out);
+    }
+    if (n > r->cap - r->len) {
+        size_t cap = r->cap ? r->cap * 2 : 4096;
+        unsigned char *p;
+        while (n > cap - r->len) {
+            cap *= 2;
+        }
+        p = realloc(r->buf, cap);
+        if (p == NULL) {
+            return 1;
+        }
+        r->buf = p;
+        r->cap = cap;
+    }
+    memcpy(r->buf + r->len, buf, n);
+    r->len += n;
+    return 0;
+}
+
+static void reenter_one(const char *path, int from_mem, const char *name,
+                        const char *other)
+{
+    size_t fn = 0, index = 0, other_index = 0, want_len = 0;
+    unsigned char *file = from_mem ? slurp(path, &fn) : NULL;
+    unsigned char *want = NULL;
+    zuar_archive *a = NULL;
+
+    for (int mode = 0; mode <= 5; mode++) {
+        reenter r;
+        zuar_status st;
+        memset(&r, 0, sizeof r);
+        a = NULL;
+        st = from_mem ? zuar_archive_open_mem(&a, file, fn, ZUAR_FORMAT_NONE,
+                                              NULL)
+                      : zuar_archive_open_path(&a, path, ZUAR_FORMAT_NONE,
+                                               NULL);
+        CHECK(st == ZUAR_OK);
+        if (st != ZUAR_OK) {
+            break;
+        }
+        CHECK(zuar_archive_find(a, name, strlen(name), &index) == ZUAR_OK);
+        CHECK(zuar_archive_find(a, other, strlen(other), &other_index) ==
+              ZUAR_OK);
+        if (want == NULL) {
+            CHECK(zuar_archive_read(a, index, &want, &want_len) == ZUAR_OK);
+            CHECK(want_len > 1000);
+        }
+        r.pa = &a;
+        r.other = other_index;
+        r.mode = mode;
+        if (mode == 3) {
+            CHECK(zuar_archive_member_open(a, other_index, &r.m) == ZUAR_OK);
+        }
+        st = zuar_archive_stream(a, index, 1000, reenter_sink, &r, NULL);
+        CHECK(st == ZUAR_OK);
+        CHECK(r.inner == ZUAR_E_BUSY);
+        CHECK(r.inner2 == ZUAR_OK);
+        CHECK(r.len == want_len && memcmp(r.buf, want, want_len) == 0);
+        if (mode == 3) {
+            /* Once the stream has returned, the member reads again. */
+            unsigned char piece[16];
+            size_t got = 0;
+            CHECK(zuar_member_read(r.m, piece, sizeof piece, &got) ==
+                  ZUAR_OK);
+            CHECK(got > 0);
+            zuar_member_close(&r.m);
+        }
+        if (mode == 5) {
+            CHECK(a == NULL);
+            check_closed(a);
+        } else {
+            /* Not busy once the outer call has returned. */
+            unsigned char *out = NULL;
+            size_t len = 0;
+            CHECK(zuar_archive_read(a, other_index, &out, &len) == ZUAR_OK);
+            zuar_archive_free_bytes(out);
+        }
+        zuar_archive_close(&a);
+        free(r.buf);
+    }
+    zuar_archive_free_bytes(want);
+    free(file);
+}
+
+static void test_reentry(void)
+{
+    for (int mem = 0; mem <= 1; mem++) {
+        reenter_one(ZIP_WINDOW, mem, "window.txt", "window.txt");
+        reenter_one(ZIP_ZSTD, mem, "text.txt", "random.bin");
+        reenter_one(TAR_GZ, mem, "tree/data.bin", "tree/hard.txt");
+        reenter_one(CFB_V3, mem, CFB_BIG, CFB_OTHER);
+    }
+    CHECK(strcmp(zuar_status_string(ZUAR_E_BUSY), "unknown status") != 0);
 }
 
 static void test_argument_refusals(void)
@@ -802,6 +964,7 @@ int main(void)
     test_formats();
     test_pull();
     test_utf8_paths();
+    test_reentry();
     printf("zuar_capi_test: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

@@ -482,6 +482,21 @@ name, read whole, read by chunk, close; plus `cfb_stream()`.
   names exactly.
 - Threads: no function calls R, prints, aborts or jumps; one archive per
   thread at a time.
+- *Decided 2026-12-04 (review, #48), re-entry:* a sink must not call
+  back into the archive feeding it, since each reader streams through
+  buffers of its own (a nested call freed or overwrote them: a use after
+  free, or a Compound File stream returning the wrong bytes with
+  `ZUAR_OK`). While a stream runs, `_read()`, `_stream()`,
+  `_cfb_stream()`, `_member_open()` and `zuar_member_read()` on that
+  archive return `ZUAR_E_BUSY` (status 26, appended to the enum, no ABI
+  bump) and do nothing; `zuar_archive_close()` sets the caller's pointer
+  to `NULL` and frees the archive when the stream returns. Refusing was
+  chosen over per-call buffers because a close from a sink would still
+  free the reader under the stream. The cost: a sink that leaves by
+  `longjmp` leaves the archive busy, and its close cannot tell that from
+  a close inside a sink, so the archive is not freed; nothing in the
+  package or zuxlsx jumps out of a sink, and the header says to stop a
+  stream by returning nonzero.
 
 *Decided 2026-12-03 (Stage 8, maintainer), a pull reader:* zuxlsx's
 xlsxio suspends Expat after each row and pulls the next bytes of a member

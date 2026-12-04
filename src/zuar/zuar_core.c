@@ -1,3 +1,10 @@
+#if !defined(_WIN32)
+/* pread() and fileno() for zuar_fs.h's zuar_read_at(), with a 64-bit
+ * off_t on 32-bit Linux. */
+#define _FILE_OFFSET_BITS 64
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 /* See zuar_core.h. No R headers: this file builds into ctest/ as it is. */
 #include "zuar_core.h"
 #include "zuar_codec.h"

@@ -1,3 +1,10 @@
+#if !defined(_WIN32)
+/* pread() and fileno() for zuar_fs.h's zuar_read_at(), with a 64-bit
+ * off_t on 32-bit Linux. */
+#define _FILE_OFFSET_BITS 64
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 /* See zuar_tarw.h. No R headers. The header layout is POSIX.1-2017's
  * "ustar Interchange Format" and "pax Interchange Format" (pax extended
  * header records "%d %s=%s\n"). */

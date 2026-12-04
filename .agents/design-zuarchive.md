@@ -663,6 +663,11 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   is `_limit`. Conditions are raised by one internal helper,
   `zuarchive_abort()`, in base R (D5: no cli or rlang); C returns
   status codes.
+  *Decided 2026-12-04 (review, #52):* a status the R layer has no words
+  for (the core's `ZUAR_E_ARG`, a code it does not know) is a bug in
+  zuarchive, and is raised as `zuarchive_error` with no subclass saying
+  so, not a bare `stop()`, so a caller's handler sees every refusal; out
+  of memory stays R's own error.
 - *Decided 2026-12-02 (Stage 2), the ZIP reader:* miniz (from
   `libzukomp.a`) finds and walks the central directory, ZIP64 included;
   zuarchive's `src/core/zuar_zip.c` does the rest. A path and a raw

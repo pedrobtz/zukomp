@@ -137,9 +137,16 @@ test_that("every native error status maps to its condition", {
   expect_error(abort_status(codes[["ZUAR_E_CHANGED"]], "p"), class = "zuarchive_error_format")
   err <- tryCatch(abort_status(codes[["ZUAR_E_CLOSED"]]), error = identity)
   expect_identical(class(err), c("zuarchive_error", "error", "condition"))
-  for (status in c(codes[["ZUAR_E_ARG"]], codes[["ZUAR_E_NOMEM"]], 999L)) {
+  # Out of memory is R's own error, no zuarchive_error.
+  err <- tryCatch(abort_status(codes[["ZUAR_E_NOMEM"]]), error = identity)
+  expect_false(inherits(err, "zuarchive_error"))
+  # A status the R layer has no words for (the core's ZUAR_E_ARG, or a
+  # code it does not know) is a bug, but still a zuarchive_error with no
+  # subclass, so a caller's handler sees it (#52).
+  for (status in c(codes[["ZUAR_E_ARG"]], codes[["ZUAR_E_BUSY"]], 999L)) {
     err <- tryCatch(abort_status(status), error = identity)
-    expect_false(inherits(err, "zuarchive_error"))
+    expect_identical(class(err), c("zuarchive_error", "error", "condition"))
+    expect_match(conditionMessage(err), "bug in zuarchive", fixed = TRUE)
   }
 })
 

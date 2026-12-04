@@ -704,15 +704,18 @@ test_that("an extraction interrupted mid-file removes the partial file and keeps
   # The output file's interrupt check runs every 8 MiB. The test seam makes
   # the first one raise, which leaves the .Call by the longjmp an
   # interrupt takes: extract_cleanup() must close and remove big.bin.
+  # The archive comes from archive_write() (whose bytes test-zip-write.R
+  # holds to unzip and bsdtar), not zip_of(): its CRC loop in R over 9 MiB
+  # took over 12 minutes under gctorture.
   withr::local_seed(59)
   big <- as.raw(sample.int(256L, 9 * 2^20, replace = TRUE) - 1L)
-  bytes <- zip_of(list(
-    "a.txt" = charToRaw("first"),
-    "big.bin" = big,
-    "c.txt" = charToRaw("after")
-  ))
+  src <- withr::local_tempdir()
+  writeBin(charToRaw("first"), file.path(src, "a.txt"))
+  writeBin(big, file.path(src, "big.bin"))
+  writeBin(charToRaw("after"), file.path(src, "c.txt"))
   path <- withr::local_tempfile(fileext = ".zip")
-  writeBin(bytes, path)
+  archive_write(path, file.path(src, c("a.txt", "big.bin", "c.txt")), compression = "stored")
+  bytes <- read_bytes(path)
   for (x in list(bytes, path)) {
     exdir <- withr::local_tempdir()
     withr::defer(.Call(zuarchive:::C_zuarchive_test_tick, 0L))

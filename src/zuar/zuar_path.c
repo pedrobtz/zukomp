@@ -36,19 +36,21 @@ static int zuar_mkdir(const char *p)
     return r;
 }
 
-/* 1 when p is a directory, 0 when it is something else or nothing. No
- * lstat() on Windows: a junction or directory link is followed. */
+/* 1 when p is a directory, 0 when it is something else or nothing. As
+ * lstat() does elsewhere, a link is not a directory here: a symbolic
+ * link, a junction or any other reparse point is refused, so extraction
+ * never writes through one (#47). */
 static int zuar_is_dir(const char *p)
 {
-    struct _stat64 sb;
     wchar_t *w = zuar_wide_path(p);
-    int r;
+    DWORD a;
     if (w == NULL) {
         return 0;
     }
-    r = _wstat64(w, &sb) == 0 && (sb.st_mode & _S_IFMT) == _S_IFDIR;
+    a = GetFileAttributesW(w);
     free(w);
-    return r;
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+           (a & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
 }
 
 int zuar_fs_remove(const char *path)

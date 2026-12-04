@@ -91,8 +91,10 @@ char *zuar_path_join(const char *root, const char *rel, size_t len);
  * component at a time: all of them when last is 1, all but the last
  * component when it is 0 (the directories a file needs). A component that
  * exists already must be a directory, not a symbolic link to one
- * (ZUAR_E_EXISTS otherwise): it is checked with lstat(), so a link planted
- * on the way cannot redirect the extraction. */
+ * (ZUAR_E_EXISTS otherwise): it is checked with lstat(), and on Windows
+ * with GetFileAttributesW() refusing any reparse point (a symbolic link or
+ * a junction), so a link planted on the way cannot redirect the
+ * extraction. */
 zuar_status zuar_fs_mkdirs(const char *root, const char *rel, size_t len,
                            int last);
 

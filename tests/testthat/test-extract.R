@@ -196,12 +196,18 @@ test_that("nothing is overwritten: an existing file, and a link in the way, are 
   expect_identical(err$written, character(0))
   expect_identical(read_bytes(file.path(exdir, "a.txt")), charToRaw("old"))
 
-  skip_on_os("windows")
   # A symbolic link among the directories, pointing out of exdir: not
-  # followed, so nothing lands where it points.
+  # followed, so nothing lands where it points. On Windows a junction
+  # stands in where the process may not make a symbolic link (#47).
   outside <- withr::local_tempdir()
   exdir <- withr::local_tempdir()
-  file.symlink(outside, file.path(exdir, "d"))
+  link <- file.path(exdir, "d")
+  remove_links_on_exit(link)
+  made <- suppressWarnings(file.symlink(outside, link))
+  if (!made && .Platform$OS.type == "windows") {
+    made <- Sys.junction(outside, link)
+  }
+  expect_true(made)
   err <- expect_error(
     archive_extract(bytes, exdir, members = "d/b.txt"),
     class = "zuarchive_error_path"
@@ -209,10 +215,45 @@ test_that("nothing is overwritten: an existing file, and a link in the way, are 
   expect_identical(err$member, "d/b.txt")
   expect_identical(tree(outside), character(0))
   # A link where the file goes.
+  skip_if_not(can_symlink(), "this process cannot make symbolic links")
   exdir <- withr::local_tempdir()
   file.symlink(file.path(outside, "target"), file.path(exdir, "a.txt"))
   expect_error(archive_extract(bytes, exdir, members = "a.txt"), class = "zuarchive_error_path")
   expect_identical(tree(outside), character(0))
+})
+
+test_that("links meeting through a folded name never put a file outside exdir (#47)", {
+  # a/b/c/x is a link to a/y, legal. A/B/C/X/l2 is judged by its letters:
+  # four down, four up, so inside. Where the file system folds case,
+  # A/B/C/X is the link x, and ../../../../t from a/y is two levels above
+  # exdir. The link must be refused there, and is harmless elsewhere.
+  skip_if_not(can_symlink(), "this process cannot make symbolic links")
+  bytes <- tar_build(
+    tar_entry("a/", type = "5"),
+    tar_entry("a/b/", type = "5"),
+    tar_entry("a/b/c/", type = "5"),
+    tar_entry("a/y/", type = "5"),
+    tar_entry("a/b/c/x", type = "2", link = "../../y"),
+    tar_entry("A/B/C/X/l2", type = "2", link = "../../../../t"),
+    tar_entry("A/B/C/X/L2/evil", charToRaw("escaped"))
+  )
+  parent <- withr::local_tempdir()
+  dir.create(file.path(parent, "t"))
+  exdir <- file.path(parent, "w", "out")
+  remove_links_on_exit(file.path(exdir, c("a/b/c/x", "A/B/C/X/l2")))
+  got <- tryCatch(archive_extract(bytes, exdir, links = TRUE), error = identity)
+  if (inherits(got, "error")) {
+    expect_s3_class(got, "zuarchive_error_path")
+  }
+  expect_identical(tree(file.path(parent, "t")), character(0))
+  outside <- setdiff(
+    list.files(parent, recursive = TRUE, all.files = TRUE, include.dirs = TRUE),
+    c("t", "w", "w/out")
+  )
+  expect_true(all(startsWith(outside, "w/out/")), info = paste(outside, collapse = " "))
+  if (case_insensitive(parent)) {
+    expect_s3_class(got, "zuarchive_error_path")
+  }
 })
 
 test_that("two names one file system folds together are refused, not overwritten", {

@@ -675,6 +675,14 @@ Every reader treats its input as hostile, as `cfb.c` and `zukomp` do:
   checked with `lstat()`: a link or file in the way is `_path`. On a
   case-insensitive file system two names differing in case are caught by
   the exclusive create of the second.
+  *Decided 2026-12-04 (review, #47):* Windows has no `lstat()`, and
+  `_wstat64()` follows links, so there a component is a directory only
+  when `GetFileAttributesW()` says so without
+  `FILE_ATTRIBUTE_REPARSE_POINT`: a symbolic link or junction among the
+  directories is `_path`, as on POSIX. This is also what stops a tar's
+  links meeting on a case-folding file system (`a/b/c/x -> ../../y`, then
+  `A/B/C/X/l2`): the folded `X` is the link, refused before anything is
+  written through it, so R's byte comparisons need no case folding.
 - **Conditions:** `zuarchive_error` with subclasses `_format`,
   `_malformed`, `_encrypted`, `_limit`, `_path`, `_crc`, `_not_found`,
   matching the vocabulary `anydoc` exposes, so a document converter can

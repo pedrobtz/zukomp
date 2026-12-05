@@ -1,5 +1,6 @@
 ^LICENSE\.md$
 ^\.agents$
+^\.git$
 ^vignettes/articles$
 ^CLAUDE\.md$
 ^\.claude$

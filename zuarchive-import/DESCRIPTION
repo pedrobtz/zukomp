@@ -1,6 +1,6 @@
 Package: zuarchive
 Title: Read and Write ZIP and Tar Archives, and Read Compound Files
-Version: 0.1.0
+Version: 0.0.0.9000
 Authors@R:
     c(person("Pedro", "Baltazar", , "pedrobtz@gmail.com", role = c("aut", "cre", "cph")),
       person("The Go Authors", role = "cph",

@@ -4,6 +4,12 @@ Minimised inputs that once caused a finding. Never pruned, replayed by
 `fuzz/replay.sh`, and each one has a matching testthat test — a fuzz
 finding without a regression test is a finding that can come back.
 
+The `boundaries-*` inputs choose their codec with byte 2. When
+`fuzz_stream_boundaries` went from seven codecs to nine (#189, `% 7` to
+`% 9`), that byte was rewritten in the three whose value had changed
+meaning (38 and 10 became 12), so each still asks for zstd with
+`ZU_FINISH` on the call with the final bytes, as it was found.
+
 | input | finding |
 |---|---|
 | `empty-input-null-pointer-arith` | A zero-length input buffer has a NULL pointer with a zero size, which is legal. `buf->src + buf->src_pos` on it is arithmetic on a null pointer: undefined in C, flagged by UBSan, and reachable from `komp_decompress(raw(0), "deflate-raw")`. Fixed in `codec_deflate.c` by `zu_int_cat()`/`zu_int_at()`, and by never handing miniz a NULL `next_in` — `tinfl` computes `pIn_buf_next + *pIn_buf_size` unguarded. |

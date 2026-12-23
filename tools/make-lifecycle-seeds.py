@@ -16,9 +16,11 @@ import sys
 OUT = os.path.join(os.path.dirname(__file__), "..", "fuzz", "corpus",
                    "lifecycle")
 
+# lc_codecs[] in fuzz_lifecycle.c, in its order: the Snappy pair is last
+# (#189), so the first seven keep the index they were written with.
 CODECS = ["identity", "deflate-raw", "zlib", "gzip", "zstd", "lz4-frame",
-          "lz4-block"]
-CAN_FLUSH = {c: c != "lz4-block" for c in CODECS}
+          "lz4-block", "snappy-frame", "snappy-raw"]
+CAN_FLUSH = {c: c not in ("lz4-block", "snappy-raw") for c in CODECS}
 
 REJECT, CONCAT, SMALL_MAX, CORRUPT, JUNK, EXPECTED, OWN, X16 = (
     0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80)
@@ -87,7 +89,7 @@ def seeds():
              op(FINISH, 255)],
             [op(RUN, 9, room=1), op(RUN, 40, room=5), op(FINISH, 255)])
     for c in CODECS:
-        if c in ("identity", "lz4-block"):
+        if c in ("identity", "lz4-block", "snappy-frame", "snappy-raw"):
             continue   # no end of their own before ZU_FINISH
         # Rule 4: the stream ends under ZU_RUN, one byte at a time, so the
         # junk arrives in a later call than the end, and is a failure.

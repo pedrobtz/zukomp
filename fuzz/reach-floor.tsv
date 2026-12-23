@@ -2,7 +2,10 @@
 # and in total, a little under what was measured. Raise a floor in the change
 # that adds the seeds or harness; never lower one without saying why there.
 # codec_snappy.c measured 2026-12-02 (macOS, Apple clang, whole corpus with
-# the snappy-raw and snappy-frame decode targets of #173): 76.8.
+# the snappy-raw and snappy-frame decode targets of #173): 76.8. Measured
+# again 2026-12-23 (same setup) once fuzz_stream_boundaries and
+# fuzz_lifecycle drive both Snappy codecs (#189): 77.1 before, 87.8 after,
+# with reset and clear reached for the first time.
 # Measured 2026-11-10 on macOS (Apple clang), whole corpus, after #98 added
 # fuzz_lifecycle and its op-sequence seeds:
 #   codec_deflate 82.1, codec_identity 84.1, codec_lz4 78.8, codec_zstd 73.0,
@@ -13,7 +16,7 @@
 src/codec_deflate.c	79
 src/codec_identity.c	81
 src/codec_lz4.c	75
-src/codec_snappy.c	74
+src/codec_snappy.c	85
 src/codec_zstd.c	70
 src/zu_buf.c	62
 src/zu_frames.c	66

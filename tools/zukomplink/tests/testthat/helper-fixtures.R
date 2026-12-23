@@ -31,6 +31,23 @@ fixture_manifest <- function() {
   m
 }
 
+# The hand-built DEFLATE corpus (tools/make-malformed.R in zukomp, with
+# provenance and an RFC 1951 verdict per vector in its MANIFEST.tsv). Read
+# with colClasses = "character": output_hex is all digits for some rows.
+malformed_manifest <- function() {
+  dir <- file.path(fixture_dir(), "malformed")
+  m <- utils::read.delim(file.path(dir, "MANIFEST.tsv"),
+                         colClasses = "character")
+  m$path <- file.path(dir, paste0(m$case, ".bin"))
+  m
+}
+
+hex_to_raw <- function(hex) {
+  if (!nzchar(hex)) return(raw(0))
+  as.raw(strtoi(substring(hex, seq(1, nchar(hex), 2), seq(2, nchar(hex), 2)),
+                16L))
+}
+
 read_bytes <- function(path) {
   readBin(path, "raw", file.size(path))
 }

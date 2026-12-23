@@ -31,6 +31,9 @@
   stays 1. The archive grows from about 0.3 MB to 4.3 MB (1.1 MB without
   debug information; macOS x86_64, `-O2 -g`); `zukomp.so` grows by 9 KB.
 
+* A package linking `libzukomp.a` must not link its own miniz too, which
+  would silently replace the archive's in its DEFLATE codecs (#187).
+
 ## The ZIP writer in `libzukomp.a`
 
 * For packages linking the static library: `libzukomp.a` now carries

@@ -68,6 +68,43 @@ test_that("snappy-raw refuses Google's malformed inputs through the static table
   }
 })
 
+test_that("the archive's DEFLATE codecs run the archive's patched miniz (#187)", {
+  # miniz keeps its names in libzukomp.a (design decision 36), so a consumer
+  # that links a second miniz beside the archive silently binds the archive's
+  # deflate-raw, zlib and gzip to it. These vectors tell the two apart: each
+  # is refused only because of a patch zukomp carries -- 0002 (a match
+  # reaching before the output), 0004 (no end-of-block code), 0006
+  # (reserved codes) -- and upstream tinfl decodes it. Each case has its
+  # control, decoded to its declared bytes, so a refusal is the vector's
+  # own and not one the static table makes of everything.
+  m <- malformed_manifest()
+  patched <- c("raw-distance-too-far", "raw-distance-far-window",
+               "raw-missing-end-of-block", "raw-fixed-symbol-286",
+               "raw-fixed-symbol-287", "raw-dist-single-unused-code")
+  expect_true(all(patched %in% m$case))
+  for (i in seq_len(nrow(m))) {
+    row <- m[i, ]
+    bytes <- read_bytes(row$path)
+    # One shot, then one byte per call into 7-byte windows. max_output is
+    # the backstop for a decoder that never ends (0004), and the buffer is
+    # larger than it, so such a decoder meets the limit, not a full buffer.
+    one <- static_decompress(bytes, row$codec, cap = 8192, max_output = 4096)
+    split <- static_decode_stream(bytes, row$codec, cap = 8192, chunk = 1L,
+                                  out_chunk = 7L, max_output = 4096)
+    if (row$rfc == "reject") {
+      want <- paste0("ZU_ERR_", toupper(sub("^zukomp_", "", row$class)))
+      expect_identical(one$status, want, info = row$case)
+      expect_identical(split$status, want, info = row$case)
+    } else {
+      out <- hex_to_raw(row$output_hex)
+      expect_identical(one$status, "ZU_OK", info = row$case)
+      expect_identical(one$bytes, out, info = row$case)
+      expect_identical(split$status, "ZU_STREAM_END", info = row$case)
+      expect_identical(split$bytes, out, info = row$case)
+    }
+  }
+})
+
 test_that("every codec round-trips through the static table", {
   payloads <- list(raw(0), as.raw(0:255),
                    charToRaw(strrep("zukomp's codecs in libzukomp.a\n", 3000)))

@@ -498,6 +498,107 @@ static void zkt_entry_offsets(void)
     zkt_bytes_free(&z);
 }
 
+/* -- snappy-raw's declared length (#190) ---------------------------------- */
+
+/* A snappy-raw decoder under max_output, told the size when has_expected. */
+static zu_decoder *zkt_snappy_raw(uint64_t max_output, int has_expected,
+                                  uint64_t expected)
+{
+    zu_decoder_opts o;
+    memset(&o, 0, sizeof(o));
+    o.struct_size = (uint32_t) sizeof(o);
+    o.codec = ZU_CODEC_SNAPPY_RAW;
+    o.max_output = max_output;
+    if (has_expected) {
+        o.flags = ZU_DEC_EXPECTED_SIZE;
+        o.expected_size = expected;
+    }
+    zu_decoder *d = NULL;
+    ZKT_STATUS(zu_decoder_new(&d, &o), ZU_OK);
+    return d;
+}
+
+/* One process() call offering src[0, n) and `room` bytes of output. */
+static zu_status zkt_once(zu_decoder *d, const uint8_t *src, size_t n,
+                          uint8_t *dst, size_t room, zu_flush flush,
+                          size_t *took, size_t *gave)
+{
+    zu_buffer b;
+    memset(&b, 0, sizeof(b));
+    b.src = src;
+    b.src_size = n;
+    b.dst = dst;
+    b.dst_size = room;
+    zu_status st = zu_decoder_process(d, &b, flush);
+    if (took != NULL) { *took = b.src_pos; }
+    if (gave != NULL) { *gave = b.dst_pos; }
+    return st;
+}
+
+/* The block's leading length; returns its byte count. */
+static size_t zkt_snappy_varint(uint8_t *out, uint32_t v)
+{
+    size_t i = 0;
+    while (v >= 0x80u) {
+        out[i++] = (uint8_t) (v | 0x80u);
+        v >>= 7;
+    }
+    out[i++] = (uint8_t) v;
+    return i;
+}
+
+/* #190: the expansion bound -- a valid block yields at most 22 bytes per
+   input byte -- refuses a declared length before the stage is allocated
+   for it. Its status cannot show that: without it, carquet refuses the
+   same blocks with the same status after the allocation. So the test reads
+   the allocation the handle asked for. */
+static void zkt_snappy_raw_ratio(void)
+{
+    static const uint8_t claim[6] = { 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x00 };
+    static uint8_t out[1024];
+    const size_t small = 65536;
+
+    /* Six bytes declaring 2^32 - 1, under no limit: whole at ZU_FINISH, and
+       gathered first. */
+    zu_decoder *d = zkt_snappy_raw(0, 0, 0);
+    ZKT_STATUS(zkt_once(d, claim, sizeof(claim), out, sizeof(out), ZU_FINISH,
+                        NULL, NULL), ZU_ERR_INVALID_DATA);
+    ZKT_CHECK(zu_int_snappy_largest_request(d) <= small);
+    zu_decoder_free(d);
+    d = zkt_snappy_raw(0, 0, 0);
+    ZKT_STATUS(zkt_once(d, claim, sizeof(claim), out, sizeof(out), ZU_RUN,
+                        NULL, NULL), ZU_NEED_INPUT);
+    ZKT_STATUS(zkt_once(d, NULL, 0, out, sizeof(out), ZU_FINISH, NULL, NULL),
+               ZU_ERR_INVALID_DATA);
+    ZKT_CHECK(zu_int_snappy_largest_request(d) <= small);
+    zu_decoder_free(d);
+
+    /* The bound itself: N bytes may declare 22N, and not 22N + 1. Neither
+       is a valid block (no element reaches 22 bytes per byte), so both are
+       refused; 22N = 88000 is past 64 KiB, so the stage it is admitted to
+       shows. */
+    enum { N = 4000 };
+    static uint8_t blk[N];
+    for (uint32_t extra = 0; extra <= 1; extra++) {
+        const uint32_t len = 22u * N + extra;
+        memset(blk, 0, sizeof(blk));
+        (void) zkt_snappy_varint(blk, len);
+        d = zkt_snappy_raw(0, 0, 0);
+        size_t took = 0;
+        ZKT_STATUS(zkt_once(d, blk, N, out, sizeof(out), ZU_RUN, &took, NULL),
+                   ZU_NEED_INPUT);
+        ZKT_CHECK(took == N);
+        ZKT_STATUS(zkt_once(d, NULL, 0, out, sizeof(out), ZU_FINISH, NULL,
+                            NULL), ZU_ERR_INVALID_DATA);
+        if (extra == 0) {
+            ZKT_CHECK(zu_int_snappy_largest_request(d) >= (size_t) len);
+        } else {
+            ZKT_CHECK(zu_int_snappy_largest_request(d) <= small);
+        }
+        zu_decoder_free(d);
+    }
+}
+
 void zkt_suite_limits(void)
 {
     zkt_max_output();
@@ -506,6 +607,7 @@ void zkt_suite_limits(void)
     zkt_trailing();
     zkt_members();
     zkt_entry_offsets();
+    zkt_snappy_raw_ratio();
 }
 
 /* -- input that is wrong --------------------------------------------------- */

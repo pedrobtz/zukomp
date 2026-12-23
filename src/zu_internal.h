@@ -43,6 +43,20 @@ int32_t zu_int_vtable_level_best(const zu_codec_vtable *v);
 void zu_int_encoder_inject(zu_encoder *e, zu_status st);
 void zu_int_decoder_inject(zu_decoder *d, zu_status st);
 
+/* Test seam (#190): the codec state behind a decoder, and in *vtable the
+   vtable that owns it, for a test that reads one codec's own bookkeeping.
+   Defined outside libzukomp.a only, like the other seams. */
+const void *zu_int_decoder_state(const zu_decoder *d,
+                                 const zu_codec_vtable **vtable);
+
+/* Test seam (#190): the largest single allocation a snappy decoder has
+   asked for since it was made, granted or not, or 0 for a decoder of
+   another codec. A guard that refuses a declared length before allocating
+   for it returns the same status as the allocation that would follow it
+   (carquet refuses the block either way), so only this shows the guard
+   working. See src/codec_snappy.c. */
+size_t zu_int_snappy_largest_request(const zu_decoder *d);
+
 /* Registers everything zukomp itself implements. Called once from
    R_init_zukomp, before any encoder or decoder can exist. */
 zu_status zu_int_register_builtin_codecs(void);

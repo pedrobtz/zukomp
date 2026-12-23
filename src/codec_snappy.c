@@ -233,6 +233,11 @@ typedef struct {
     size_t    clen;             /* the body's length, from the header */
     size_t    body_n;           /* body bytes read or skipped so far */
     uint8_t  *body;             /* a data chunk's body, CRC first */
+
+    /* The largest stage or gathered-input allocation asked for, granted or
+       not: what zu_int_snappy_largest_request() reports to a test (#190).
+       Per handle, so the thread contract holds. */
+    size_t    asked;
 } snappy_state;
 
 static void snappy_free(void *st)
@@ -303,10 +308,19 @@ static int zu_int_snappy_drain(snappy_state *s, zu_buffer *buf)
     return 0;
 }
 
+/* realloc(), noting the request first for zu_int_snappy_largest_request(). */
+static void *zu_int_snappy_realloc(snappy_state *s, void *p, size_t n)
+{
+    if (n > s->asked) {
+        s->asked = n;
+    }
+    return realloc(p, n);
+}
+
 static zu_status zu_int_snappy_stage(snappy_state *s, size_t n)
 {
     if (n > s->stage_cap) {
-        uint8_t *p = realloc(s->stage, (n == 0) ? 1 : n);
+        uint8_t *p = zu_int_snappy_realloc(s, s->stage, (n == 0) ? 1 : n);
         if (p == NULL) {
             return ZU_ERR_MEMORY;
         }
@@ -384,7 +398,7 @@ static zu_status zu_int_snappy_gather(snappy_state *s, zu_buffer *buf)
         size_t next;
         st = zu_int_grow(s->in_cap, need - s->in_cap, &next);
         if (st != ZU_OK) { return st; }
-        uint8_t *bigger = realloc(s->in, next);
+        uint8_t *bigger = zu_int_snappy_realloc(s, s->in, next);
         if (bigger == NULL) { return ZU_ERR_MEMORY; }
         s->in = bigger;
         s->in_cap = next;
@@ -883,3 +897,19 @@ const zu_codec_vtable zu_int_codec_snappy_raw = {
     raw_bound,
     0, 0
 };
+
+#ifndef ZU_INT_ARCHIVE
+/* zu_internal.h. The vtable is told apart by its decoder, so a decoder of
+   another codec, whose state is not a snappy_state, reads as 0. */
+size_t zu_int_snappy_largest_request(const zu_decoder *d)
+{
+    const zu_codec_vtable *v = NULL;
+    const snappy_state *s = zu_int_decoder_state(d, &v);
+    if (s == NULL || v == NULL ||
+        (v->decoder_process != raw_decoder_process &&
+         v->decoder_process != frame_decoder_process)) {
+        return 0;
+    }
+    return s->asked;
+}
+#endif

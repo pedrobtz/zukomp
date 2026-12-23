@@ -498,7 +498,7 @@ static void zkt_entry_offsets(void)
     zkt_bytes_free(&z);
 }
 
-/* -- snappy-raw's declared length (#190) ---------------------------------- */
+/* -- snappy-raw's declared length (#186, #190) ----------------------------- */
 
 /* A snappy-raw decoder under max_output, told the size when has_expected. */
 static zu_decoder *zkt_snappy_raw(uint64_t max_output, int has_expected,
@@ -545,6 +545,167 @@ static size_t zkt_snappy_varint(uint8_t *out, uint32_t v)
     }
     out[i++] = (uint8_t) v;
     return i;
+}
+
+/* #186: the length is known from the block's first five bytes, so the
+   checks on it that more input cannot change -- max_output, the expected
+   size, the length's own encoding -- refuse on the call that completes it,
+   with nothing taken, rather than at ZU_FINISH after every byte offered
+   has been copied. */
+static void zkt_snappy_raw_first_call(void)
+{
+    enum { BODY = 65536 };
+    static uint8_t in[5 + BODY];   /* ff ff ff ff 0f: 2^32 - 1 bytes */
+    static uint8_t bad[5 + BODY];  /* five continuation bytes */
+    static uint8_t out[4096];
+    memset(in, 0, sizeof(in));
+    in[0] = in[1] = in[2] = in[3] = 0xFF;
+    in[4] = 0x0F;
+    memset(bad, 0, sizeof(bad));
+    memset(bad, 0x80, 5);
+    size_t took = 99, gave = 99;
+
+    zu_decoder *d = zkt_snappy_raw(10, 0, 0);
+    ZKT_STATUS(zkt_once(d, in, sizeof(in), out, sizeof(out), ZU_RUN, &took,
+                        &gave), ZU_ERR_OUTPUT_LIMIT);
+    ZKT_CHECK(took == 0 && gave == 0);
+    ZKT_CHECK(zu_int_snappy_largest_request(d) == 0);   /* nothing held */
+    zu_decoder_free(d);
+
+    /* The length straddling two calls: undecided, then refused. */
+    d = zkt_snappy_raw(10, 0, 0);
+    ZKT_STATUS(zkt_once(d, in, 2, out, sizeof(out), ZU_RUN, &took, NULL),
+               ZU_NEED_INPUT);
+    ZKT_CHECK(took == 2);
+    ZKT_STATUS(zkt_once(d, in + 2, sizeof(in) - 2, out, sizeof(out), ZU_RUN,
+                        &took, NULL), ZU_ERR_OUTPUT_LIMIT);
+    ZKT_CHECK(took == 0);
+    ZKT_CHECK(zu_int_snappy_largest_request(d) <= ZU_INT_MIN_BUFFER);
+    zu_decoder_free(d);
+
+    /* A length that disagrees with the caller's expected size, and an
+       expected size over max_output. */
+    d = zkt_snappy_raw(0, 1, 100);
+    ZKT_STATUS(zkt_once(d, in, sizeof(in), out, sizeof(out), ZU_RUN, &took,
+                        NULL), ZU_ERR_INVALID_DATA);
+    ZKT_CHECK(took == 0);
+    zu_decoder_free(d);
+    d = zkt_snappy_raw(50, 1, 100);
+    ZKT_STATUS(zkt_once(d, in, sizeof(in), out, sizeof(out), ZU_RUN, &took,
+                        NULL), ZU_ERR_OUTPUT_LIMIT);
+    ZKT_CHECK(took == 0);
+    zu_decoder_free(d);
+
+    /* A length that runs past five bytes: undecided at four, refused at
+       five. */
+    d = zkt_snappy_raw(0, 0, 0);
+    ZKT_STATUS(zkt_once(d, bad, 4, out, sizeof(out), ZU_RUN, &took, NULL),
+               ZU_NEED_INPUT);
+    ZKT_STATUS(zkt_once(d, bad + 4, sizeof(bad) - 4, out, sizeof(out),
+                        ZU_RUN, &took, NULL), ZU_ERR_INVALID_DATA);
+    ZKT_CHECK(took == 0);
+    zu_decoder_free(d);
+
+    /* The same length under a limit it fits is admitted, and the input
+       taken: only the expansion bound, which needs all of it, refuses the
+       block at the end. */
+    d = zkt_snappy_raw(0xFFFFFFFFu, 0, 0);
+    ZKT_STATUS(zkt_once(d, in, sizeof(in), out, sizeof(out), ZU_RUN, &took,
+                        NULL), ZU_NEED_INPUT);
+    ZKT_CHECK(took == sizeof(in));
+    ZKT_STATUS(zkt_once(d, NULL, 0, out, sizeof(out), ZU_FINISH, NULL, NULL),
+               ZU_ERR_INVALID_DATA);
+    ZKT_CHECK(zu_int_snappy_largest_request(d) <= 2 * sizeof(in));
+    zu_decoder_free(d);
+}
+
+/* #186: no valid block of L bytes is longer than its length plus 6L, and
+   the decoder holds no byte past that. Straddled with blocks built from
+   format_description.txt: L one-byte literals whose length takes all four
+   extra bytes the format allows (6 bytes each) is exactly the bound, valid;
+   one of them with three extra bytes is one under, valid; one byte more is
+   refused on the call that brings it. */
+static void zkt_snappy_raw_input_cap(void)
+{
+    enum { L = 1000 };
+    static uint8_t at[5 + 6 * L + 1], below[5 + 6 * L], want[L], out[L];
+    size_t used = zkt_snappy_varint(at, L);
+    const size_t cap = used + 6 * (size_t) L;
+    for (size_t i = 0; i < L; i++) {
+        uint8_t *p = at + used + 6 * i;
+        want[i] = (uint8_t) ('a' + i % 26);
+        p[0] = 0xFC;                     /* literal, 4 length bytes follow */
+        p[1] = p[2] = p[3] = p[4] = 0;   /* length - 1 = 0 */
+        p[5] = want[i];
+    }
+    at[cap] = 0x00;                      /* the byte past the bound */
+    memcpy(below, at, used);
+    below[used] = 0xF8;                  /* literal, 3 length bytes follow */
+    below[used + 1] = below[used + 2] = below[used + 3] = 0;
+    below[used + 4] = want[0];
+    memcpy(below + used + 5, at + used + 6, cap - used - 6);
+    const struct { const uint8_t *p; size_t n; } ok[2] = {
+        { below, cap - 1 }, { at, cap }
+    };
+
+    zkt_bytes got = {0};
+    for (size_t v = 0; v < 2; v++) {
+        for (size_t k = 0; k < ZKT_N_LIMIT_CHUNKS; k++) {
+            zkt_drive_opts o = zkt_defaults();
+            o.in_chunk  = zkt_limit_chunks[k][0];
+            o.out_chunk = zkt_limit_chunks[k][1];
+            got.n = 0;
+            ZKT_STATUS(zkt_decode(ZU_CODEC_SNAPPY_RAW, ok[v].p, ok[v].n, &o,
+                                  &got, NULL), ZU_OK);
+            ZKT_CHECK(zkt_bytes_eq(&got, want, L));
+        }
+        /* Gathered a byte at a time, the input never grows past the
+           bound: the block is held in exactly what it may occupy. */
+        zu_decoder *d = zkt_snappy_raw(0, 0, 0);
+        size_t took = 0, gave = 0;
+        for (size_t i = 0; i < ok[v].n; i++) {
+            ZKT_STATUS(zkt_once(d, ok[v].p + i, 1, out, 0, ZU_RUN, &took,
+                                NULL), ZU_NEED_INPUT);
+        }
+        ZKT_STATUS(zkt_once(d, NULL, 0, out, sizeof(out), ZU_FINISH, NULL,
+                            &gave), ZU_STREAM_END);
+        ZKT_CHECK(gave == L && memcmp(out, want, L) == 0);
+        ZKT_CHECK(zu_int_snappy_largest_request(d) <= cap);
+        zu_decoder_free(d);
+    }
+
+    /* One byte past the bound, whole: refused at once, nothing taken. */
+    zu_decoder *d = zkt_snappy_raw(0, 0, 0);
+    size_t took = 99;
+    ZKT_STATUS(zkt_once(d, at, cap + 1, out, sizeof(out), ZU_RUN, &took,
+                        NULL), ZU_ERR_INVALID_DATA);
+    ZKT_CHECK(took == 0);
+    zu_decoder_free(d);
+    /* After the rest: the bound is on what is held, not on one call. */
+    d = zkt_snappy_raw(0, 0, 0);
+    ZKT_STATUS(zkt_once(d, at, cap, out, 0, ZU_RUN, &took, NULL),
+               ZU_NEED_INPUT);
+    ZKT_CHECK(took == cap);
+    ZKT_STATUS(zkt_once(d, at + cap, 1, out, sizeof(out), ZU_RUN, &took,
+                        NULL), ZU_ERR_INVALID_DATA);
+    ZKT_CHECK(took == 0);
+    zu_decoder_free(d);
+    /* And at the end, one-shot and at every chunking: the same class. */
+    for (size_t k = 0; k < ZKT_N_LIMIT_CHUNKS; k++) {
+        zkt_drive_opts o = zkt_defaults();
+        o.in_chunk  = zkt_limit_chunks[k][0];
+        o.out_chunk = zkt_limit_chunks[k][1];
+        got.n = 0;
+        ZKT_STATUS(zkt_decode(ZU_CODEC_SNAPPY_RAW, at, cap + 1, &o, &got,
+                              NULL), ZU_ERR_INVALID_DATA);
+        ZKT_CHECK(got.n == 0);
+    }
+    /* A length over max_output is the limit's, whatever follows it. */
+    d = zkt_snappy_raw(L - 1, 0, 0);
+    ZKT_STATUS(zkt_once(d, at, cap + 1, out, sizeof(out), ZU_RUN, &took,
+                        NULL), ZU_ERR_OUTPUT_LIMIT);
+    zu_decoder_free(d);
+    zkt_bytes_free(&got);
 }
 
 /* #190: the expansion bound -- a valid block yields at most 22 bytes per
@@ -607,6 +768,8 @@ void zkt_suite_limits(void)
     zkt_trailing();
     zkt_members();
     zkt_entry_offsets();
+    zkt_snappy_raw_first_call();
+    zkt_snappy_raw_input_cap();
     zkt_snappy_raw_ratio();
 }
 

@@ -252,6 +252,12 @@ test_that("snappy-frame holds chunks to 64 KiB of data", {
   big <- komp_compress(lcg_bytes(65536L), "snappy-frame")
   expect_identical(snappy_chunks(big)[[2]]$type, 0x01L)
   expect_identical(komp_decompress(big, "snappy-frame"), lcg_bytes(65536L))
+  # One under, either chunk type (ZU_INT_SNAPPY_CHUNK - 1).
+  for (x in list(lcg_bytes(65535L), raw(65535L))) {
+    z <- komp_compress(x, "snappy-frame")
+    expect_length(snappy_chunks(z), 2L)
+    expect_identical(komp_decompress(z, "snappy-frame"), x)
+  }
   over <- snappy_unchunk(list(sid, list(type = 0x01, body = raw(65541L))))
   expect_codec_error(komp_decompress(over, "snappy-frame"),
                      "zukomp_invalid_data")
@@ -265,9 +271,11 @@ test_that("snappy-frame holds chunks to 64 KiB of data", {
   huge <- snappy_unchunk(list(sid, list(type = 0x00, body = raw(4L + 76491L))))
   expect_codec_error(komp_decompress(huge, "snappy-frame"),
                      "zukomp_unsupported_codec")
-  edge <- snappy_unchunk(list(sid, list(type = 0x00, body = raw(4L + 76490L))))
-  expect_codec_error(komp_decompress(edge, "snappy-frame"),
-                     "zukomp_invalid_data")
+  for (n in c(76489L, 76490L)) {
+    edge <- snappy_unchunk(list(sid, list(type = 0x00, body = raw(4L + n))))
+    expect_codec_error(komp_decompress(edge, "snappy-frame"),
+                       "zukomp_invalid_data", info = n)
+  }
 })
 
 test_that("a snappy-frame checksum failure is a checksum error", {
@@ -477,6 +485,28 @@ test_that("snappy-raw decodes every valid block split at every byte (#186)", {
     }
     expect_identical(wrong, integer(0), info = sprintf("block %d", b))
   }
+})
+
+test_that("snappy-raw's length is 32 bits, in both directions", {
+  # ZU_INT_SNAPPY_LEN_MAX. Decoding: 2^32 - 2 and 2^32 - 1 are lengths,
+  # admitted and then refused by max_output; 2^32 needs a fifth byte of 16,
+  # which is no length at all.
+  for (v in list(c(0xfe, 0xff, 0xff, 0xff, 0x0f),
+                 c(0xff, 0xff, 0xff, 0xff, 0x0f))) {
+    expect_codec_error(
+      komp_decompress(as.raw(c(v, 0x00)), "snappy-raw", max_output = 1e6),
+      "zukomp_output_limit")
+  }
+  over <- as.raw(c(0x80, 0x80, 0x80, 0x80, 0x10, 0x00))
+  expect_codec_error(
+    komp_decompress(over, "snappy-raw", max_output = 1e6),
+    "zukomp_invalid_data")
+  # Encoding: the bound covers 2^32 - 1 input bytes and refuses 2^32, which
+  # the length could not carry. A size_t of 32 bits cannot hold the bound.
+  skip_if(.Machine$sizeof.pointer < 8L, "32-bit size_t")
+  b <- zu_test_compress_bound(2^32 - 1, "snappy-raw")
+  expect_identical(b, 2^32 - 1 + floor((2^32 - 1) / 6) + 32)
+  expect_identical(zu_test_compress_bound(2^32, "snappy-raw"), NA_real_)
 })
 
 test_that("both snappy codecs give the same bytes by every encoder path", {

@@ -14,6 +14,15 @@
   levels. `"snappy-raw"` decodes one block of at most 4 GiB and must be
   given the whole block, as the format requires.
 
+- A `"snappy-raw"` decoder checks the length a block declares against
+  `max_output` and the expected size as soon as the length’s bytes
+  arrive, rather than once all input is in, and holds no more input than
+  a valid block of that length can occupy (six bytes per declared byte).
+  So a streaming C caller’s `max_output` bounds the memory the decoder
+  holds as well as its output: a block declaring 4 GiB under a small
+  limit is refused on the first call instead of after every byte offered
+  was copied ([\#186](https://github.com/pedrobtz/zukomp/issues/186)).
+
 ### The codecs in `libzukomp.a`
 
 - For packages linking the static library: `libzukomp.a` now carries
@@ -28,6 +37,10 @@
   changes and the ABI version stays 1. The archive grows from about 0.3
   MB to 4.3 MB (1.1 MB without debug information; macOS x86_64,
   `-O2 -g`); `zukomp.so` grows by 9 KB.
+
+- A package linking `libzukomp.a` must not link its own miniz too, which
+  would silently replace the archive’s in its DEFLATE codecs
+  ([\#187](https://github.com/pedrobtz/zukomp/issues/187)).
 
 ### The ZIP writer in `libzukomp.a`
 

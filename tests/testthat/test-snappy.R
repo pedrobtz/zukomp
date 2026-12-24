@@ -252,6 +252,12 @@ test_that("snappy-frame holds chunks to 64 KiB of data", {
   big <- komp_compress(lcg_bytes(65536L), "snappy-frame")
   expect_identical(snappy_chunks(big)[[2]]$type, 0x01L)
   expect_identical(komp_decompress(big, "snappy-frame"), lcg_bytes(65536L))
+  # One under, either chunk type (ZU_INT_SNAPPY_CHUNK - 1).
+  for (x in list(lcg_bytes(65535L), raw(65535L))) {
+    z <- komp_compress(x, "snappy-frame")
+    expect_length(snappy_chunks(z), 2L)
+    expect_identical(komp_decompress(z, "snappy-frame"), x)
+  }
   over <- snappy_unchunk(list(sid, list(type = 0x01, body = raw(65541L))))
   expect_codec_error(komp_decompress(over, "snappy-frame"),
                      "zukomp_invalid_data")
@@ -265,9 +271,11 @@ test_that("snappy-frame holds chunks to 64 KiB of data", {
   huge <- snappy_unchunk(list(sid, list(type = 0x00, body = raw(4L + 76491L))))
   expect_codec_error(komp_decompress(huge, "snappy-frame"),
                      "zukomp_unsupported_codec")
-  edge <- snappy_unchunk(list(sid, list(type = 0x00, body = raw(4L + 76490L))))
-  expect_codec_error(komp_decompress(edge, "snappy-frame"),
-                     "zukomp_invalid_data")
+  for (n in c(76489L, 76490L)) {
+    edge <- snappy_unchunk(list(sid, list(type = 0x00, body = raw(4L + n))))
+    expect_codec_error(komp_decompress(edge, "snappy-frame"),
+                       "zukomp_invalid_data", info = n)
+  }
 })
 
 test_that("a snappy-frame checksum failure is a checksum error", {
@@ -358,6 +366,147 @@ test_that("snappy-raw checks a declared length before allocating for it", {
                    max_output = 49999),
     "zukomp_output_limit")
   expect_identical(zu_test_decompress_one(z, "snappy-raw", 50000L, 50000), x)
+})
+
+test_that("snappy-raw refuses a declared length on the call that completes it (#186)", {
+  # The length is the block's first five bytes at most, so whatever more
+  # input cannot change -- max_output, the expected size, the length's own
+  # encoding -- is decided then, with nothing taken, and not at ZU_FINISH
+  # after every byte offered has been copied.
+  claim <- c(as.raw(c(0xff, 0xff, 0xff, 0xff, 0x0f)), raw(65536))
+  whole <- list(step_process(length(claim), room = 0L), step_finish(room = 0L))
+  res <- zu_test_sequence(claim, "snappy-raw", "decode", whole, max_output = 10)
+  expect_identical(res$status[[1]], "ZU_ERR_OUTPUT_LIMIT")
+  expect_identical(res$consumed[[1]], 0)
+  res <- zu_test_sequence(claim, "snappy-raw", "decode", whole,
+                          expected_size = 100)
+  expect_identical(res$status[[1]], "ZU_ERR_INVALID_DATA")
+  expect_identical(res$consumed[[1]], 0)
+  # The length straddling two calls: undecided, then refused.
+  res <- zu_test_sequence(
+    claim, "snappy-raw", "decode",
+    list(step_process(2L, room = 0L),
+         step_process(length(claim) - 2L, room = 0L)),
+    max_output = 10)
+  expect_identical(res$status, c("ZU_NEED_INPUT", "ZU_ERR_OUTPUT_LIMIT"))
+  expect_identical(res$consumed, c(2, 0))
+  # A length that runs past five bytes, refused once five are seen.
+  bad <- c(as.raw(rep(0x80, 5L)), raw(100))
+  res <- zu_test_sequence(
+    bad, "snappy-raw", "decode",
+    list(step_process(4L, room = 0L), step_process(101L, room = 0L)))
+  expect_identical(res$status, c("ZU_NEED_INPUT", "ZU_ERR_INVALID_DATA"))
+  # A limit the length fits takes the input; the expansion bound, which
+  # needs all of it, refuses the block at the end.
+  res <- zu_test_sequence(claim, "snappy-raw", "decode", whole,
+                          max_output = 2^32 - 1)
+  expect_identical(res$status, c("ZU_NEED_INPUT", "ZU_ERR_INVALID_DATA"))
+  expect_identical(res$consumed[[1]], as.double(length(claim)))
+  # The whole-buffer loop hands 64 KiB slices: the class it always had.
+  expect_codec_error(
+    zu_test_stream(claim, "snappy-raw", "decode", in_chunk = 65536L,
+                   max_output = 10),
+    "zukomp_output_limit")
+})
+
+test_that("snappy-raw holds no more input than a block of its length can need (#186)", {
+  # Six input bytes per decoded byte is the most a valid block spends: a
+  # one-byte literal whose length takes all four extra bytes the format
+  # allows. A block of n bytes is therefore at most its length plus 6n, and
+  # a byte past that is refused as it arrives.
+  n <- 1000L
+  x <- as.raw(97L + (seq_len(n) - 1L) %% 26L)
+  lit6 <- function(b) c(as.raw(c(0xfc, 0, 0, 0, 0)), b)   # tag 63: four
+  lit5 <- function(b) c(as.raw(c(0xf8, 0, 0, 0)), b)      # tag 62: three
+  head <- snappy_varint(n)
+  cap <- length(head) + 6L * n
+  at <- c(head, do.call(c, lapply(x, lit6)))
+  below <- c(head, lit5(x[1]), do.call(c, lapply(x[-1], lit6)))
+  over <- c(at, as.raw(0))
+  expect_identical(c(length(below), length(at)), c(cap - 1L, cap))
+  for (z in list(below, at)) {
+    expect_identical(komp_decompress(z, "snappy-raw"), x)
+    for (k in c(1L, 7L, 4096L)) {
+      expect_identical(
+        zu_test_stream(z, "snappy-raw", "decode", in_chunk = k, out_chunk = k),
+        x, info = sprintf("%d bytes in %d", length(z), k))
+    }
+    res <- zu_test_sequence(z, "snappy-raw", "decode",
+                            list(step_process(length(z), room = 0L),
+                                 step_finish(room = n)))
+    expect_identical(res$status, c("ZU_NEED_INPUT", "ZU_STREAM_END"))
+    expect_identical(res$bytes, x)
+  }
+  # One byte over: refused on the call that brings it, alone or after the
+  # rest, with nothing taken by that call.
+  res <- zu_test_sequence(over, "snappy-raw", "decode",
+                          list(step_process(cap + 1L, room = 0L),
+                               step_finish(room = n)))
+  expect_identical(res$status[[1]], "ZU_ERR_INVALID_DATA")
+  expect_identical(res$consumed[[1]], 0)
+  res <- zu_test_sequence(over, "snappy-raw", "decode",
+                          list(step_process(cap, room = 0L),
+                               step_process(1L, room = 0L)))
+  expect_identical(res$status, c("ZU_NEED_INPUT", "ZU_ERR_INVALID_DATA"))
+  expect_identical(res$consumed, c(as.double(cap), 0))
+  # Whole, at the end, it is the class it always was.
+  expect_codec_error(komp_decompress(over, "snappy-raw"), "zukomp_invalid_data")
+  for (k in c(1L, 7L, 4096L)) {
+    expect_codec_error(
+      zu_test_stream(over, "snappy-raw", "decode", in_chunk = k),
+      "zukomp_invalid_data")
+  }
+})
+
+test_that("snappy-raw decodes every valid block split at every byte (#186)", {
+  # Admitting the length during the gather must not change a valid block's
+  # result wherever the input is split, the length's own bytes included.
+  # One expectation per block keeps the sweep inside the CRAN budget.
+  blocks <- list(as.raw(c(0x01, 0x00, 0x78)))   # Google's ReadPastEndOfBuffer
+  wants <- list(charToRaw("x"))
+  m <- fixture_manifest("snappy-raw")
+  for (i in seq_len(nrow(m))) {
+    blocks[[length(blocks) + 1L]] <- fixture_bytes("snappy-raw", m$file[i])
+    wants[[length(wants) + 1L]] <- fixture_plaintext(m[i, ])
+  }
+  for (b in seq_along(blocks)) {
+    z <- blocks[[b]]
+    want <- wants[[b]]
+    n <- length(z)
+    wrong <- integer(0)
+    for (k in seq.int(0L, n)) {
+      res <- zu_test_sequence(z, "snappy-raw", "decode",
+                              list(step_process(k, room = 0L),
+                                   step_finish(n - k, room = length(want))))
+      if (!identical(res$status[[2]], "ZU_STREAM_END") ||
+          !identical(res$bytes, want)) {
+        wrong <- c(wrong, k)
+      }
+    }
+    expect_identical(wrong, integer(0), info = sprintf("block %d", b))
+  }
+})
+
+test_that("snappy-raw's length is 32 bits, in both directions", {
+  # ZU_INT_SNAPPY_LEN_MAX. Decoding: 2^32 - 2 and 2^32 - 1 are lengths,
+  # admitted and then refused by max_output; 2^32 needs a fifth byte of 16,
+  # which is no length at all.
+  for (v in list(c(0xfe, 0xff, 0xff, 0xff, 0x0f),
+                 c(0xff, 0xff, 0xff, 0xff, 0x0f))) {
+    expect_codec_error(
+      komp_decompress(as.raw(c(v, 0x00)), "snappy-raw", max_output = 1e6),
+      "zukomp_output_limit")
+  }
+  over <- as.raw(c(0x80, 0x80, 0x80, 0x80, 0x10, 0x00))
+  expect_codec_error(
+    komp_decompress(over, "snappy-raw", max_output = 1e6),
+    "zukomp_invalid_data")
+  # Encoding: the bound covers 2^32 - 1 input bytes and refuses 2^32, which
+  # the length could not carry. A size_t of 32 bits cannot hold the bound.
+  skip_if(.Machine$sizeof.pointer < 8L, "32-bit size_t")
+  b <- zu_test_compress_bound(2^32 - 1, "snappy-raw")
+  expect_identical(b, 2^32 - 1 + floor((2^32 - 1) / 6) + 32)
+  expect_identical(zu_test_compress_bound(2^32, "snappy-raw"), NA_real_)
 })
 
 test_that("both snappy codecs give the same bytes by every encoder path", {

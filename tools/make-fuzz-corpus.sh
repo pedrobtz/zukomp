@@ -24,10 +24,12 @@ done
 # each of the two ZU_FINISH positions (fuzz/fuzz_stream_boundaries.c and
 # fuzz/fuzz_roundtrip.c document the layouts).
 byte() { printf "\\$(printf '%03o' "$1")"; }
-codec_index() {   # the targets' `% 7` order
+codec_index() {   # the targets' `% 9` order (#189)
     case "$1" in
         gzip) echo 0 ;; zlib) echo 1 ;; deflate-raw|malformed) echo 2 ;;
-        zstd) echo 3 ;; lz4-frame) echo 4 ;; lz4-block) echo 5 ;; *) echo 6 ;;
+        zstd) echo 3 ;; lz4-frame) echo 4 ;; lz4-block) echo 5 ;;
+        snappy-frame) echo 6 ;; snappy-raw) echo 7 ;;
+        *) echo "make-fuzz-corpus.sh: no codec for fixtures/$1" >&2; exit 1 ;;
     esac
 }
 splits="0 1 2 6 29 254"     # chunk - 1: 1, 2, 3, 7, 30 and 255 bytes
@@ -42,7 +44,7 @@ for f in tests/testthat/fixtures/*/*.bin; do
         shift $(( (i + order) % 6 )); a=$1
         set -- $splits
         shift $(( (i + 3 * order + 1) % 6 )); b=$1
-        { byte "$a"; byte "$b"; byte $((c + 7 * order)); cat "$f"; } \
+        { byte "$a"; byte "$b"; byte $((c + 9 * order)); cat "$f"; } \
             > "$dest/split-$order-$name"
     done
     i=$((i + 1))
@@ -50,12 +52,21 @@ done
 # Plaintexts for fuzz_roundtrip: every codec, both FINISH positions, a level
 # and a split per seed. The fixtures' bytes are as good a plaintext as any,
 # and they mix compressible headers with incompressible bodies.
+# fuzz_roundtrip.c reads its byte 0 twice, the codec as byte % 9 and the
+# FINISH position as bit 3, so the byte is the first that says both.
+roundtrip_byte() {   # codec index, FINISH position
+    b=$1
+    while [ $((b % 9)) -ne "$1" ] || [ $(( (b >> 3) & 1 )) -ne "$2" ]; do
+        b=$((b + 9))
+    done
+    echo "$b"
+}
 i=0
 for f in tests/testthat/fixtures/zstd/*.bin tests/testthat/fixtures/gzip/py_plain_ascii.bin; do
     [ -f "$f" ] || continue
-    for c in 0 1 2 3 4 5 6; do
+    for c in 0 1 2 3 4 5 6 7 8; do
         order=$(( (i + c) % 2 ))
-        { byte $((c + 8 * order)); byte $(( (i * 3 + c) % 10 )); \
+        { byte "$(roundtrip_byte "$c" "$order")"; byte $(( (i * 3 + c) % 10 )); \
           byte $(( (i + c) % 4 * 31 )); byte $(( (i * 7 + c) % 5 * 17 )); \
           byte $(( (i + c) % 8 )); cat "$f"; } > "$dest/roundtrip-$c-$i"
     done

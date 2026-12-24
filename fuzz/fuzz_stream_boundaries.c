@@ -6,8 +6,17 @@
  * the state machines' resumption paths part of the search space.
  *
  * Byte 0 is the input chunk (1..256), byte 1 the output chunk (1..256),
- * byte 2 the codec (byte 2 % 7) and which call carries ZU_FINISH ((byte 2 /
- * 7) & 1: with the final bytes, or on a later empty call; #81).
+ * byte 2 the codec (byte 2 % 9, in fuzz_roundtrip.c's order) and which call
+ * carries ZU_FINISH ((byte 2 / 9) & 1: with the final bytes, or on a later
+ * empty call; #81).
+ *
+ * Every codec is split, the two block codecs included (#189). lz4-block and
+ * snappy-raw decode only a whole block, so their decoders gather what each
+ * call offers until ZU_FINISH: a split feed is how a streaming caller hands
+ * them a block, and it must reach the verdict and bytes one buffer does.
+ * For snappy-raw the split also runs the declared-length checks on the call
+ * that completes the length (#186) rather than at ZU_FINISH, which these
+ * oracles hold to the whole decode's answer.
  *
  * The oracles (#68):
  *
@@ -52,16 +61,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     memset(&o, 0, sizeof(o));
     o.in_chunk  = (size_t) data[0] + 1u;
     o.out_chunk = (size_t) data[1] + 1u;
-    switch (data[2] % 7) {
+    switch (data[2] % 9) {
     case 0:  o.codec = ZU_CODEC_GZIP; break;
     case 1:  o.codec = ZU_CODEC_ZLIB; break;
     case 2:  o.codec = ZU_CODEC_DEFLATE_RAW; break;
     case 3:  o.codec = ZU_CODEC_ZSTD; break;        /* the frame prober */
     case 4:  o.codec = ZU_CODEC_LZ4_FRAME; break;
     case 5:  o.codec = ZU_CODEC_LZ4_BLOCK; break;
+    case 6:  o.codec = ZU_CODEC_SNAPPY_FRAME; break;
+    case 7:  o.codec = ZU_CODEC_SNAPPY_RAW; break;
     default: o.codec = ZU_CODEC_IDENTITY; break;
     }
-    o.finish_with_last = (data[2] / 7) & 1;
+    o.finish_with_last = (data[2] / 9) & 1;
     o.flags = ZU_DEC_CONCAT_MEMBERS;
     const uint8_t *in = data + 3;
     const size_t n_in = size - 3;

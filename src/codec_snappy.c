@@ -16,7 +16,11 @@
  * block's word alone: the declared length must fit max_output, agree with
  * ZU_DEC_EXPECTED_SIZE, and be one the format can produce from the bytes
  * given (no element yields more than 64 bytes from 3, so a valid block
- * never declares more than 22 bytes per input byte).
+ * never declares more than 22 bytes per input byte). The gather is bounded
+ * by the length too (#186): the checks more input cannot change run as soon
+ * as the length's bytes are in, and no byte is held past the most a valid
+ * block of that length can occupy (6 per decoded byte), so max_output
+ * bounds the input held as well as the output.
  *
  * snappy-frame streams. A chunk holds at most 64 KiB of data, so the
  * encoder stages one chunk and the decoder one chunk's body and one chunk's
@@ -47,6 +51,17 @@
    copy yields at most 64 bytes, every other element less per byte, and the
    length varint yields none. 64 / 3 < 22. */
 #define ZU_INT_SNAPPY_RATIO ((uint64_t) 22)
+
+/* At most this many input bytes per decoded byte in a valid block (#186).
+   A literal of n bytes costs its tag, up to four length bytes and n, so at
+   most 5 + n, which is 6n for the one-byte literal whose length takes all
+   four (the format does not ask for the shortest length that holds n, and
+   carquet and Google's decoder take any). A copy costs 2, 3 or 5 bytes and
+   yields at least 1 (4 for the 2-byte form). No element yields nothing, and
+   the decoder stops when the declared length is reached and refuses what
+   is left. So a block declaring len bytes in a `used`-byte length is at
+   most used + 6 * len bytes, exactly that for len such literals. */
+#define ZU_INT_SNAPPY_COST ((uint64_t) 6)
 
 /* The framing format's limit on a chunk's uncompressed data. */
 #define ZU_INT_SNAPPY_CHUNK ((size_t) 65536)
@@ -233,6 +248,11 @@ typedef struct {
     size_t    clen;             /* the body's length, from the header */
     size_t    body_n;           /* body bytes read or skipped so far */
     uint8_t  *body;             /* a data chunk's body, CRC first */
+
+    /* The largest stage or gathered-input allocation asked for, granted or
+       not: what zu_int_snappy_largest_request() reports to a test (#190).
+       Per handle, so the thread contract holds. */
+    size_t    asked;
 } snappy_state;
 
 static void snappy_free(void *st)
@@ -303,10 +323,19 @@ static int zu_int_snappy_drain(snappy_state *s, zu_buffer *buf)
     return 0;
 }
 
+/* realloc(), noting the request first for zu_int_snappy_largest_request(). */
+static void *zu_int_snappy_realloc(snappy_state *s, void *p, size_t n)
+{
+    if (n > s->asked) {
+        s->asked = n;
+    }
+    return realloc(p, n);
+}
+
 static zu_status zu_int_snappy_stage(snappy_state *s, size_t n)
 {
     if (n > s->stage_cap) {
-        uint8_t *p = realloc(s->stage, (n == 0) ? 1 : n);
+        uint8_t *p = zu_int_snappy_realloc(s, s->stage, (n == 0) ? 1 : n);
         if (p == NULL) {
             return ZU_ERR_MEMORY;
         }
@@ -366,8 +395,18 @@ static zu_status raw_decoder_reset(void *st, const zu_decoder_opts *o)
     return ZU_OK;
 }
 
+static zu_status zu_int_snappy_raw_admit(const snappy_state *s,
+                                         const uint8_t *head, size_t head_n,
+                                         size_t n, int whole, uint32_t *len,
+                                         uint64_t *in_max);
+
 /* Appends what the caller offered to the gathered input. The encoder takes
-   at most 2^32 - 1 bytes, the most the length varint can carry. */
+   at most 2^32 - 1 bytes, the most the length varint can carry. The decoder
+   admits the block's length before taking anything once the length's bytes
+   are in (#186): a length max_output or the expected size refuses is
+   refused on the call that completes it, not at ZU_FINISH after every byte
+   offered was copied, and no byte is held past the most a valid block of
+   that length can occupy -- which is also where the buffer stops growing. */
 static zu_status zu_int_snappy_gather(snappy_state *s, zu_buffer *buf)
 {
     size_t avail = buf->src_size - buf->src_pos;
@@ -377,14 +416,38 @@ static zu_status zu_int_snappy_gather(snappy_state *s, zu_buffer *buf)
     size_t need;
     zu_status st = zu_int_add(s->in_len, avail, &need);
     if (st != ZU_OK) { return st; }
-    if (s->encoder && (uint64_t) need > ZU_INT_SNAPPY_LEN_MAX) {
-        return ZU_ERR_INVALID_ARGUMENT;
+    uint64_t most = UINT64_MAX;     /* the input a valid block can occupy */
+    if (s->encoder) {
+        if ((uint64_t) need > ZU_INT_SNAPPY_LEN_MAX) {
+            return ZU_ERR_INVALID_ARGUMENT;
+        }
+    } else {
+        /* The length's bytes, at most five: those held, then those
+           offered. */
+        uint8_t head[5];
+        size_t h = 0;
+        for (; h < sizeof(head) && h < s->in_len; h++) {
+            head[h] = s->in[h];
+        }
+        for (size_t i = 0; h < sizeof(head) && i < avail; i++) {
+            head[h++] = buf->src[buf->src_pos + i];
+        }
+        uint32_t len;
+        st = zu_int_snappy_raw_admit(s, head, h, need, 0, &len, &most);
+        if (st == ZU_ERR_TRUNCATED) {
+            most = UINT64_MAX;      /* the length is not all here yet */
+        } else if (st != ZU_OK) {
+            return st;
+        }
     }
     if (need > s->in_cap) {
         size_t next;
         st = zu_int_grow(s->in_cap, need - s->in_cap, &next);
         if (st != ZU_OK) { return st; }
-        uint8_t *bigger = realloc(s->in, next);
+        if ((uint64_t) next > most) {
+            next = (size_t) most;   /* need <= most: admit checked it */
+        }
+        uint8_t *bigger = zu_int_snappy_realloc(s, s->in, next);
         if (bigger == NULL) { return ZU_ERR_MEMORY; }
         s->in = bigger;
         s->in_cap = next;
@@ -457,16 +520,24 @@ static zu_status raw_encoder_process(void *st, zu_buffer *buf, zu_flush flush)
 }
 
 /* Every check on a block's declared length that can be made before
-   allocating for it. */
+   allocating for it. The length is read from head[0, head_n), the block's
+   first bytes (all of them, or at least five); n is how many bytes the
+   block has so far, and `whole` says that no more will come. Until then the
+   expansion bound waits, since more bytes would raise it; every other check
+   gives the same answer however many follow, which is what lets the gather
+   run them early (#186). *in_max, when given, receives the most input a
+   valid block of this length can occupy. */
 static zu_status zu_int_snappy_raw_admit(const snappy_state *s,
-                                         const uint8_t *src, size_t n,
-                                         uint32_t *len)
+                                         const uint8_t *head, size_t head_n,
+                                         size_t n, int whole, uint32_t *len,
+                                         uint64_t *in_max)
 {
     size_t used;
-    zu_status st = zu_int_snappy_varint(src, n, len, &used);
+    zu_status st = zu_int_snappy_varint(head, head_n, len, &used);
     if (st != ZU_OK) {
         /* No bytes, or bytes that end inside the length: the one field a
-           raw block has, arriving short (design 7). */
+           raw block has, arriving short (design 7) -- or, during the
+           gather, not here yet. */
         return st;
     }
     if (s->has_expected) {
@@ -480,8 +551,16 @@ static zu_status zu_int_snappy_raw_admit(const snappy_state *s,
     if (s->max_output != 0 && (uint64_t) *len > s->max_output) {
         return ZU_ERR_OUTPUT_LIMIT;
     }
-    if ((uint64_t) *len > ZU_INT_SNAPPY_RATIO * (uint64_t) n) {
+    if (whole && (uint64_t) *len > ZU_INT_SNAPPY_RATIO * (uint64_t) n) {
         return ZU_ERR_INVALID_DATA;   /* more than these bytes can encode */
+    }
+    const uint64_t most =
+        (uint64_t) used + ZU_INT_SNAPPY_COST * (uint64_t) *len;
+    if ((uint64_t) n > most) {
+        return ZU_ERR_INVALID_DATA;   /* more than a block this long holds */
+    }
+    if (in_max != NULL) {
+        *in_max = most;
     }
     /* A 32-bit length always fits a size_t of 32 bits or more, so this
        test exists only where size_t is narrower; written as a comparison
@@ -519,7 +598,8 @@ static zu_status raw_decoder_process(void *st, zu_buffer *buf, zu_flush flush)
         const size_t avail_in  = buf->src_size - buf->src_pos;
         const size_t avail_out = buf->dst_size - buf->dst_pos;
         const uint8_t *src = zu_int_cat(buf->src, buf->src_pos);
-        rc = zu_int_snappy_raw_admit(s, src, avail_in, &len);
+        rc = zu_int_snappy_raw_admit(s, src, avail_in, avail_in, 1, &len,
+                                     NULL);
         if (rc != ZU_OK) { return rc; }
         if (avail_out >= (size_t) len) {
             uint8_t *dst = (len == 0 || buf->dst == NULL)
@@ -538,7 +618,8 @@ static zu_status raw_decoder_process(void *st, zu_buffer *buf, zu_flush flush)
 
     rc = zu_int_snappy_gather(s, buf);
     if (rc != ZU_OK) { return rc; }
-    rc = zu_int_snappy_raw_admit(s, s->in, s->in_len, &len);
+    rc = zu_int_snappy_raw_admit(s, s->in, s->in_len, s->in_len, 1, &len,
+                                 NULL);
     if (rc != ZU_OK) { return rc; }
     rc = zu_int_snappy_stage(s, (size_t) len);
     if (rc != ZU_OK) { return rc; }
@@ -883,3 +964,19 @@ const zu_codec_vtable zu_int_codec_snappy_raw = {
     raw_bound,
     0, 0
 };
+
+#ifndef ZU_INT_ARCHIVE
+/* zu_internal.h. The vtable is told apart by its decoder, so a decoder of
+   another codec, whose state is not a snappy_state, reads as 0. */
+size_t zu_int_snappy_largest_request(const zu_decoder *d)
+{
+    const zu_codec_vtable *v = NULL;
+    const snappy_state *s = zu_int_decoder_state(d, &v);
+    if (s == NULL || v == NULL ||
+        (v->decoder_process != raw_decoder_process &&
+         v->decoder_process != frame_decoder_process)) {
+        return 0;
+    }
+    return s->asked;
+}
+#endif

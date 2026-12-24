@@ -19,8 +19,8 @@ fuzz/run.sh 60         # 60 seconds per target
 | `fuzz_roundtrip` | every codec's encoder at fuzzer-chosen levels, chunkings and flushes, decoded back by zukomp and by the codec's reference |
 | `fuzz_gzip_header` | the gzip header parser alone, byte at a time |
 | `fuzz_sniff` | detection over arbitrary bytes |
-| `fuzz_stream_boundaries` | decode with fuzzer-chosen chunk splits |
-| `fuzz_lifecycle` | fuzzed sequences of process, finish, reset, free and injected failures on encoder and decoder handles, all seven codecs, checked against a model of design 9's handle lifecycle, against the one-shot API, and against an allocation balance. Its seeds are in `corpus/lifecycle/` (see the README there) |
+| `fuzz_stream_boundaries` | decode with fuzzer-chosen chunk splits, all nine codecs (both Snappy codecs since #189), against the whole-buffer decode and at `max_output` and `expected_size` of the decoded size |
+| `fuzz_lifecycle` | fuzzed sequences of process, finish, reset, free and injected failures on encoder and decoder handles, all nine codecs (both Snappy codecs since #189), checked against a model of design 9's handle lifecycle, against the one-shot API, and against an allocation balance. Its seeds are in `corpus/lifecycle/` (see the README there) |
 | `fuzz_zip_reader` | the ZIP reader `libzukomp.a` ships (#37), built as the archive builds it: open from memory, stat, locate, extract through the iterator, into memory and through a write callback, with oracles (below) |
 
 Two decisions worth knowing:

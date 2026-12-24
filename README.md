@@ -122,9 +122,12 @@ const zukomp_api_v1 *api = zukomp_static_api();
 That table is complete and constant: `register_codec` returns
 `ZU_ERR_UNSUPPORTED`, and the codecs are those of the zukomp the consumer was
 built against. Its vendored zstd, LZ4 and Snappy symbols are renamed
-`zukompv_*`, so the archive links beside a package's own copy of any of them;
-miniz keeps its names, since `miniz.h` is the interface. An installed zukomp
-carries
+`zukompv_*`, so the archive links beside a package's own copy of any of them.
+miniz keeps its names, since `miniz.h` is the interface, so a package linking
+the archive must not link another miniz: the linker would let that copy stand
+in for the archive's, with no error, and the archive's DEFLATE, zlib and gzip
+codecs would run it, without zukomp's fixes to miniz's decoder. An installed
+zukomp carries
 
 ```
 zukomp/include/miniz.h

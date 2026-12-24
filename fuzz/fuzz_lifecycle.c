@@ -32,7 +32,7 @@
  *     libzstd and liblz4, not only the core's handles).
  *
  * Input layout:
- *   [0] codec, mod 7
+ *   [0] codec, mod 9, in lc_codecs[] order
  *   [1] bit 0 ZU_DEC_REJECT_TRAILING, bit 1 ZU_DEC_CONCAT_MEMBERS,
  *       bit 2 a small max_output, bit 3 corrupt one byte of the stream,
  *       bit 4 append three bytes of junk, bit 5 ZU_DEC_EXPECTED_SIZE,
@@ -83,10 +83,14 @@ static uint8_t lc_stream[LC_ENC_CAP + 3];
 static uint8_t lc_ref[LC_DEC_CAP];
 static uint8_t lc_got[LC_DEC_CAP];
 
-static const zu_codec lc_codecs[7] = {
+/* Every built-in codec. The Snappy pair came last (#189), so a seed written
+   for the first seven still names the codec it was written for. */
+static const zu_codec lc_codecs[9] = {
     ZU_CODEC_IDENTITY, ZU_CODEC_DEFLATE_RAW, ZU_CODEC_ZLIB, ZU_CODEC_GZIP,
-    ZU_CODEC_ZSTD, ZU_CODEC_LZ4_FRAME, ZU_CODEC_LZ4_BLOCK
+    ZU_CODEC_ZSTD, ZU_CODEC_LZ4_FRAME, ZU_CODEC_LZ4_BLOCK,
+    ZU_CODEC_SNAPPY_FRAME, ZU_CODEC_SNAPPY_RAW
 };
+#define LC_N_CODECS (sizeof(lc_codecs) / sizeof(lc_codecs[0]))
 static const zu_status lc_injectable[5] = {
     ZU_ERR_MEMORY, ZU_ERR_INTERNAL, ZU_ERR_INVALID_DATA, ZU_ERR_CHECKSUM,
     ZU_ERR_TRUNCATED
@@ -254,7 +258,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     zu_fuzz_init();
     if (size < 5) { return 0; }
 
-    const zu_codec codec  = lc_codecs[data[0] % 7];
+    const zu_codec codec  = lc_codecs[data[0] % LC_N_CODECS];
     const uint8_t  bits   = data[1];
     const uint8_t  param  = data[2];
     size_t         plen   = data[3];

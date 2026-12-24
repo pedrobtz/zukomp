@@ -610,6 +610,18 @@ void zu_int_decoder_inject(zu_decoder *d, zu_status st)
     }
 }
 
+#ifndef ZU_INT_ARCHIVE
+/* zu_internal.h: what zu_int_snappy_largest_request() reads through. */
+const void *zu_int_decoder_state(const zu_decoder *d,
+                                 const zu_codec_vtable **vtable)
+{
+    if (vtable != NULL) {
+        *vtable = (d != NULL) ? d->vtable : NULL;
+    }
+    return (d != NULL) ? d->state : NULL;
+}
+#endif
+
 /* -- one-shot ------------------------------------------------------------ */
 
 zu_status zu_compress_bound(zu_codec codec, int32_t level, size_t n, size_t *out)

@@ -520,8 +520,18 @@ typedef struct {
  *
  * Byte for byte, its codecs produce what zukomp_api()'s do: the same sources
  * compiled a second time. The archive's copies of zstd, lz4 and snappy carry
- * renamed symbols and all of it has hidden visibility, so it links into a
- * shared object that has, or sits beside, another copy of any of them. */
+ * renamed symbols (zukompv_), so it links into a shared object that has, or
+ * sits beside, another copy of any of those three. Its symbols have hidden
+ * visibility, except on Windows, where R exports from a .def file instead.
+ *
+ * miniz is the exception: it keeps its names, because miniz.h is installed
+ * and a consumer calls mz_zip_* by name (design decision 36). So a consumer
+ * of the archive gets the archive's miniz and must not link a second one.
+ * The linker takes the first definition of a name it meets, with no error,
+ * so another miniz in the same link can become the one the archive's
+ * deflate-raw, zlib and gzip run: without zukomp's miniz patches (a match
+ * reaching before the output, a table with no end-of-block code, reserved
+ * codes, all accepted again) and without the byte-for-byte promise above. */
 const zukomp_api_v1 *zukomp_static_api(void);
 
 #ifdef __cplusplus

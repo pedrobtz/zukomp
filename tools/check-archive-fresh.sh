@@ -9,11 +9,11 @@
 # delivered to zuxlsx.
 #
 # This builds a copy of the tracked tree in place, changes MZ_VERSION in the
-# vendored header, and rebuilds -- once with --preclean, once without -- then
-# requires the new version string in the installed archive as well as in
-# zukomp.so. The string is a literal both compile in (mz_version() returns
-# it; komp_info()$vendored reads the macro), so finding it is finding a
-# rebuilt object.
+# vendored header, and rebuilds -- with --preclean, without, and with --clean
+# as well (#184) -- then requires the new version string in the installed
+# archive as well as in zukomp.so. The string is a literal both compile in
+# (mz_version() returns it; komp_info()$vendored reads the macro), so finding
+# it is finding a rebuilt object.
 #
 #   ./tools/check-archive-fresh.sh
 set -eu
@@ -82,5 +82,11 @@ else
     echo "FAIL  incremental: libzukomp.a does not carry 9.9.2-zukomp-probe"
     fail=1
 fi
+
+# --clean runs shlib-clean after the build and before install.libs.R, so a
+# rule that removes the archive there leaves nothing to install (#184).
+bump "9.9.3-zukomp-probe"
+install --preclean --clean
+probe "after --preclean --clean" "9.9.3-zukomp-probe" || fail=1
 
 exit $fail

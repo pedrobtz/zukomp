@@ -48,6 +48,12 @@
   consumer still defines only `MINIZ_NO_ZLIB_COMPATIBLE_NAMES`. The archive
   grows by about 87 KB (215 KB to 302 KB on macOS arm64).
 
+## Bug fixes
+
+* `R CMD INSTALL --clean` no longer fails. It removed `libzukomp.a` before
+  the package could install it; CRAN's additional musl check showed it
+  (#184).
+
 # zukomp 0.2.0
 
 This release adds the zstd and LZ4 codecs, a feature rather than a fix.

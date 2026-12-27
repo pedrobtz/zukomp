@@ -11,9 +11,9 @@
 # This builds a copy of the tracked tree in place, changes MZ_VERSION in the
 # vendored header, and rebuilds -- with --preclean, without, and with --clean
 # as well (#184) -- then requires the new version string in the installed
-# archive as well as in zukomp.so. The string is a literal both compile in (mz_version() returns
-# it; komp_info()$vendored reads the macro), so finding it is finding a
-# rebuilt object.
+# archive as well as in zukomp.so. The string is a literal both compile in
+# (mz_version() returns it; komp_info()$vendored reads the macro), so finding
+# it is finding a rebuilt object.
 #
 #   ./tools/check-archive-fresh.sh
 set -eu

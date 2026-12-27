@@ -62,7 +62,7 @@ CORE_OBJECTS = \
 #
 # "all" must be the first target in this file: make takes the first target
 # it reads as the default goal (Writing R Extensions 1.2.1).
-.PHONY: all zuarchive-archive-clean
+.PHONY: all
 
 all: $(SHLIB) libzuarchive.a
 
@@ -70,10 +70,8 @@ libzuarchive.a: $(CORE_OBJECTS)
 	rm -f libzuarchive.a
 	$(AR) rcs libzuarchive.a $(CORE_OBJECTS)
 
-# R's shlib-clean (--preclean, R CMD INSTALL's cleanup) knows only OBJECTS
-# and the shared object; this adds the archive, so an in-tree rebuild never
-# installs a stale one. A target without a recipe adds prerequisites.
-shlib-clean: zuarchive-archive-clean
-
-zuarchive-archive-clean:
-	rm -f libzuarchive.a
+# No shlib-clean rule for the archive. R's own removes OBJECTS, which holds
+# CORE_OBJECTS, so the next build makes them and the archive again, never a
+# stale one. A rule that removed libzuarchive.a here would also run under
+# R CMD INSTALL --clean, after the build and before install.libs.R, which
+# would then have no archive to install (pedrobtz/zukomp#184).

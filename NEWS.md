@@ -163,6 +163,10 @@ This release adds the zstd and LZ4 codecs, a feature rather than a fix.
 
 ## Bug fixes
 
+* `R CMD INSTALL --clean` no longer fails. It removed `libzukomp.a` before
+  the package could install it; CRAN's additional musl check showed it
+  (#184).
+
 * The drive loop behind `komp_compress()` and `komp_decompress()` created
   its stream handle before the external pointer that owns it, so a longjmp
   while allocating that pointer leaked the handle. The owner is created

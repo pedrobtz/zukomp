@@ -282,10 +282,15 @@ archive/snappy.o: vendor/snappy/snappy.c
 # rebuild shipped the old archive beside a new miniz.h (#76). A target
 # without a recipe adds prerequisites to R's rule rather than replacing it,
 # which is plain POSIX make. tools/check-archive-fresh.sh is the test.
+#
+# Its objects only, never libzukomp.a itself: R CMD INSTALL --clean runs
+# shlib-clean after the build and before install.libs.R, which then had no
+# archive to install (#184). Removing the objects is enough, because the
+# next build makes them again and so the archive too.
 shlib-clean: zukomp-archive-clean
 
 zukomp-archive-clean:
-	rm -f libzukomp.a vendor/miniz/miniz_zip.o $(ARCHIVE_OBJECTS)
+	rm -f vendor/miniz/miniz_zip.o $(ARCHIVE_OBJECTS)
 
 libzukomp.a: vendor/miniz/miniz_zip.o $(ARCHIVE_OBJECTS)
 	rm -f libzukomp.a

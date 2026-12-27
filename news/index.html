@@ -55,6 +55,11 @@
 <a class="anchor" aria-label="anchor" href="#the-zip-writer-in-libzukompa-development-version"></a></h3>
 <ul><li>For packages linking the static library: <code>libzukomp.a</code> now carries miniz’s ZIP writer, <code>mz_zip_writer_*</code>, beside the reader, so <code>zuarchive</code> can write ZIP files from the same miniz instead of vendoring a second one (<a href="https://github.com/pedrobtz/zukomp/issues/174" class="external-link">#174</a>). It writes to memory, through a write callback or to a file. <code>zukomp.so</code> is unchanged and still contains no ZIP code. A local patch (<code>MINIZ_NO_CLOCK</code>) keeps the writer from reading the clock or the time zone: a member added without a time gets zero date and time fields, and a given time is stored as its UTC date and time, clamped to 1980-2107, so the same members and times give the same bytes on every machine. A consumer still defines only <code>MINIZ_NO_ZLIB_COMPATIBLE_NAMES</code>. The archive grows by about 87 KB (215 KB to 302 KB on macOS arm64).</li>
 </ul></div>
+<div class="section level3">
+<h3 id="bug-fixes-development-version">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-development-version"></a></h3>
+<ul><li>
+<code>R CMD INSTALL --clean</code> no longer fails. It removed <code>libzukomp.a</code> before the package could install it; CRAN’s additional musl check showed it (<a href="https://github.com/pedrobtz/zukomp/issues/184" class="external-link">#184</a>).</li>
+</ul></div>
 </div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="0.2.0" id="zukomp-020">zukomp 0.2.0<a class="anchor" aria-label="anchor" href="#zukomp-020"></a></h2><p class="text-muted">CRAN release: 2026-11-23</p>

@@ -36,7 +36,9 @@ LIB=$(cd "$LIB" && { pwd -W 2>/dev/null || pwd; })
 export R_LIBS="$LIB"
 
 echo "==> installing zuarchive"
-R CMD INSTALL --preclean --no-multiarch --library="$LIB" . >/dev/null
+# --clean too: it cleans before install.libs.R runs, and must leave it the
+# archive (pedrobtz/zukomp#184).
+R CMD INSTALL --preclean --clean --no-multiarch --library="$LIB" . >/dev/null
 
 echo "==> the static archive and the headers are installed"
 ZUARCHIVE_LIB=$(Rscript --vanilla -e 'arch <- .Platform$r_arch; d <- if (nzchar(arch)) system.file("lib", arch, package = "zuarchive") else ""; if (!nzchar(d)) d <- system.file("lib", package = "zuarchive"); cat(d)')

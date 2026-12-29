@@ -1,7 +1,7 @@
-/* The path route of the fuzz harnesses (#61). Each reader opens an
+/* The path route of the fuzz harnesses (zuarchive#61). Each reader opens an
  * archive from memory or from a path, and the path route has code of its
  * own: sizes from the file, reads at an offset that may come up short, a
- * compressed tar's head read from the file. tools/fuzz/zip.c, tar.c and
+ * compressed tar's head read from the file. fuzz/zuar/zip.c, tar.c and
  * cfb.c write about half their inputs (route_wanted()) to a file, open
  * them by path as well, and require the same status, the same listing
  * and the same bytes from every member as the memory route gives: a

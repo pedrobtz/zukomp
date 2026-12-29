@@ -1,15 +1,15 @@
-/* libFuzzer harness for the ZIP reader (src/core/zuar_zip.c), with no R in
+/* libFuzzer harness for the ZIP reader (src/zuar/zuar_zip.c), with no R in
  * the loop. .github/workflows/fuzz.yaml builds it as
  *
  *   clang <cflags> -fsanitize=fuzzer,address,undefined \
- *     tools/fuzz/zip.c src/core/zuar_zip.c src/core/zuar_codec.c \
+ *     fuzz/zuar/zip.c src/zuar/zuar_zip.c src/zuar/zuar_codec.c \
  *     -o fuzz-target
  *
- * with miniz compiled in from zukomp's source at the commit zuarchive
- * links (src/vendor/miniz), so the sanitizers see miniz's central
- * directory parsing as well as ours, and zukomp's codecs (the wrappers in
- * src/archive/ that make libzukomp.a, named in <cflags>) for method 93,
- * Zstandard, which zuar_codec.c reaches through zukomp_static_api().
+ * with miniz compiled in from src/vendor/miniz, so the sanitizers see
+ * miniz's central directory parsing as well as ours, and zukomp's codecs
+ * (the wrappers in src/archive/ that make libzukomp.a, named in <cflags>)
+ * for method 93, Zstandard, which zuar_codec.c reaches through
+ * zuar_int_codec_api(), the static table in this build.
  *
  * Every input is opened as an archive in memory, and every member that
  * passes zuar_zip_check() is streamed twice, in two chunkings. The oracle
@@ -36,7 +36,7 @@
  *     push stream's bytes exactly, otherwise a prefix of them; a piece
  *     is short only at the end, and a call after the end or a failure
  *     returns the same again with nothing.
- *   - the path route (tools/fuzz/path_route.h, #61): about half the
+ *   - the path route (fuzz/zuar/path_route.h, zuarchive#61): about half the
  *     inputs, and every replayed one, are also written to a file and
  *     opened by path, which must give the memory route's status,
  *     listing, checks and streamed bytes;

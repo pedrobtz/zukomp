@@ -1,4 +1,4 @@
-# libFuzzer dictionary for tools/fuzz/zip.c: the ZIP format's signatures and
+# libFuzzer dictionary for fuzz/zuar/zip.c: the ZIP format's signatures and
 # the extra-field tags the reader decodes (APPNOTE.TXT 4.3, 4.5, 4.6).
 local_header="PK\x03\x04"
 central_header="PK\x01\x02"

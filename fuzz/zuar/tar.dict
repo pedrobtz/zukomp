@@ -1,4 +1,4 @@
-# libFuzzer dictionary for tools/fuzz/tar.c: the tar magic numbers and
+# libFuzzer dictionary for fuzz/zuar/tar.c: the tar magic numbers and
 # type flags, pax keys and the GNU long name name, and the compressors'
 # magic numbers the reader refuses (POSIX.1-2017 ustar and pax; GNU tar's
 # manual; star).

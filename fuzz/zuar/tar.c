@@ -1,14 +1,14 @@
-/* libFuzzer harness for the tar reader (src/core/zuar_tar.c, roadmap
+/* libFuzzer harness for the tar reader (src/zuar/zuar_tar.c, roadmap
  * Stage 5), with no R in the loop. .github/workflows/fuzz.yaml builds it
  * as
  *
  *   clang <cflags> -fsanitize=fuzzer,address,undefined \
- *     tools/fuzz/tar.c src/core/zuar_tar.c src/core/zuar_tarw.c \
- *     src/core/zuar_codec.c -o fuzz-target
+ *     fuzz/zuar/tar.c src/zuar/zuar_tar.c src/zuar/zuar_tarw.c \
+ *     src/zuar/zuar_codec.c -o fuzz-target
  *
- * with zukomp's codecs and miniz compiled in from zukomp's source (the
- * wrappers in src/archive/ that make libzukomp.a, and src/vendor/miniz,
- * named in <cflags>), for a tar inside gzip, zstd or lz4 (roadmap
+ * with zukomp's codecs and miniz compiled in (the wrappers in
+ * src/archive/ that make libzukomp.a, and src/vendor/miniz, named in
+ * <cflags>), for a tar inside gzip, zstd or lz4 (zuarchive's roadmap
  * Stage 6).
  *
  * Every input is opened as a tar in memory, and every member is read
@@ -45,7 +45,7 @@
  *     zuar_tarw_header() (the writer's header code) with its data, and the
  *     new archive read back, gives the same names, sizes, whole-second
  *     times and bytes.
- *   - the path route (tools/fuzz/path_route.h, #61): about half the
+ *   - the path route (fuzz/zuar/path_route.h, zuarchive#61): about half the
  *     inputs, and every replayed one, are also written to a file and
  *     opened by path, which must give the memory route's status,
  *     listing, checks and streamed bytes;

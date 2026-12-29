@@ -1,10 +1,10 @@
-/* libFuzzer harness for the Compound File reader (src/core/zuar_cfb.c),
- * with no R in the loop; the successor of zuxlsx's tools/fuzz/ole2_fuzz.c
+/* libFuzzer harness for the Compound File reader (src/zuar/zuar_cfb.c),
+ * with no R in the loop; the successor of zuxlsx's fuzz/zuar/ole2_fuzz.c
  * (pedrobtz/zuxlsx@ffcb83d), which drove the same reader through its
  * root-only API. .github/workflows/fuzz.yaml builds it as
  *
  *   clang <cflags> -fsanitize=fuzzer,address,undefined \
- *     tools/fuzz/cfb.c src/core/zuar_cfb.c -o fuzz-target
+ *     fuzz/zuar/cfb.c src/zuar/zuar_cfb.c -o fuzz-target
  *
  * Every input is opened as a Compound File in memory, and every stream is
  * read three times: whole, and in two chunkings. The oracle goes beyond
@@ -27,7 +27,7 @@
  *     first byte, and memory has no read errors), with ZUAR_E_MALFORMED;
  *   - the three readings agree on the status and the bytes, and a fixed
  *     chunking hands over pieces of exactly that size but the last.
- *   - the path route (tools/fuzz/path_route.h, #61): about half the
+ *   - the path route (fuzz/zuar/path_route.h, zuarchive#61): about half the
  *     inputs, and every replayed one, are also written to a file and
  *     opened by path, which must give the memory route's status,
  *     listing, checks and streamed bytes;

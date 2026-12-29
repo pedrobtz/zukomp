@@ -1,4 +1,4 @@
-# libFuzzer dictionary for tools/fuzz/cfb.c: the fixed values of the
+# libFuzzer dictionary for fuzz/zuar/cfb.c: the fixed values of the
 # Compound File format ([MS-CFB] 2.2, 2.3, 2.6), little-endian.
 signature="\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"
 byte_order="\xFE\xFF"

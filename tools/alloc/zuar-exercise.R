@@ -1,23 +1,25 @@
-# The workload of .github/workflows/alloc-failure.yaml, which runs it once
-# per allocation with that allocation failed: every reader over both
-# routes, a path and bytes in memory, a stored member and a deflated one.
+# The archive layer's workload of .github/workflows/alloc-failure.yaml (its
+# alloc-failure-archive job; from zuarchive, #208), which runs it once per
+# allocation with that allocation failed: every reader over both routes, a
+# path and bytes in memory, a stored member and a deflated one.
 #
-#   R_ENABLE_JIT=0 Rscript tools/alloc-exercise.R             # the workload
-#   R_ENABLE_JIT=0 Rscript tools/alloc-exercise.R --baseline  # its floor
+#   R_ENABLE_JIT=0 Rscript tools/alloc/zuar-exercise.R             # workload
+#   R_ENABLE_JIT=0 Rscript tools/alloc/zuar-exercise.R --baseline  # floor
 #
 # Run from the source tree's root. With --baseline it stops after the
-# setup, just before the first zuarchive call, so the sweep's range is
-# zuarchive's own work. An injected failure must end the run with an error
-# (R's "cannot allocate", or zuarchive's "out of memory"); a result that
+# setup, just before the first archive_*() call, so the sweep's range is
+# the archive layer's own work. An injected failure must end the run with an
+# error (R's "cannot allocate", or the archive layer's "zuarchive: out of
+# memory", ZUAR_E_NOMEM in R/archive-conditions.R); a result that
 # comes back wrong stops it with "wrong result", which the sweep reports as
 # a failure that did not say why. The JIT is off so the byte compiler's own
 # allocations do not take positions in the sweep.
 
 baseline <- "--baseline" %in% commandArgs(trailingOnly = TRUE)
-suppressMessages(library(zuarchive))
+suppressMessages(library(zukomp))
 
-stored <- system.file("extdata", "hello.zip", package = "zuarchive")
-deflated <- file.path("tests", "testthat", "fixtures", "go", "test.zip")
+stored <- system.file("extdata", "hello.zip", package = "zukomp")
+deflated <- file.path("tests", "testthat", "fixtures-archive", "go", "test.zip")
 if (!file.exists(deflated)) {
   stop("run from the source tree's root")
 }

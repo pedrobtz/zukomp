@@ -23,6 +23,8 @@ SEXP zukomptest_api_for_version(SEXP version);
 SEXP zukomptest_resolve_callable(SEXP name);
 SEXP zukomptest_threads(SEXP threads, SEXP rounds);
 SEXP zukomptest_page_caps(void);
+SEXP zukomptest_archive_api(void);
+SEXP zukomptest_archive_members(SEXP bytes);
 
 static const R_CallMethodDef call_methods[] = {
     {"zukomptest_roundtrip_via_c", (DL_FUNC) &zukomptest_roundtrip_via_c, 1},
@@ -38,6 +40,8 @@ static const R_CallMethodDef call_methods[] = {
     {"zukomptest_resolve_callable", (DL_FUNC) &zukomptest_resolve_callable, 1},
     {"zukomptest_threads",        (DL_FUNC) &zukomptest_threads,        2},
     {"zukomptest_page_caps",      (DL_FUNC) &zukomptest_page_caps,      0},
+    {"zukomptest_archive_api",    (DL_FUNC) &zukomptest_archive_api,    0},
+    {"zukomptest_archive_members", (DL_FUNC) &zukomptest_archive_members, 1},
     {NULL, NULL, 0}
 };
 

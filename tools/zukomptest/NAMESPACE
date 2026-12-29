@@ -15,6 +15,8 @@ useDynLib(zukomptest, .registration = TRUE)
 importFrom(zukomp, komp_codecs)
 
 export(api_for_version)
+export(archive_api_via_c)
+export(archive_members_via_c)
 export(codec_for_token)
 export(codec_levels_via_c)
 export(compress_one_via_c)

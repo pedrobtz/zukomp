@@ -200,10 +200,59 @@ jobs:
 
   # The one job that takes the profile; see the header for why. Step 500 on a
   # pull request, step 100 nightly, on dispatch and under the `full-ci` label.
+  #
+  # The archive layer's tests came with #208. At step 100 they took 62 to
+  # 72 minutes of zuarchive's own job, beside about 27 for zukomp's here,
+  # so the job gets 180 minutes rather than the default 120; zuarchive's
+  # had 150 for its half alone.
   gctorture:
     uses: pedrobtz/r-actions/.github/workflows/gctorture.yml@v1
     with:
       profile: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && 'quick' || 'full' }}
+      timeout-minutes: 180
+
+  # A scheduled failure otherwise notifies only whoever last edited the cron
+  # line, as zuarchive's gctorture.yaml had it: one open issue, labelled
+  # gctorture, while the scheduled run is red. It opens it, comments on it
+  # at each further failure, and closes it on the next green run.
+  gctorture-report:
+    needs: gctorture
+    # always(), so a failed or timed-out run is reported rather than skipping
+    # this job; skipped means a docs-only change and says nothing.
+    if: ${{ always() && github.event_name == 'schedule' && needs.gctorture.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the gctorture issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RESULT: ${{ needs.gctorture.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          open=$(gh issue list --repo "$REPO" --label gctorture --state open \
+                   --json number --jq '.[0].number // empty')
+          if [ "$RESULT" = success ]; then
+            if [ -n "$open" ]; then
+              gh issue close "$open" --repo "$REPO" --comment "Green again on ${SHA:0:7}: $RUN"
+            fi
+            exit 0
+          fi
+          # A job that reached timeout-minutes is `cancelled`; that is a
+          # failure here too.
+          body="Scheduled gctorture at step 100 ended \`$RESULT\` on ${SHA:0:7}: $RUN"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$REPO" --body "$body"
+          else
+            gh label create gctorture --repo "$REPO" --color B60205 \
+              --description "Scheduled gctorture run is failing" --force
+            gh issue create --repo "$REPO" --label gctorture \
+              --title "Scheduled gctorture fails" --body "$body"
+          fi
 
   # Fail on findings: the package is at zero now, so the next one is a
   # regression, and a warning nobody opens is not how you learn about it.
@@ -254,6 +303,71 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q gcc-multilib
           make -C ctest BUILD=build-32 BIN=zkt_ctest_32 CFLAGS='-O2 -g -m32' run
+      # The archive layer's two C suites (ctest/zuar, from zuarchive, #208):
+      # its R-free core, and its C interface with the out-of-order
+      # lifecycle, re-entry and fork tests. Plain under the Makefile's
+      # -Werror, then under ASan and UBSan, failing on any report, as
+      # zuarchive's tools/ci/platform.sh ran them on Ubuntu (zuarchive#57).
+      # test-archive-ctest.R runs them unsanitised. ctest/zuar builds
+      # zukomp's half of libzukomp.a from this tree with the same flags, so
+      # the sanitizers see miniz's ZIP layer and the codecs too; `clean`
+      # between the two, or the plain objects are linked.
+      - name: The archive layer's C suites, plain and under ASan and UBSan
+        run: |
+          make -C ctest/zuar
+          make -C ctest/zuar clean
+          ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 \
+            UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+            make -C ctest/zuar run CC=clang \
+            CFLAGS='-g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer'
+
+  # The archive layer's outside oracles (#208), each required here rather
+  # than skipped when absent: the zip package, which test-ci-zip.R
+  # compares the reader and the writer with and which zukomp may not
+  # depend on (the file is .Rbuildignore'd, so R CMD check never sees it);
+  # Info-ZIP's unzip and bsdtar for the ZIP writer (helper-zipwrite.R);
+  # and Python's olefile for the Compound File reader (helper-cfb.R).
+  # ZUARCHIVE_SYSTEM_TOOLS=required turns a missing tool into a failure,
+  # as zuarchive's coverage job did; ZUARCHIVE_BIG_TESTS runs the 4 GiB
+  # ZIP64 tests, test-ci-zip.R's among them. The whole suite runs, so the
+  # oracles are checked against the build every other test sees.
+  oracles:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      NOT_CRAN: "true"
+      ZUARCHIVE_SYSTEM_TOOLS: required
+      ZUARCHIVE_PYTHON: /usr/bin/python3
+      ZUARCHIVE_BIG_TESTS: "true"
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install unzip, bsdtar and olefile
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends unzip libarchive-tools python3-olefile
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: any::zip, any::testthat, any::devtools
+          needs: check
+
+      # skip_if_not_installed("zip") would otherwise turn a failed install
+      # into a green job that compared nothing.
+      - name: The zip package is installed
+        shell: Rscript {0}
+        run: stopifnot(requireNamespace("zip", quietly = TRUE))
+
+      - name: Run the suite with every archive oracle required
+        shell: Rscript {0}
+        run: devtools::test(stop_on_failure = TRUE)
 
   # GCC's -fanalyzer over the C (#12): symbolic execution of the error paths
   # -- a leak when a codec's _new fails half-way, a double free on reset, a

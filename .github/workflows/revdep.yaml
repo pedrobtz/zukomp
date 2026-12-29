@@ -1,0 +1,48 @@
+# zukomp's family consumers built against this checkout (from zuarchive's
+# revdep.yaml, #208): r-actions' revdep.yml installs each repository in
+# tools/revdep/consumers.txt with this zukomp over the one its Remotes
+# bring, and runs its testthat suite. consumer.yaml builds zuxlsx too, on
+# every pull request; this adds zuarrow and zunpy, and the consumers' own
+# tests.
+on:
+  # Only when what a consumer compiles, links or calls changes: the public
+  # headers, the sources the shared object and libzukomp.a are built from,
+  # the build that makes and installs them, the consumer list and this file
+  # (the r-actions README's example; a consumer job has no documentation
+  # gate of its own, the paths are it).
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths:
+      - inst/include/**
+      - src/**
+      - DESCRIPTION
+      - tools/revdep/**
+      - .github/workflows/revdep.yaml
+  # Weekly: a consumer whose own branch moved on can break against zukomp
+  # with no pull request here.
+  schedule:
+    - cron: "48 9 * * 0"
+  workflow_dispatch:
+
+name: revdep
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  revdep:
+    # The CI labels (shared ci rules): ci:docs, ci:minimal and
+    # skip-ci:revdep skip it on a pull request, full-ci never does.
+    if: >-
+      github.event_name != 'pull_request'
+      || contains(github.event.pull_request.labels.*.name, 'full-ci')
+      || !(contains(github.event.pull_request.labels.*.name, 'ci:docs')
+        || contains(github.event.pull_request.labels.*.name, 'ci:minimal')
+        || contains(github.event.pull_request.labels.*.name, 'skip-ci:revdep'))
+    uses: pedrobtz/r-actions/.github/workflows/revdep.yml@v1
+    permissions:
+      contents: read

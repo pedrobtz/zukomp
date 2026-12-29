@@ -1,9 +1,9 @@
 ---
-title: "Get started with zuarchive"
+title: "Archives: ZIP, tar and Compound Files"
 description: "Open, list, read, extract and write ZIP, tar and Compound File archives."
 output: rmarkdown::html_vignette
 vignette: >
-  %\VignetteIndexEntry{Get started with zuarchive}
+  %\VignetteIndexEntry{Archives: ZIP, tar and Compound Files}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---
@@ -13,12 +13,12 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 ```
 
 ```{r setup}
-library(zuarchive)
+library(zukomp)
 ```
 
 Documents, packages and data exports usually come in containers: a
 `.docx` is a ZIP, a source package is a `.tar.gz`, and a legacy `.xls` is a
-Compound File. zuarchive reads all three member by member, with one
+Compound File. zukomp reads all three member by member, with one
 bounded reader that treats every input as hostile. This page uses one
 small ZIP with two members:
 
@@ -130,12 +130,12 @@ archive_read(archive_open(tgz), "hello.txt", as = "text")
 
 ## Where next
 
-- [`archive_limits()`](https://pedrobtz.github.io/zuarchive/reference/archive_limits.html)
+- [`archive_limits()`](https://pedrobtz.github.io/zukomp/reference/archive_limits.html)
   lists each limit, its default and what it counts.
-- [`archive_extract()`](https://pedrobtz.github.io/zuarchive/reference/archive_extract.html)
+- [`archive_extract()`](https://pedrobtz.github.io/zukomp/reference/archive_extract.html)
   gives the path rules and how links are handled.
-- [`archive_list()`](https://pedrobtz.github.io/zuarchive/reference/archive_list.html)
+- [`archive_list()`](https://pedrobtz.github.io/zukomp/reference/archive_list.html)
   says how each format's members are named, Compound File streams
   included.
-- The [reference index](https://pedrobtz.github.io/zuarchive/reference/index.html)
+- The [reference index](https://pedrobtz.github.io/zukomp/reference/index.html)
   lists every function.

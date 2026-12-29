@@ -62,7 +62,7 @@ Those of \code{\link[=archive_read]{archive_read()}}, each with \code{delivered}
 }
 
 \examples{
-z <- archive_open(system.file("extdata", "hello.zip", package = "zuarchive"))
+z <- archive_open(system.file("extdata", "hello.zip", package = "zukomp"))
 archive_stream(z, "hello.txt", function(chunk) print(rawToChar(chunk)),
   chunk_size = 2)
 }

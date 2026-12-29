@@ -98,7 +98,7 @@
 #' @seealso [archive_write()], [archive_read()]
 #' @export
 #' @examples
-#' zip <- system.file("extdata", "hello.zip", package = "zuarchive")
+#' zip <- system.file("extdata", "hello.zip", package = "zukomp")
 #' out <- tempfile()
 #' archive_extract(zip, out)
 #' readLines(file.path(out, "hello.txt"), warn = FALSE)

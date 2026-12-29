@@ -108,7 +108,7 @@
 #' @seealso [archive_read()], [archive_stream()], [archive_open()]
 #' @export
 #' @examples
-#' z <- archive_open(system.file("extdata", "hello.zip", package = "zuarchive"))
+#' z <- archive_open(system.file("extdata", "hello.zip", package = "zukomp"))
 #' archive_list(z)
 archive_list <- function(z) {
   call <- sys.call()
@@ -187,7 +187,7 @@ archive_list <- function(z) {
 #'   [archive_list()]
 #' @export
 #' @examples
-#' z <- archive_open(system.file("extdata", "hello.zip", package = "zuarchive"))
+#' z <- archive_open(system.file("extdata", "hello.zip", package = "zukomp"))
 #' archive_read(z, "hello.txt")
 #' archive_read(z, "hello.txt", as = "text")
 archive_read <- function(z, name, as = "raw") {
@@ -267,7 +267,7 @@ archive_read <- function(z, name, as = "raw") {
 #' @seealso [archive_read()]
 #' @export
 #' @examples
-#' z <- archive_open(system.file("extdata", "hello.zip", package = "zuarchive"))
+#' z <- archive_open(system.file("extdata", "hello.zip", package = "zukomp"))
 #' archive_stream(z, "hello.txt", function(chunk) print(rawToChar(chunk)),
 #'   chunk_size = 2)
 archive_stream <- function(z, name, callback, chunk_size = 65536) {

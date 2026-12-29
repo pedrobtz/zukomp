@@ -70,7 +70,7 @@ The condition carries \code{member}, the name asked for.
 }
 
 \examples{
-z <- archive_open(system.file("extdata", "hello.zip", package = "zuarchive"))
+z <- archive_open(system.file("extdata", "hello.zip", package = "zukomp"))
 archive_read(z, "hello.txt")
 archive_read(z, "hello.txt", as = "text")
 }

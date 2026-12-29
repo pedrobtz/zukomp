@@ -120,7 +120,7 @@ name that is empty or contains \code{/}.
 }
 
 \examples{
-z <- archive_open(system.file("extdata", "hello.zip", package = "zuarchive"))
+z <- archive_open(system.file("extdata", "hello.zip", package = "zukomp"))
 archive_list(z)
 }
 \seealso{

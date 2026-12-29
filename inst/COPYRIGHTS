@@ -34,28 +34,31 @@ Authorship credited in the bundled sources, beyond the copyright lines above:
 All of the above are listed in Authors@R in DESCRIPTION, with 'ctb' and,
 where they hold copyright, 'cph' roles.
 
-The bundled copy is compiled twice, from the same sources, with two different
-sets of MINIZ_NO_* flags (see src/Makevars):
+The bundled copy is compiled once (vendor/miniz/miniz_zip.o in
+src/Makevars), and that one object is linked into both of the places below.
+The ZIP reader and writer, stdio and timestamps are left in; MINIZ_NO_CLOCK
+is set so the writer reads no clock and no time zone; the PNG writer is
+compiled out; and miniz's zlib-compatible names are disabled so nothing
+collides with the zlib R links. (Before 0.3.0 zukomp.so had a second,
+narrower compilation without the ZIP layer.)
 
-  zukomp.so             the codecs. The ZIP reader and writer, the PNG
-                        writer, all file I/O and all clock access are
-                        compiled out, and miniz's zlib-compatible names are
-                        disabled so nothing collides with the zlib R links.
+  zukomp.so             the codecs, and since 0.3.0 the archive layer
+                        behind archive_*() (formerly the zuarchive
+                        package, see the end of this file). Nothing of
+                        miniz is exported from it.
 
   libzukomp.a           the LinkingTo surface, for a consumer that has to
                         read or write a ZIP container, or decode with no R
-                        loaded. Same sources and same patches, with the ZIP
-                        reader and writer, stdio and timestamps left in, and
-                        MINIZ_NO_CLOCK set so the writer reads no clock and
-                        no time zone. It also holds the codecs, zstd, lz4
-                        and Snappy included (see below).
+                        loaded. It also holds the codecs, zstd, lz4
+                        and Snappy included (see below), and the archive
+                        layer's objects.
 
 An installed zukomp therefore contains third-party code in three places:
 compiled into <zukomp>/libs/, compiled into <zukomp>/lib/ as libzukomp.a,
 and as the patched header <zukomp>/include/miniz.h. miniz's licence is
 installed at <zukomp>/licenses/miniz-LICENSE, covering all three.
 
-Both compilations carry the same seven local patches, all under
+The compilation carries seven local patches, all under
 tools/patches/miniz/:
 
   0001-guard-png-writer.patch        puts the PNG writer behind
@@ -290,3 +293,34 @@ zukompv_ there; its header is not installed.
 
 Google Inc., carquet's contributors and Johan HG Natter are listed in
 Authors@R in DESCRIPTION.
+
+-------------------------------------------------------------------------------
+The archive layer (src/zuar/, src/zuarchive.c; formerly zuarchive)
+-------------------------------------------------------------------------------
+
+The ZIP, tar and Compound File readers and writers came from the zuarchive
+package (https://github.com/pedrobtz/zuarchive, 0.1.0), Copyright 2026
+Pedro Baltazar, under the same MIT licence, and joined zukomp in 0.3.0. Its
+test data includes third-party files:
+
+tests/testthat/fixtures-archive/go/
+  ZIP archives from Go's archive/zip test data (src/archive/zip/testdata,
+  tag go1.25.0), used unmodified as a test corpus.
+  Copyright 2009 The Go Authors.
+  BSD-3-Clause; the full licence is tests/testthat/fixtures-archive/go/LICENSE.
+
+tests/testthat/fixtures-archive/go-tar/
+  tar archives from Go's archive/tar test data (src/archive/tar/testdata,
+  tag go1.25.0), used unmodified as a test corpus.
+  Copyright 2009 The Go Authors.
+  BSD-3-Clause; the full licence is
+  tests/testthat/fixtures-archive/go-tar/LICENSE.
+
+src/zuar/zuar_cfb.c, tests/testthat/fixtures-archive/cfb/zuxlsx/
+  The Compound File reader is adapted from zuxlsx's src/cfb.c, and the
+  fixtures are copied unmodified from zuxlsx's tests/testthat/fixtures/ole2/,
+  at commit ffcb83de9ce9ea9784057e3a3b15819811cc1c97
+  (https://github.com/pedrobtz/zuxlsx). Copyright 2026 Pedro Baltazar,
+  the same holder, under the same MIT licence.
+
+The Go Authors are listed in Authors@R in DESCRIPTION.

@@ -42,3 +42,11 @@ const zukomp_api_v1 *zukomp_static_api(void)
 {
     return &zu_int_static_api_v1;
 }
+
+/* The archive layer's codecs (src/zuar/zuar_codec.c, #208): in libzukomp.a,
+   this const table, so zuarchive's readers decode with no R in the process.
+   zukomp.so defines it in zukomp_api.c instead. */
+const zukomp_api_v1 *zuar_int_codec_api(void)
+{
+    return &zu_int_static_api_v1;
+}

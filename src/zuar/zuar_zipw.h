@@ -1,5 +1,5 @@
 /* The ZIP writer (roadmap Stage 3, design sections 2 and 5), R-free like
- * the rest of core/, over miniz's mz_zip_writer_* in zukomp's libzukomp.a
+ * the rest of zuar/, over miniz's mz_zip_writer_* in zukomp's libzukomp.a
  * (design D1, pedrobtz/zukomp#174).
  *
  * miniz lays out each member; this file decides everything that makes the

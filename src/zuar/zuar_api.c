@@ -2,7 +2,7 @@
  * section 5): one zuar_archive over whichever of the three readers its
  * bytes need, the functions consumers call by name from libzuarchive.a,
  * and the table zuarchive_static_api() returns and ../zuarchive.c
- * registers with R_RegisterCCallable(). R-free like the rest of core/.
+ * registers with R_RegisterCCallable(). R-free like the rest of zuar/.
  *
  * An archive holds its reader open from zuar_archive_open_*() to
  * zuar_archive_close(): a C consumer opens once and reads many members,

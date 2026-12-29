@@ -1,5 +1,6 @@
-/* The R glue: .Call entry points over the core in core/. Errors are not
- * raised here. Each entry point returns a status code and R/conditions.R
+/* The R glue: .Call entry points over the archive core in zuar/. Errors
+ * are not raised here. Each entry point returns a status code and
+ * R/archive-conditions.R
  * turns it into a classed condition, so no R error can unwind past memory
  * or a FILE* the C side holds (the unwind guard in .agents/assurance.md).
  *
@@ -27,19 +28,19 @@
 #include <R_ext/Rdynload.h>
 #include <R_ext/Visibility.h>
 
-#include "core/zuar_cfb.h"
-#include "core/zuar_core.h"
-#include "core/zuar_path.h"
-#include "core/zuar_tar.h"
-#include "core/zuar_tarw.h"
-#include "core/zuar_zip.h"
-#include "core/zuar_zipw.h"
+#include "zuar/zuar_cfb.h"
+#include "zuar/zuar_core.h"
+#include "zuar/zuar_path.h"
+#include "zuar/zuar_tar.h"
+#include "zuar/zuar_tarw.h"
+#include "zuar/zuar_zip.h"
+#include "zuar/zuar_zipw.h"
 
 /* zuarchive_api(), as a consumer with Imports: zuarchive resolves the table;
  * the test probes below go through it. */
 #include "../inst/include/zuarchive-r.h"
 
-/* A path string for the core, under core/zuar_fs.h's rule: UTF-8 on
+/* A path string for the core, under zuar/zuar_fs.h's rule: UTF-8 on
  * Windows, where the core opens it through the wide functions, so a name
  * outside the code page opens (R 4.1's native encoding there is the code
  * page); the native encoding elsewhere, the bytes R's own file functions
@@ -311,8 +312,9 @@ SEXP zuarchive_codes(void)
     return out;
 }
 
-/* c(linked, header): mz_version() from the miniz linked out of
- * libzukomp.a, and MZ_VERSION from the miniz.h compiled against. */
+/* c(linked, header): mz_version() from the miniz linked in (src/Makevars'
+ * vendor/miniz/miniz_zip.o, the compilation libzukomp.a carries too), and
+ * MZ_VERSION from the miniz.h compiled against. */
 SEXP zuarchive_miniz_version(void)
 {
     SEXP out = PROTECT(Rf_allocVector(STRSXP, 2));
@@ -1371,11 +1373,11 @@ SEXP zuarchive_tar_write(SEXP path, SEXP names, SEXP files, SEXP sizes,
 
 /* ---- The C interface through R's registered callables (Stage 7) ------
  *
- * R_init_zuarchive registers zuarchive_get_api() (core/zuar_api.c) as the
- * callable "zuarchive_get_api", which <zuarchive-r.h> resolves. The entry
- * points below are test probes only: they drive the interface through the
- * table R_GetCCallable() returns, as a consumer with Imports: zuarchive
- * would, so test-capi.R compares what it reads with archive_read(). No R
+ * R_init_zukomp (init.c) registers zuarchive_get_api() (zuar/zuar_api.c)
+ * as zukomp's callable "zuarchive_get_api", which <zuarchive-r.h> resolves.
+ * The entry points below are test probes only: they drive the interface
+ * through the table R_GetCCallable() returns, as a consumer with Imports:
+ * zukomp would, so test-capi.R compares what it reads with archive_read(). No R
  * memory is allocated while an archive is open outside R_UnwindProtect,
  * whose cleanup closes the archive and frees the buffer. */
 
@@ -1392,7 +1394,7 @@ SEXP zuarchive_capi_table(void)
     zuar_archive_limits lim;
     SEXP out, info, def;
 
-    u.fn = R_GetCCallable("zuarchive", "zuarchive_get_api");
+    u.fn = R_GetCCallable("zukomp", "zuarchive_get_api");
     api = u.get((uint32_t)ZUARCHIVE_ABI_VERSION);
     out = PROTECT(Rf_allocVector(VECSXP, 2));
     info = Rf_allocVector(INTSXP, 5);
@@ -1679,38 +1681,5 @@ SEXP zuarchive_regular(SEXP paths)
     return out;
 }
 
-static const R_CallMethodDef call_methods[] = {
-    {"zuarchive_regular", (DL_FUNC)&zuarchive_regular, 1},
-    {"zuarchive_parent_dirs", (DL_FUNC)&zuarchive_parent_dirs, 2},
-    {"zuarchive_test_tick", (DL_FUNC)&zuarchive_test_tick, 1},
-    {"zuarchive_path_clean", (DL_FUNC)&zuarchive_path_clean, 2},
-    {"zuarchive_zip_write", (DL_FUNC)&zuarchive_zip_write, 6},
-    {"zuarchive_extract", (DL_FUNC)&zuarchive_extract, 8},
-    {"zuarchive_link_resolve", (DL_FUNC)&zuarchive_link_resolve, 3},
-    {"zuarchive_tar_write", (DL_FUNC)&zuarchive_tar_write, 5},
-    {"zuarchive_zip_list", (DL_FUNC)&zuarchive_zip_list, 1},
-    {"zuarchive_zip_read", (DL_FUNC)&zuarchive_zip_read, 2},
-    {"zuarchive_zip_stream", (DL_FUNC)&zuarchive_zip_stream, 5},
-    {"zuarchive_detect", (DL_FUNC)&zuarchive_detect, 1},
-    {"zuarchive_open", (DL_FUNC)&zuarchive_open, 4},
-    {"zuarchive_handle_check", (DL_FUNC)&zuarchive_handle_check, 1},
-    {"zuarchive_handle_info", (DL_FUNC)&zuarchive_handle_info, 1},
-    {"zuarchive_handle_release", (DL_FUNC)&zuarchive_handle_release, 1},
-    {"zuarchive_codes", (DL_FUNC)&zuarchive_codes, 0},
-    {"zuarchive_miniz_version", (DL_FUNC)&zuarchive_miniz_version, 0},
-    {"zuarchive_capi_table", (DL_FUNC)&zuarchive_capi_table, 0},
-    {"zuarchive_capi_read", (DL_FUNC)&zuarchive_capi_read, 5},
-    {NULL, NULL, 0}};
-
-/* The only symbol zuarchive.so exports: src/Makevars builds with
- * $(C_VISIBILITY), and tools/check-symbols.sh holds it to that. */
-void attribute_visible R_init_zuarchive(DllInfo *dll)
-{
-    R_registerRoutines(dll, NULL, call_methods, NULL, NULL);
-    R_useDynamicSymbols(dll, FALSE);
-    /* The C interface's one callable (inst/include/zuarchive-r.h): a table,
-     * so a consumer makes one lookup, as zukomp's zukomp_get_api(). It is
-     * registered by address, so nothing more is exported. */
-    R_RegisterCCallable("zuarchive", "zuarchive_get_api",
-                        (DL_FUNC)&zuarchive_get_api);
-}
+/* The .Call entry points above are registered by R_init_zukomp, in init.c's
+ * table, as C_zuarchive_*: the names R/ calls them by. */

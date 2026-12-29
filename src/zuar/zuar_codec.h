@@ -3,9 +3,10 @@
  * the tar reader (zuar_tar.c) reads a gzip, zstd or lz4 tar through, and
  * the ZIP reader (zuar_zip.c) a method 93 (Zstandard) member.
  *
- * The decoders are zukomp's, reached through zukomp_static_api(), the
- * const, R-free codec table in libzukomp.a (pedrobtz/zukomp#173): no R, no
- * registration, no Imports (design D5). R-free like the rest of core/, so
+ * The decoders are zukomp's, reached through zuar_int_codec_api(): in
+ * libzukomp.a the const, R-free table zukomp_static_api() returns
+ * (pedrobtz/zukomp#173), no R and no registration (design D5); in zukomp.so
+ * the table zukomp_get_api() registers (pedrobtz/zukomp#208). R-free like the rest of zuar/, so
  * ctest/ and the fuzz harnesses build it.
  *
  * The stream decodes on demand into the caller's buffer and holds no more

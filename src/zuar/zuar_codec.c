@@ -1,7 +1,6 @@
-/* See zuar_codec.h. No R headers: this file builds into ctest/ and the fuzz
- * harnesses as it is. zukomp.h comes from zukomp's installed include
- * directory (LinkingTo: zukomp), and zukomp_static_api() from its
- * libzukomp.a. */
+/* See zuar_codec.h. No R headers: this file builds into ctest/zuar/ and the
+ * fuzz harnesses as it is. zukomp.h comes from inst/include, and the codec
+ * table from zuar_int_codec_api(), below. */
 #if !defined(_WIN32)
 /* fseeko() and ftello(), with a 64-bit off_t on 32-bit Linux. */
 #define _FILE_OFFSET_BITS 64
@@ -17,6 +16,14 @@
 #include <string.h>
 
 #include <zukomp.h>
+
+/* The codec table this object decodes through, defined once per build so
+ * that the same object serves both (pedrobtz/zukomp#208): in libzukomp.a by
+ * archive/zukomp_static.c, as zukomp_static_api()'s const table, and in
+ * zukomp.so by zukomp_api.c, as the table zukomp_get_api() registers, so
+ * archive_read() decodes with the codecs komp_decompress() uses. Declared
+ * here and in zu_internal.h, which those two include. */
+const zukomp_api_v1 *zuar_int_codec_api(void);
 
 #if defined(_WIN32)
 typedef __int64 zuar_off;
@@ -146,7 +153,7 @@ zuar_status zuar_dstream_new(zuar_dstream **out, int codec,
         free(d);
         return ZUAR_E_NOMEM;
     }
-    d->api = zukomp_static_api();
+    d->api = zuar_int_codec_api();
     d->read = read;
     d->ctx = ctx;
     d->in_ofs = in_ofs;

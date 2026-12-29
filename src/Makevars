@@ -3,8 +3,16 @@
 # the pinned miniz release and recorded in tools/vendor/manifest.tsv; keep the
 # two in step or tools/vendor/verify fails.
 #
-#   ARCHIVE/ARCHIVE_WRITING  drop the ZIP reader and writer entirely
-#   STDIO                    no file I/O; zukomp only ever sees memory
+# Since #208 (zuarchive joined zukomp) they are the codecs' view of miniz.h,
+# not the build of miniz that is linked: archive_*() needs the ZIP reader and
+# writer inside zukomp.so, so the shared object links vendor/miniz/miniz_zip.o,
+# the compilation libzukomp.a carries (MINIZ_ZIP_CPPFLAGS, further down), and
+# the trimmed miniz.o is no longer built. The four entries the ZIP layer
+# undoes only remove declarations the codecs never use; the rest hold for
+# every object.
+#
+#   ARCHIVE/ARCHIVE_WRITING  declare no ZIP reader or writer to the codecs
+#   STDIO                    no file I/O in the codecs; they only see memory
 #   TIME                     no clock access (also keeps gzip output deterministic)
 #   ZLIB_COMPATIBLE_NAMES    do not declare compress/inflate/crc32/adler32 etc.,
 #                            which would collide with the zlib R itself links
@@ -91,7 +99,9 @@ OBJECTS = \
   zukomp_r.o \
   zukomp_api.o \
   zukomp_test.o \
-  vendor/miniz/miniz.o \
+  zuarchive.o \
+  $(ZUAR_OBJECTS) \
+  vendor/miniz/miniz_zip.o \
   $(ZSTD_OBJECTS) \
   $(LZ4_OBJECTS) \
   vendor/snappy/snappy.o
@@ -130,6 +140,41 @@ LZ4_OBJECTS = \
   vendor/lz4/lz4hc.o \
   vendor/lz4/xxhash.o
 
+# The archive layer (#208, from zuarchive): the ZIP, tar and Compound File
+# readers and writers behind archive_*() and inst/include/zuarchive.h. R-free,
+# like the codecs' core, and compiled ONCE: these very objects are linked into
+# zukomp.so and archived into libzukomp.a (below), so the C interface a
+# LinkingTo consumer links is byte for byte the one archive_*() runs. Nothing
+# in them differs by build except the codec table they decode through,
+# zuar_int_codec_api(), which zukomp_api.c defines for the shared object and
+# archive/zukomp_static.c for the archive. zuarchive.o is their .Call glue,
+# shared object only. The two that include miniz.h are compiled with
+# MINIZ_ZIP_CPPFLAGS, as the miniz they call is (rules at the end).
+ZUAR_OBJECTS = \
+  zuar/zuar_api.o \
+  zuar/zuar_cfb.o \
+  zuar/zuar_codec.o \
+  zuar/zuar_core.o \
+  zuar/zuar_path.o \
+  zuar/zuar_tar.o \
+  zuar/zuar_tarw.o \
+  zuar/zuar_zip.o \
+  zuar/zuar_zipw.o
+
+ZUAR_HEADERS = \
+  ../inst/include/zuarchive.h \
+  ../inst/include/zukomp.h \
+  vendor/miniz/miniz.h \
+  zuar/zuar_cfb.h \
+  zuar/zuar_codec.h \
+  zuar/zuar_core.h \
+  zuar/zuar_fs.h \
+  zuar/zuar_path.h \
+  zuar/zuar_tar.h \
+  zuar/zuar_tarw.h \
+  zuar/zuar_zip.h \
+  zuar/zuar_zipw.h
+
 # ---------------------------------------------------------------------------
 # The LinkingTo surface: libzukomp.a, installed to <pkg>/lib${R_ARCH} by
 # src/install.libs.R
@@ -141,10 +186,12 @@ LZ4_OBJECTS = \
 # rewritten around the registry.
 #
 # It gets a SECOND compilation of the same miniz.c rather than a widened
-# first one, and that is the point: zukomp.so keeps exactly the trim it has
-# today, so test-abi.R's "no ZIP archive symbol survives the trim" and the
-# zlib-name audit stay true of the shared object R loads. The ZIP code exists
-# only inside the static archive, which is linked into someone else's binary.
+# first one. Until #208 that kept the ZIP code out of zukomp.so altogether.
+# Since zuarchive joined, archive_*() needs it there too, so the shared
+# object links this same miniz_zip.o in place of the trimmed miniz.o, and
+# zukomp's codecs keep their trimmed view of miniz.h (PKG_CPPFLAGS above).
+# test-abi.R holds the shared object to the zlib-name and PNG audits still,
+# and to exporting nothing but R_init_zukomp, so the ZIP layer stays hidden.
 #
 # -U after $(ALL_CPPFLAGS) rather than a second flag list: the compiler
 # applies -D and -U in command-line order, so this is the trim above minus
@@ -292,9 +339,13 @@ shlib-clean: zukomp-archive-clean
 zukomp-archive-clean:
 	rm -f vendor/miniz/miniz_zip.o $(ARCHIVE_OBJECTS)
 
-libzukomp.a: vendor/miniz/miniz_zip.o $(ARCHIVE_OBJECTS)
+# The archive layer's objects go in beside the codecs (#208): the ones
+# OBJECTS links into zukomp.so, compiled once. Their basenames are distinct
+# from the codecs' (zuar_ against zu_), as ar needs.
+libzukomp.a: vendor/miniz/miniz_zip.o $(ARCHIVE_OBJECTS) $(ZUAR_OBJECTS)
 	rm -f libzukomp.a
-	$(AR) rcs libzukomp.a vendor/miniz/miniz_zip.o $(ARCHIVE_OBJECTS)
+	$(AR) rcs libzukomp.a vendor/miniz/miniz_zip.o $(ARCHIVE_OBJECTS) \
+	  $(ZUAR_OBJECTS)
 
 archive/zstd_common.o: vendor/zstd/common/zstd_common.c
 archive/zstd_compress.o: vendor/zstd/compress/zstd_compress.c
@@ -337,6 +388,31 @@ MINIZ_ZIP_CPPFLAGS = \
 vendor/miniz/miniz_zip.o: vendor/miniz/miniz.c vendor/miniz/miniz.h
 	$(CC) $(ALL_CPPFLAGS) $(MINIZ_ZIP_CPPFLAGS) $(ALL_CFLAGS) \
 	  -c vendor/miniz/miniz.c -o vendor/miniz/miniz_zip.o
+
+# ---------------------------------------------------------------------------
+# The archive layer's rules (#208).
+#
+# make tracks no #include: an in-tree rebuild must not link or archive a
+# stale object beside a new header (#76), so every object of the layer, its
+# glue and init.c (which names its entry points) depend on its headers.
+$(ZUAR_OBJECTS) zuarchive.o init.o: $(ZUAR_HEADERS)
+
+# The two that call miniz's ZIP reader and writer see miniz.h as miniz_zip.o
+# was compiled, so their declarations describe the miniz they link: the
+# same -U/-D after $(ALL_CPPFLAGS). zukomp_r.o too, so komp_info()'s
+# build_flags report the miniz that is linked rather than the codecs' view
+# of its header.
+zuar/zuar_zip.o: zuar/zuar_zip.c
+	$(CC) $(ALL_CPPFLAGS) $(MINIZ_ZIP_CPPFLAGS) $(ALL_CFLAGS) \
+	  -c zuar/zuar_zip.c -o zuar/zuar_zip.o
+
+zuar/zuar_zipw.o: zuar/zuar_zipw.c
+	$(CC) $(ALL_CPPFLAGS) $(MINIZ_ZIP_CPPFLAGS) $(ALL_CFLAGS) \
+	  -c zuar/zuar_zipw.c -o zuar/zuar_zipw.o
+
+zukomp_r.o: zukomp_r.c
+	$(CC) $(ALL_CPPFLAGS) $(MINIZ_ZIP_CPPFLAGS) $(ALL_CFLAGS) \
+	  -c zukomp_r.c -o zukomp_r.o
 
 # ---------------------------------------------------------------------------
 # lz4's objects, compiled with xxHash renamed to LZ4_ rather than ZSTD_.

@@ -1,24 +1,26 @@
-/* zuarchive -- the C interface to its ZIP, tar and Compound File readers
- * (design section 5, roadmap Stage 7).
+/* zuarchive -- the C interface to zukomp's ZIP, tar and Compound File
+ * readers (design-zuarchive.md section 5; part of zukomp since 0.3.0,
+ * pedrobtz/zukomp#208).
  *
  * This header compiles alone as C99 against <stddef.h> and <stdint.h>: it
  * mentions neither R nor miniz nor zukomp. A package reaches the functions
  * below in one of two ways:
  *
- *   - by linking <zuarchive>/lib${R_ARCH}/libzuarchive.a and, after it,
- *     <zukomp>/lib${R_ARCH}/libzukomp.a, which a consumer's ./configure
- *     resolves with system.file("lib", .Platform$r_arch, package = ...).
- *     DESCRIPTION then needs only `LinkingTo: zuarchive`; zuarchive need not
- *     be loadable, or even installed, when the consumer runs. The archive
- *     holds zuarchive's own objects only; miniz and the codecs are zukomp's
- *     (design D1, D6), so a binary that links both carries one miniz.
- *     Call the zuar_archive_*() functions by name, or through the table
- *     zuarchive_static_api() returns.
+ *   - by linking <zukomp>/lib${R_ARCH}/libzukomp.a alone, which a
+ *     consumer's ./configure resolves with system.file("lib",
+ *     .Platform$r_arch, package = "zukomp"). DESCRIPTION then needs only
+ *     `LinkingTo: zukomp`; zukomp need not be loadable, or even installed,
+ *     when the consumer runs. The archive holds these functions beside
+ *     miniz and zukomp's codecs (design D1, D6), so a binary that links it
+ *     carries one miniz. Call the zuar_archive_*() functions by name, or
+ *     through the table zuarchive_static_api() returns.
  *
  *   - through R's registered C callables: include <zuarchive-r.h> and call
- *     zuarchive_api(), with `Imports: zuarchive` and `LinkingTo: zuarchive`.
+ *     zuarchive_api(), with `Imports: zukomp`, `LinkingTo: zukomp` and an
+ *     importFrom(zukomp, ...) in NAMESPACE.
  *
- * Both reach the same functions, compiled from the same sources.
+ * Both reach the same functions, compiled once: the objects in libzukomp.a
+ * are the ones linked into zukomp.so.
  *
  * Threads. Every function here calls no R API, allocates with malloc, never
  * prints, aborts or jumps, and reports through a zuar_status. Distinct
@@ -354,7 +356,7 @@ typedef struct {
     void (*member_close)(zuar_member **m);
 } zuarchive_api_v1;
 
-/* The table, from libzuarchive.a with no R. Never NULL; const and complete
+/* The table, from libzukomp.a with no R. Never NULL; const and complete
    from the first call, on any thread. Its abi_version and struct_size are
    this header's: the header and the archive are installed together. */
 const zuarchive_api_v1 *zuarchive_static_api(void);

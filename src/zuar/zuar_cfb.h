@@ -1,7 +1,7 @@
 /* The Compound File Binary reader (roadmap Stage 4, design sections 2 and
  * 6): [MS-CFB] versions 3 and 4, the directory tree, streams by path, FAT
- * and mini-FAT chains. R-free like the rest of core/: ctest/ and the fuzz
- * harness (tools/fuzz/cfb.c) build it without R.
+ * and mini-FAT chains. R-free like the rest of zuar/: ctest/ and the fuzz
+ * harness (fuzz/zuar/cfb.c) build it without R.
  *
  * Moved from zuxlsx's src/cfb.c (pedrobtz/zuxlsx@ffcb83d, MIT, same
  * maintainer) and kept to its rules: every sector number is checked against

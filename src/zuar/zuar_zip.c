@@ -838,7 +838,7 @@ static zuar_status step(zuar_zip_member *m, unsigned char *dst, size_t cap,
          * small pieces than in large ones. In windows, what is handed over
          * before a failure is the same whatever the pieces (design section
          * 5's chunking rule), as zuar_zip_stream() did before the pull
-         * reader. Found by tools/fuzz/zip.c (fuzz/zstd-cut-*.zip). */
+         * reader. Found by fuzz/zuar/zip.c (fuzz/zstd-cut-*.zip). */
         size_t got;
         (void)dst;
         (void)cap;

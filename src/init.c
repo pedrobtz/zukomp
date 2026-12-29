@@ -5,6 +5,7 @@
 
 #include "zukomp-r.h"
 #include "zu_internal.h"
+#include "zuarchive.h"
 
 SEXP zukomp_vendored(void);
 SEXP zukomp_all_status_strings(void);
@@ -45,6 +46,35 @@ SEXP zukomp_get_api_r(SEXP requested);
 SEXP zukomp_test_api_table_identity(void);
 const zukomp_api_v1 *zukomp_get_api(uint32_t requested);
 
+/* The archive layer's .Call entry points, in src/zuarchive.c (#208, from
+   zuarchive). Registered as C_zuarchive_*: the names R/archive.R and its
+   siblings call them by, which zuarchive's useDynLib(.fixes = "C_") gave
+   them. A namespace takes one .fixes per DLL, and zukomp's R code calls its
+   own entry points unprefixed, so the prefix is in the registered name. */
+SEXP zuarchive_regular(SEXP paths);
+SEXP zuarchive_parent_dirs(SEXP x, SEXP paths);
+SEXP zuarchive_test_tick(SEXP n);
+SEXP zuarchive_path_clean(SEXP names, SEXP windows);
+SEXP zuarchive_zip_write(SEXP path, SEXP names, SEXP files, SEXP sizes, SEXP mtimes, SEXP deflate);
+SEXP zuarchive_extract(SEXP handle, SEXP root, SEXP index, SEXP names, SEXP rels, SEXP kinds, SEXP sources, SEXP targets);
+SEXP zuarchive_link_resolve(SEXP members, SEXP targets, SEXP windows);
+SEXP zuarchive_tar_write(SEXP path, SEXP names, SEXP files, SEXP sizes, SEXP mtimes);
+SEXP zuarchive_zip_list(SEXP handle);
+SEXP zuarchive_zip_read(SEXP handle, SEXP name);
+SEXP zuarchive_zip_stream(SEXP handle, SEXP name, SEXP callback, SEXP chunk, SEXP rho);
+SEXP zuarchive_detect(SEXP x);
+SEXP zuarchive_open(SEXP src, SEXP format, SEXP sniffed, SEXP limits);
+SEXP zuarchive_handle_check(SEXP x);
+SEXP zuarchive_handle_info(SEXP x);
+SEXP zuarchive_handle_release(SEXP x);
+SEXP zuarchive_codes(void);
+SEXP zuarchive_miniz_version(void);
+SEXP zuarchive_capi_table(void);
+SEXP zuarchive_capi_read(SEXP src, SEXP name, SEXP mode, SEXP chunk, SEXP limits);
+
+/* zuarchive_get_api(), the archive layer's table (src/zuar/zuar_api.c). */
+const zuarchive_api_v1 *zuarchive_get_api(uint32_t requested);
+
 static const R_CallMethodDef call_methods[] = {
     {"zukomp_vendored",           (DL_FUNC) &zukomp_vendored,           0},
     {"zukomp_all_status_strings", (DL_FUNC) &zukomp_all_status_strings, 0},
@@ -77,6 +107,26 @@ static const R_CallMethodDef call_methods[] = {
     {"zukomp_api_struct_size",    (DL_FUNC) &zukomp_api_struct_size,    0},
     {"zukomp_get_api_r",          (DL_FUNC) &zukomp_get_api_r,          1},
     {"zukomp_test_api_table_identity", (DL_FUNC) &zukomp_test_api_table_identity, 0},
+    {"C_zuarchive_regular", (DL_FUNC) &zuarchive_regular, 1},
+    {"C_zuarchive_parent_dirs", (DL_FUNC) &zuarchive_parent_dirs, 2},
+    {"C_zuarchive_test_tick", (DL_FUNC) &zuarchive_test_tick, 1},
+    {"C_zuarchive_path_clean", (DL_FUNC) &zuarchive_path_clean, 2},
+    {"C_zuarchive_zip_write", (DL_FUNC) &zuarchive_zip_write, 6},
+    {"C_zuarchive_extract", (DL_FUNC) &zuarchive_extract, 8},
+    {"C_zuarchive_link_resolve", (DL_FUNC) &zuarchive_link_resolve, 3},
+    {"C_zuarchive_tar_write", (DL_FUNC) &zuarchive_tar_write, 5},
+    {"C_zuarchive_zip_list", (DL_FUNC) &zuarchive_zip_list, 1},
+    {"C_zuarchive_zip_read", (DL_FUNC) &zuarchive_zip_read, 2},
+    {"C_zuarchive_zip_stream", (DL_FUNC) &zuarchive_zip_stream, 5},
+    {"C_zuarchive_detect", (DL_FUNC) &zuarchive_detect, 1},
+    {"C_zuarchive_open", (DL_FUNC) &zuarchive_open, 4},
+    {"C_zuarchive_handle_check", (DL_FUNC) &zuarchive_handle_check, 1},
+    {"C_zuarchive_handle_info", (DL_FUNC) &zuarchive_handle_info, 1},
+    {"C_zuarchive_handle_release", (DL_FUNC) &zuarchive_handle_release, 1},
+    {"C_zuarchive_codes", (DL_FUNC) &zuarchive_codes, 0},
+    {"C_zuarchive_miniz_version", (DL_FUNC) &zuarchive_miniz_version, 0},
+    {"C_zuarchive_capi_table", (DL_FUNC) &zuarchive_capi_table, 0},
+    {"C_zuarchive_capi_read", (DL_FUNC) &zuarchive_capi_read, 5},
     {NULL, NULL, 0}
 };
 
@@ -99,4 +149,9 @@ void attribute_visible R_init_zukomp(DllInfo *dll)
        the codecs, so a consumer that reaches the table can rely on the
        registry already being populated. */
     R_RegisterCCallable("zukomp", "zukomp_get_api", (DL_FUNC) zukomp_get_api);
+    /* The archive layer's table (inst/include/zuarchive-r.h, #208): under
+       zukomp's name now, as the callable zuarchive registered for itself.
+       By address, so nothing more is exported. */
+    R_RegisterCCallable("zukomp", "zuarchive_get_api",
+                        (DL_FUNC) zuarchive_get_api);
 }

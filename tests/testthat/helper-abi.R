@@ -210,8 +210,9 @@ archive_undefined <- function() {
 
 # Of the archive's defined names, those that carry none of the prefixes the
 # archive allows (#173): zukompv_ for the renamed vendored zstd, lz4 and
-# snappy, zu_ and zukomp_static_api for zukomp's own, and miniz's own
-# prefixes, since its header is the installed interface.
+# snappy, zu_ and zukomp_static_api for zukomp's own, zuar_ and zuarchive_
+# for the archive layer's (#208, whose header zuarchive.h is installed), and
+# miniz's own prefixes, since its header is the installed interface.
 #
 # Toolchains define names of their own beside the code's, and two kinds
 # spell another symbol's name inside theirs. Those are read through to the
@@ -233,7 +234,7 @@ archive_unprefixed <- function(names) {
   carried <- sub("^_*odr_asan_gen_", "", carried)
   own <- c("_start_asan_globals", "_stop_asan_globals",
            "__asan_globals_registered")
-  allowed <- "^(zukompv_|zu_|zukomp_static_api$|mz_|tdefl_|tinfl_|miniz_)"
+  allowed <- "^(zukompv_|zu_|zukomp_static_api$|zuar_|zuarchive_|mz_|tdefl_|tinfl_|miniz_)"
   names[!(names %in% own) & !grepl(allowed, carried)]
 }
 

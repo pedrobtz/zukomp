@@ -1,5 +1,5 @@
 /* Member paths and the file system (roadmap Stage 3, design section 6),
- * R-free like the rest of core/.
+ * R-free like the rest of zuar/.
  *
  * zuar_path_clean() is the one place that decides whether a member name is
  * safe to write under a directory: archive_extract() runs every member it

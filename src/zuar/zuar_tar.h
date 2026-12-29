@@ -1,8 +1,8 @@
 /* The tar reader (roadmap Stage 5, design sections 2 and 6): POSIX ustar
  * and pax (extended 'x' and global 'g' headers), GNU tar's old format
  * with its 'L' and 'K' long name and long link records, star, and
- * pre-POSIX (V7) headers. R-free like the rest of core/: ctest/ and the
- * fuzz harness (tools/fuzz/tar.c) build it without R.
+ * pre-POSIX (V7) headers. R-free like the rest of zuar/: ctest/ and the
+ * fuzz harness (fuzz/zuar/tar.c) build it without R.
  *
  * Every header is read and checked at open, as Go's archive/tar
  * (go1.25.0, reader.go) reads one, and the walk is Go's: a header's

@@ -62,6 +62,16 @@ const zukomp_api_v1 *zukomp_get_api(uint32_t requested)
     return &zu_int_api_v1;
 }
 
+/* The archive layer's codecs (src/zuar/zuar_codec.c, #208): in the shared
+   object, this table, over the registry R_init_zukomp populates, so
+   archive_read() and komp_decompress() decode with the same codecs.
+   libzukomp.a defines it in archive/zukomp_static.c instead. Not
+   exported and not registered: only zuar_codec.o calls it. */
+const zukomp_api_v1 *zuar_int_codec_api(void)
+{
+    return &zu_int_api_v1;
+}
+
 /* -- R-visible probes, for the test suite -------------------------------- */
 
 SEXP zukomp_api_struct_size(void)

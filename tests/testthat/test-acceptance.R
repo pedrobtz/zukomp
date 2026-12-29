@@ -118,19 +118,23 @@ test_that("criterion 12: adding a codec needs no header change and no ABI bump",
   expect_identical(zu_abi_version(), 1L)
 })
 
-test_that("criterion 14: no archive, ZIP or PNG symbol is reachable", {
-  # compiled_symbols(), not exported_symbols(): since #34 nothing of miniz's
-  # is exported, so the export list would satisfy this with the ZIP reader
-  # compiled in. The helper refuses to answer unless it can see
-  # tinfl_decompress, which is what used to be asserted at the end here.
+test_that("criterion 14: no PNG symbol is compiled in, and no ZIP symbol is reachable", {
+  # Amended by #208 (design decision 37). Until then no mz_zip symbol was
+  # compiled in at all; archive_*() now needs miniz's ZIP reader and writer
+  # inside zukomp.so, so they are linked in on purpose, and what the
+  # criterion still holds is that none of them is reachable from outside
+  # the shared object -- exported_symbols() for those -- while the PNG
+  # writer is not compiled in at all. compiled_symbols() refuses to answer
+  # unless it can see tinfl_decompress, which is what used to be asserted at
+  # the end here.
   syms <- compiled_symbols()
   # The archive API is uniformly mz_zip_*, and the PNG writer is
-  # tdefl_write_image_*. Both are removed by the Makevars define set, the
-  # PNG one via our own patch.
-  for (pattern in c("mz_zip", "tdefl_write_image")) {
-    expect_identical(grep(pattern, syms, value = TRUE), character(0),
-                     info = pattern)
-  }
+  # tdefl_write_image_*, removed by the Makevars define set via our own
+  # patch.
+  expect_identical(grep("tdefl_write_image", syms, value = TRUE), character(0),
+                   info = "tdefl_write_image")
+  expect_identical(grep("mz_zip", exported_symbols(), value = TRUE),
+                   character(0), info = "mz_zip")
   # Deliberately NOT banned: tdefl_create_comp_flags_from_zip_params, whose
   # name mentions zip but which only maps compression parameters to tdefl
   # flags. Banning on the substring rather than on what the symbol does

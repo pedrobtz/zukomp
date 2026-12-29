@@ -378,6 +378,10 @@ SEXP zukomp_vendored(void)
     return out;
 }
 
+/* The defines the linked miniz was compiled with. src/Makevars compiles this
+   file under MINIZ_ZIP_CPPFLAGS, as it does vendor/miniz/miniz_zip.o, so
+   since #208 the four the ZIP layer undoes are absent and MINIZ_NO_CLOCK is
+   present: the codecs' own, trimmed view of miniz.h is not what was linked. */
 SEXP zukomp_build_info(void)
 {
     static const char *defines[] = {
@@ -401,6 +405,9 @@ SEXP zukomp_build_info(void)
 #endif
 #ifdef MINIZ_NO_ASSERT
         "MINIZ_NO_ASSERT",
+#endif
+#ifdef MINIZ_NO_CLOCK
+        "MINIZ_NO_CLOCK",
 #endif
 #if defined(ZSTD_DISABLE_ASM) && ZSTD_DISABLE_ASM
         "ZSTD_DISABLE_ASM",

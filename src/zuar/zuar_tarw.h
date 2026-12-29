@@ -1,5 +1,5 @@
 /* The tar writer (roadmap Stage 5, design sections 2 and 5), R-free like
- * the rest of core/.
+ * the rest of zuar/.
  *
  * Each member is a POSIX ustar header and the file's bytes, padded to a
  * block; a pax extended header ('x') goes before it when the ustar fields

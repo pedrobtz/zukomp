@@ -1,5 +1,5 @@
 /* The ZIP reader (roadmap Stage 2, design sections 2 and 6), R-free like
- * the rest of core/: ctest/ and the fuzz harness (tools/fuzz/zip.c) build
+ * the rest of zuar/: ctest/ and the fuzz harness (fuzz/zuar/zip.c) build
  * it without R, against the miniz in zukomp's libzukomp.a (design D1).
  *
  * miniz finds and walks the central directory (end of central directory

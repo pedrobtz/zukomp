@@ -1,0 +1,10 @@
+# Generated into src/Makevars (src/Makevars.win) by ./configure.
+#
+# zuarchive.h needs no define: it mentions neither miniz nor zukomp.
+#
+# The order is the point: libzuarchive.a first, then libzukomp.a, whose
+# miniz and codecs the first one calls. A one-pass linker (GNU ld) takes
+# from an archive only what is undefined when it reaches it. Single-quoted:
+# a library path may hold a space (Windows profile directories).
+PKG_CFLAGS = $(C_VISIBILITY)
+PKG_LIBS = '@ZUARCHIVE_LIB@/libzuarchive.a' '@ZUKOMP_LIB@/libzukomp.a'

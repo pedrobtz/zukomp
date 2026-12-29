@@ -1,0 +1,3 @@
+#!/bin/sh
+# Windows counterpart of ./configure, which does the work.
+ZUARCHIVELINK_MAKEVARS=Makevars.win sh ./configure

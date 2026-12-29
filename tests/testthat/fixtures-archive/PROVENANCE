@@ -1,0 +1,314 @@
+Fixtures for the zuarchive test suite. Every file here is written by
+tools/fixtures/make-fixtures.R, run from the package root:
+
+  Rscript tools/fixtures/make-fixtures.R
+
+The generator's comments carry the detail: which specification each
+hand-built layout follows, field by field. MD5 sums are of the committed
+files, from tools::md5sum().
+
+file            made by                                         md5
+--------------  ----------------------------------------------  --------------------------------
+cfb-header.cfb  by hand, [MS-CFB] 2.2 version 3 header          13f69ca51847dd980e87a2221cdf98a5
+random.bin      set.seed(20261202); sample.int(256, 1024)       21dd04f500ccd104f23746994fe59fd8
+tar-gnu.tar     by hand, GNU tar manual OLDGNU header           5472101e45d4ce75d8c14df98e1c9ded
+tar-ustar.tar   utils::tar(tar = "internal"), R 4.6.2           3689f9137602284714fdb22d6414ab04
+zip-empty.zip   by hand, APPNOTE.TXT 4.3.16 EOCD record         76cdb2bad9582d23c1f6f4d868218d6c
+zip-one.zip     zip::zip(mode = "mirror"), zip 3.0.2            0f901499dbd8986daf4e8dca2d3dd0ac
+zip-window.zip  zip::zip(mode = "mirror"), zip 3.0.2            b3ea6bfd11a5092d3a8510d461fc16ef
+
+zip-one.zip, tar-ustar.tar and tar-gnu.tar hold one member, hello.txt,
+containing "zuarchive fixture\n", modified 2026-12-02 00:00:00 UTC.
+
+zip-window.zip holds one DEFLATE member, window.txt: the 12000 lines
+"line 000001" to "line 012000", 144000 bytes, modified 2026-12-03
+00:00:00 UTC. It is larger than tinfl's 32 KiB window, so the pull
+reader's pieces cross the ring's end (roadmap Stage 8).
+
+The same script writes inst/extdata/hello.zip, the archive the examples
+read: one stored member, hello.txt, containing "hello", built by
+tests/testthat/helper-zipbuild.R (md5 ee394dff24a35fc8836113692a700627).
+
+
+hostile/
+--------
+
+DEFLATE payloads in the committed builder-made files were made by
+memCompress() (2026-12-02); tools/fixtures/make-fixtures.R now takes them
+from zuarchive's own writer, so a regeneration changes those bytes, not
+the data they decode to.
+
+The hostile corpus (roadmap Stage 2): each file breaks one rule of
+APPNOTE.TXT or one limit of design section 6, and test-hostile.R names the
+subclass each raises. All but bomb-ratio.zip are built by
+tests/testthat/helper-zipbuild.R, field by field; make-fixtures.R says
+which field each one sets wrong.
+
+file                   made by                                      md5
+---------------------  -------------------------------------------  --------------------------------
+aes.zip                builder, method 99 with a 0x9901 extra       2580bc7f2efed319769db9385516ad65
+bad-crc.zip            builder, first data byte flipped after CRC   9724bb75cb27714c44f51ba0bb5cbc08
+bad-local.zip          builder, local header signature broken       abf3b4107e1a27ca0094f259ccc8178f
+bomb-ratio.zip         zip::zip of 4 MiB of zeros, level 9, zip     3b14666bc62e4538294a643150661497
+                       3.0.2
+bomb-size.zip          builder, 64 KiB of zeros declared as 1000    71bf0a5bd89bd210fbbdc9627c59a05b
+duplicate.zip          builder, two members named a.txt             02f311f4a5f2d3bcd76835d36253fb2c
+entries.zip            builder, end record counts more entries      cda08f71a6f762f2e8b417a9b23369f3
+nul-name.zip           builder, a NUL byte inside a name            053730fecc3d6230583c70df3c84e013
+out-of-bounds.zip      builder, header offset past the data         618b957d144a4ff740cb81addf920a97
+overlap.zip            builder, two entries sharing one member      3c1ddc4423ced27e3c7dde1fdbaea99e
+truncated-cd.zip       builder, central directory size too large    ea5d934a3c7933852803b52993b6b6e3
+truncated-deflate.zip  builder, DEFLATE stream cut short            f6eb46609f981de216f82195ff7adf33
+zipcrypto.zip          builder, flag bit 0 (traditional PKWARE)     178420c6638a7bdf635e1910f11841b3
+zstd.zip               builder, method 93 (payload not a frame)     bbcc4a2e2b803819e1fc8ecef9bd7630
+
+
+go/
+---
+
+Go's archive/zip test files, at go1.25.0 (commit
+6e676ab2b809d46623acb5988248d95d1eb7939c), fetched by
+tools/fixtures/fetch-go-corpus.sh with Go's licence (BSD-3-Clause) beside
+them in go/LICENSE; go-no-datadesc-sig.zip is decoded from Go's base64
+copy. Unmodified. The answers they are checked against are transcribed
+from the same tag's reader_test.go into helper-gocorpus.R; design section
+7 lists where zuarchive and Go differ.
+
+
+traversal/
+----------
+
+The extraction-path corpus (roadmap Stage 3, design section 6): valid
+ZIPs, each built by tests/testthat/helper-zipbuild.R, whose members would
+land outside the directory extracted into, or two on one path, if written
+as named. Each starts with a harmless member, good.txt ("harmless\n"), so
+a test can see that nothing at all is written. make-fixtures.R gives each
+member name byte for byte; test-extract.R asserts the refusal.
+
+file                  bad member name(s)                           md5
+--------------------  -------------------------------------------  --------------------------------
+absolute.zip          /tmp/zuarchive-evil.txt                      341bc24af6eadbaac99cc0d7794ac0eb
+backslash.zip         ..\zuarchive-evil.txt                        bb8245603df5976fc9867f33025fd59e
+dotdot-inner.zip      a/../../zuarchive-evil.txt                   2e7fd0aba1af69d5faafbf004f91c0b0
+dotdot.zip            ../zuarchive-evil.txt                        7ab873d54f60e73d5fdefcaa16375cee
+drive-relative.zip    C:zuarchive-evil.txt                         47a82a17641145412fa772f7fb54f898
+drive.zip             C:/zuarchive-evil.txt                        1f279935ee9e95213023fc97e935c911
+duplicate-clean.zip   a/b.txt, a//b.txt, ./a/b.txt                 aa0d0e8acf1c8be20ffd82b4830d859d
+duplicate.zip         a.txt twice                                  9188cef8ebcae3d89ca45497cb850497
+file-dir.zip          a (a file), a/b.txt                          d8b564cb8ba2c6afe870de0ecd7f943c
+nul-byte.zip          good\0/../../zuarchive-evil.txt              146c05f807c9160d5b8de787c13fa1f8
+symlink.zip           link (a Unix symlink to ..), link/...        a7421029e3501c976bc859f6657fb573
+windows-device.zip    aux.c (refused on Windows only)              39a4be24a38db0084ccb11eaec4479c8
+windows-trailing.zip  a./b (refused on Windows only)               d2ecfe4e7e168dae9fe84d0a3dcfc376
+
+
+fuzz/
+-----
+
+Inputs found by tools/fuzz/zip.c and tar.c, kept as they were found, not written by
+make-fixtures.R: each is a regression test (test-hostile.R) and, being
+under this directory, a seed of the fuzz corpus (fuzz.yaml).
+
+overrun-*.zip: found on main's weekly full run, 2026-12-02
+(https://github.com/pedrobtz/zuarchive/actions/runs/46949075411), named
+after the libFuzzer crash files. Each has one DEFLATE member declared
+smaller than 7 bytes whose stream is refused after the declared size is
+reached; a chunk of 7 handed the whole short member over before the
+refusal.
+
+overrun-36ab11511eaa.zip  1 member, 6 bytes declared      767421b9d9e530de17397d0000eadc27
+overrun-c0d644c47c17.zip  1 member, 1 byte declared       5d69363cc6642cb27dd829c5475b45de
+overrun-d53858b7239e.zip  1 member, 3 bytes declared      70642d6f6ce284fe845d46419ad3f1cc
+overrun-f6fb67d7cebf.zip  1 member, 4 bytes declared      1bff63c1e15aa526964db22a2cd5e1ed
+
+zstd-cut-5d8e9af0a0b7.zip: found by tools/fuzz/zip.c on #36's full run,
+2026-12-03 (run 47093915971), one ShuffleBytes away from
+codecs/zstd.zip. Its random.bin, method 93, 1500 bytes declared, has a
+frame that fails 2 bytes before its end. The pull reader decoded zstd in
+the caller's pieces, so a chunk of 7 handed over 1498 bytes before the
+refusal where chunk 0 handed over none; it now decodes 32 KiB windows
+whatever the pieces, as the push stream did before Stage 8 (test-pull.R).
+
+zstd-window-3f7e9df6.tar.zst: found by tools/fuzz/tar.c on the same run.
+Two empty zstd frames, the first claiming a 40 MiB window; zstd -d and
+the reader read nothing from it, and the harness's own decoder, given
+zukomp's max_output, refused the window (test-codecs.R).
+
+zstd-cut-5d8e9af0a0b7.zip           3 members, method 93         7f10298ce1144f82f15120457aba5954
+zstd-window-3f7e9df6.tar.zst        two empty zstd frames        b662ac500ae10ffb231892b70cc04822
+
+
+cfb/
+----
+
+The Compound File corpus (roadmap Stage 4). v3-tree.cfb and v4-tree.cfb
+hold the same tree of storages and streams, written in version 3 (512-byte
+sectors) and version 4 (4096-byte sectors) by
+tests/testthat/helper-cfbbuild.R from set.seed(20261203); make-fixtures.R
+lists the tree: nested storages, mini and regular streams on both sides of
+the 4096-byte cutoff, empty ones, non-ASCII and control-character names,
+and modification times. test-cfb.R reads both against olefile.
+
+file         made by                                      md5
+-----------  -------------------------------------------  --------------------------------
+v3-tree.cfb  builder, version 3                           7c80746bec4d6f81bf2b016f2114e1ac
+v4-tree.cfb  builder, version 4                           7eea9e9069a9b052e4a0ac7f802fa2e3
+
+cfb/zuxlsx/ holds zuxlsx's OLE2 fixtures, copied unmodified from
+pedrobtz/zuxlsx at commit ffcb83de9ce9ea9784057e3a3b15819811cc1c97
+(tests/testthat/fixtures/ole2/; MIT, same maintainer and copyright
+holder). Not regenerated here. Three are written by zuxlsx's
+tools/make-ole2.R. The two encrypted ones are written by msoffcrypto-tool
+6.0.0, a writer that is not this package's, with a random salt, so they
+cannot be remade byte for byte; zuxlsx's ole2/README.md gives the
+commands. encrypted-agile.xlsx keeps a 293-byte stream in regular
+sectors with no mini stream, which [MS-CFB] 2.6.3 does not allow; olefile
+refuses that stream too (test-cfb.R).
+
+file                             made by                    md5
+-------------------------------  -------------------------  --------------------------------
+encrypted-agile.xlsx             zuxlsx tools/make-ole2.R   c1ad4f8d6e288ecf4855257edc075c12
+legacy.xls                       zuxlsx tools/make-ole2.R   0d5f53cbc4954e866bb514d30386c835
+two-sheets-encrypted-utf16.xlsx  msoffcrypto-tool 6.0.0     b369f8a08515c16a176e5bb1b0155640
+two-sheets-encrypted.xlsx        msoffcrypto-tool 6.0.0     b415f6407d93f62eb1516db6fe2c58f0
+unknown-ole2.bin                 zuxlsx tools/make-ole2.R   36451d33e7d3eb9321db9a3f2e407787
+
+
+hostile/cfb-*.cfb
+-----------------
+
+The hostile Compound Files (roadmap Stage 4, design section 6): each is
+built by helper-cfbbuild.R from set.seed(20261204) and then given one
+wrong field, which make-fixtures.R names. test-hostile.R asserts the
+subclass each raises and whether listing or reading one stream refuses
+it.
+
+file                   wrong field                                  md5
+---------------------  -------------------------------------------  --------------------------------
+cfb-byte-order.cfb     byte order mark 0xFFFF                       568894c900f7082e4c29702499500aea
+cfb-dir-loop.cfb       directory sector chains to itself            3a7d034f6174fc0ce2627824f7c567e8
+cfb-duplicate.cfb      two names equal once ASCII case is folded    09aed1d5a31fca377aa301bbc0d67cd0
+cfb-entry-twice.cfb    one entry child of two storages              10f61ada8ebcbe97d7884ae03669d4d7
+cfb-fat-count.cfb      header counts 1000000 FAT sectors            e4cfa3631060e59024df2472271b3380
+cfb-fat-loop.cfb       stream's first sector chains to itself       3f9da2bf390523faba6b032f28f75ae7
+cfb-fat-past-eof.cfb   stream's second sector past the file         89edea8670d2768784ca39e005527e90
+cfb-mini-short.cfb     mini stream size cut inside a stream         a330dfa78592dd46505e134af6dbf813
+cfb-minifat-cycle.cfb  mini sector chains to itself                 d5c7911bd50d1b5401746b102b88acc1
+cfb-minifat-past.cfb   mini sector chains past the mini stream      7beb865a34622fd77f11635bee0625dc
+cfb-nul-name.cfb       a NUL inside a name                          32f1bf347b6e9339b3ad1b6ac0ab6572
+cfb-root-type.cfb      first entry a storage, not the root          72d7bc9c01f22f554bb4c94960430da9
+cfb-size-chain.cfb     stream declares more than its chain holds    8fc1d6fa775fb90b2ed16aa71c2fe7ed
+cfb-size-file.cfb      stream declares more than the file holds     c2ecfd280c55b5476cf3bbb5e7136a6c
+cfb-slash-name.cfb     a "/" inside a name                          3d611c4a0e3e9f6c51c14f8b94d57a0e
+cfb-tree-loop.cfb      an entry its own right sibling               f20fe2eaf83889f994991dc95ff8aecd
+cfb-tree-range.cfb     a sibling id past the directory              177356f0d2272858b9f5882f375eda6a
+cfb-tree-root.cfb      a sibling id naming the root entry           c0bea015c4f2784e0e7fd5ea5d5247f8
+cfb-truncated.cfb      file cut inside a stream's last sector       874022d0b670557efd844ad607e2339a
+cfb-v4-size-high.cfb   version 4 size with high 32 bits set         91fcce18ab54ae4f40eaf0bcfc0669eb
+cfb-version.cfb        major version 5                              df950815f3eaed127adc374404970c51
+
+
+go-tar/
+-------
+
+Go's archive/tar test files, at go1.25.0 (commit
+6e676ab2b809d46623acb5988248d95d1eb7939c), fetched by
+tools/fixtures/fetch-go-corpus.sh with Go's licence (BSD-3-Clause) beside
+them in go-tar/LICENSE. Unmodified; the 42 .tar files of the testdata
+directory (pax-bad-hdr-large.tar.bz2 is left out: it is compressed, and
+its point, a pax header past 1 MiB, is tested with built archives). The
+answers they are checked against are transcribed from the same tag's
+reader_test.go into helper-gotar.R; design section 7 lists where
+zuarchive and Go differ.
+
+
+tar/
+----
+
+Reference tar archives (roadmap Stage 5), each written by another program
+from one tree that make-fixtures.R builds: hello.txt, data.bin (1500 bytes
+from set.seed(20261205)), empty.txt, a 129-byte path
+sub/nnn...n.txt, ünïcode.txt, a symbolic link link -> hello.txt and a hard
+link hard.txt, all dated 2026-12-02 00:00:00.5 UTC. test-tar.R reads each
+against utils::untar() and the tools' own listings.
+
+file          made by                                         md5
+------------  ----------------------------------------------  --------------------------------
+bsdtar.tar    bsdtar 3.5.3 (libarchive 3.7.4), macOS, pax     0d0814b820897c678bc90087d1721fa9
+gnu-pax.tar   GNU tar 1.35 --format=pax                       270f252f316832ab543863efbc06ee1c
+gnu.tar       GNU tar 1.35 --format=gnu                       55a401031f9ca0df9a66917490aabc0a
+utils.tar     utils::tar(tar = "internal"), R 4.6.2           5b6de192217667ca73e2fda9ea8f9216
+
+
+hostile/tar-*
+-------------
+
+The hostile tar archives (roadmap Stage 5, design section 6): each built
+by tests/testthat/helper-tarbuild.R with one rule broken, which
+make-fixtures.R names. test-hostile.R asserts the subclass each raises
+when listed, read and extracted. (tar-gzip.tar.gz, a ustar archive R's
+gzfile() compressed, was here until Stage 6 read it; it is
+codecs/hello-gzfile.tar.gz now.)
+
+file                      broken rule                                  md5
+------------------------  -------------------------------------------  --------------------------------
+tar-checksum.tar          checksum field one too high                  80765dc7dff55681577d5540fc54af14
+tar-duplicate.tar         two members named a.txt                      34e57c7993e31a2d45717671390615e8
+tar-hardlink-out.tar      hard link to /etc/passwd                     09f453c721c9f6a50095e03198eb1d65
+tar-longname-orphan.tar   GNU long name with no member after it        d8a051033cdfdd275d711ab7d22d15a2
+tar-pax-length.tar        pax record longer than it says               2b135dc3792b52d46165f6697accf5ab
+tar-pax-nul-path.tar      NUL inside a pax path                        a2f92e5a5d282f8d6a1ccdf4d38001d3
+tar-pax-traversal.tar     pax path ../zuarchive-evil.txt               37a4d29fccefbebc90a257f28ae0d633
+tar-size-negative.tar     base-256 size of -1                          01cdcfd70bf63f96d273cbd9cc645228
+tar-size-overflow.tar     base-256 size of 2^64 - 1                    35f9377679bfe611fa712f9f0e63ce67
+tar-size-text.tar         size field not octal                         fda3bd434b3f9a738a443bf85df949db
+tar-symlink-absolute.tar  symbolic link to /etc/passwd                 d82389a271aca825a5f9f943ab157298
+tar-symlink-out.tar       symbolic link to ../zuarchive-evil.txt       798e9c1e03353552e1e0979eb6554dbd
+tar-symlink-through.tar   link to ".", then a link climbing through it 87a5fc149813d5020e70bb7bf2f9f338
+tar-truncated.tar         member declares more than the input holds    afdef0a004d2e76de336405a4f3f1dac
+tar-zero-then-data.tar    one zero block, then another header          2498016aebcc385ce8d7ae147cef39be
+
+
+codecs/
+-------
+
+The codecs (roadmap Stage 6). Each Stage 5 reference archive in tar/,
+compressed by the system tools on macOS 15: gzip (Apple gzip 457.140.3,
+`gzip -n -c`, no name or time), zstd 1.6.0 (`zstd -q -c`, level 3, with
+its content checksum) and lz4 1.11.1 (`lz4 -q -c`, frame format with
+its content checksum). Each decodes, by the same tools, to its plain tar
+byte for byte; test-codecs.R reads each to the plain tar's members.
+gnu-two.tar.*: gnu.tar cut after its fourth 512-byte block, each half
+compressed alone by the same tool, the two outputs concatenated (two
+gzip members, two zstd frames, two lz4 frames), which the tools decode
+to gnu.tar. hello-gzfile.tar.gz: tar-ustar.tar's member as a tar built
+by helper-tarbuild.R, compressed by R's gzfile() (zlib), moved here from
+hostile/tar-gzip.tar.gz.
+
+zstd.zip and zstd-stored.zip: the same three members (text.txt, 8100
+bytes of numbered lines; random.bin, 1500 bytes from set.seed(20261203);
+empty.txt, empty) with method 93 and stored. No tool on the machine
+writes method 93 (Info-ZIP zip 3.0 has no zstd; 7-Zip not installed), so
+both are built by tests/testthat/helper-zipbuild.R; each zstd payload is
+the frame `zstd -q -c` (1.6.0) wrote for the member's bytes.
+
+file                 made by                                  md5
+-------------------  ---------------------------------------  --------------------------------
+bsdtar.tar.gz        gzip -n -c tar/bsdtar.tar                6589fc206cae1c830d84b74896cb9335
+bsdtar.tar.lz4       lz4 -q -c tar/bsdtar.tar                 b71d521a8ec697641b29cef8a1cedce7
+bsdtar.tar.zst       zstd -q -c tar/bsdtar.tar                bbb269b9c4b6df444e6eb5a9dcfb2270
+gnu-pax.tar.gz       gzip -n -c tar/gnu-pax.tar               19befb6be6de79eebea89d457a82296c
+gnu-pax.tar.lz4      lz4 -q -c tar/gnu-pax.tar                ad4e2eb51d7884c7489361695292a9cf
+gnu-pax.tar.zst      zstd -q -c tar/gnu-pax.tar               db7dd0ed5851c72efd525e552e99c348
+gnu-two.tar.gz       two gzip members, gnu.tar in two         246c33ec61cf5767fa25292afa36f54f
+gnu-two.tar.lz4      two lz4 frames, gnu.tar in two           db9aab3a4b845f1049364068084c9110
+gnu-two.tar.zst      two zstd frames, gnu.tar in two          45b1d1c22ff7216918c0ef1f6d445607
+gnu.tar.gz           gzip -n -c tar/gnu.tar                   46945e70e29d5e23f02adbcdc005580e
+gnu.tar.lz4          lz4 -q -c tar/gnu.tar                    01e23d2f2824fc3710c956f237d7a40f
+gnu.tar.zst          zstd -q -c tar/gnu.tar                   44e4304a88b596ff45a91dfac646496d
+hello-gzfile.tar.gz  R gzfile(), R 4.6.2                      f4c81c7eadef397cdad0263a42ab1b80
+utils.tar.gz         gzip -n -c tar/utils.tar                 a9f641c6e49459f60b6884a5ad0f98cf
+utils.tar.lz4        lz4 -q -c tar/utils.tar                  41fd318dc8c51a4c57548d1a6f8f2221
+utils.tar.zst        zstd -q -c tar/utils.tar                 9cef0072fdf44f2c7a85edc193422576
+zstd-stored.zip      builder, three stored members            d51a952cab4e0cdddb929de49c71bd3a
+zstd.zip             builder, method 93, frames by zstd       2f8ff83e52ef6d8b80fea3c55f18f35f

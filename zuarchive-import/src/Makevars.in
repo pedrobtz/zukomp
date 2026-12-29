@@ -1,0 +1,77 @@
+# Generated into src/Makevars by ./configure (src/Makevars.win by
+# ./configure.win). Do not edit the generated file: it is .gitignore'd and
+# rewritten on every install.
+#
+# miniz.h is not on an include path set here: LinkingTo: zukomp puts
+# zukomp/include on it. Its declarations must describe libzukomp.a, so the
+# defines are the ones the archive was built with (zukomp's src/Makevars):
+#
+#   MINIZ_NO_ZLIB_COMPATIBLE_NAMES
+#                  required: miniz.h would otherwise #define compress,
+#                  crc32, adler32 and the rest over every translation unit
+#                  here, colliding with the zlib R itself links
+#
+# and nothing else. In particular not MINIZ_NO_ARCHIVE_WRITING_APIS,
+# MINIZ_NO_STDIO or MINIZ_NO_TIME, each of which removes declarations of the
+# ZIP writer the archive carries since pedrobtz/zukomp#174 (core/zuar_zipw.c
+# uses it); configure checks that the installed archive has it.
+PKG_CPPFLAGS = -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES
+
+# R's own substitution for -fvisibility=hidden, empty where the toolchain has
+# none (and on Windows, which exports from a .def file). zuarchive.so then
+# exports R_init_zuarchive alone, and miniz, linked from the archive, stays
+# hidden: an exported mz_ symbol could bind to another package's miniz
+# (design section 4). tools/check-symbols.sh, run by test-abi.R, checks it.
+PKG_CFLAGS = $(C_VISIBILITY)
+
+# Single-quoted: the path comes from system.file(), under the R library,
+# which on Windows usually lives under a profile directory with a space.
+PKG_LIBS = '@ZUKOMP_LIB@/libzukomp.a'
+
+# Listed explicitly: R compiles only src/*.c by itself, the core lives in
+# core/, and a $(wildcard ...) would need SystemRequirements: GNU make.
+OBJECTS = \
+  zuarchive.o \
+  $(CORE_OBJECTS)
+
+# The R-free core: everything in OBJECTS but the .Call glue, and exactly what
+# libzuarchive.a holds (below).
+CORE_OBJECTS = \
+  core/zuar_api.o \
+  core/zuar_cfb.o \
+  core/zuar_codec.o \
+  core/zuar_core.o \
+  core/zuar_path.o \
+  core/zuar_tar.o \
+  core/zuar_tarw.o \
+  core/zuar_zip.o \
+  core/zuar_zipw.o
+
+# ---------------------------------------------------------------------------
+# libzuarchive.a, the static archive of the C interface (inst/include/
+# zuarchive.h, roadmap Stage 7), installed to <pkg>/lib${R_ARCH} by
+# src/install.libs.R, as zukomp installs libzukomp.a.
+#
+# It holds the core's objects, the very ones compiled for zuarchive.so, and
+# nothing else: not zuarchive.o (R), and not libzukomp.a, whose miniz and
+# codecs the core calls. A consumer links this archive and then zukomp's
+# (design section 7, decided 2026-12-03): one miniz in the binary however
+# many zu* archives it links. The objects carry $(CPICFLAGS) and
+# $(C_VISIBILITY) from $(ALL_CFLAGS), so they link into a consumer's shared
+# object and none of their symbols is exported from it.
+#
+# "all" must be the first target in this file: make takes the first target
+# it reads as the default goal (Writing R Extensions 1.2.1).
+.PHONY: all
+
+all: $(SHLIB) libzuarchive.a
+
+libzuarchive.a: $(CORE_OBJECTS)
+	rm -f libzuarchive.a
+	$(AR) rcs libzuarchive.a $(CORE_OBJECTS)
+
+# No shlib-clean rule for the archive. R's own removes OBJECTS, which holds
+# CORE_OBJECTS, so the next build makes them and the archive again, never a
+# stale one. A rule that removed libzuarchive.a here would also run under
+# R CMD INSTALL --clean, after the build and before install.libs.R, which
+# would then have no archive to install (pedrobtz/zukomp#184).

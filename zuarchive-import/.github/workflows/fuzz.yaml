@@ -1,0 +1,184 @@
+on:
+  # No `push:`: see gctorture.yaml.
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  schedule:
+    # Weekly; the corpus cache makes the short pull request runs and this
+    # one a single campaign.
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+
+name: fuzz
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The ZIP reader (src/core/zuar_zip.c) under libFuzzer, ASan and UBSan,
+  # with the oracle tools/fuzz/zip.c states. miniz is compiled into the
+  # harness from zukomp's source at the commit zuarchive links (design D1),
+  # so its central directory parsing is fuzzed too; its defines are those of
+  # src/Makevars.in and zukomp's own build, less the ZIP writer, which the
+  # harness does not reach (src/core/zuar_zipw.c is not built here).
+  #
+  # The codecs (roadmap Stage 6, design D6) come the same way: zukomp's
+  # src/archive/*.c, the two-line wrappers that make libzukomp.a, each of
+  # which sets its own build (zu_archive.h: the const registry, the
+  # zukompv_ renames, lz4's xxHash namespace), so one clang command can
+  # compile them all. They go in `cflags`, not `sources`, which clang takes
+  # as files to compile all the same (the glob is expanded by the
+  # workflow's shell), so reach-floor counts zuarchive's lines alone, not
+  # zstd's encoders. The defines after them are zukomp's src/Makevars
+  # PKG_CPPFLAGS. src/core/zuar_codec.c, which method 93 goes through, is
+  # there too: fuzz-tar, which reaches far more of it, counts its reach.
+  # zukomp is pinned to the merge of pedrobtz/zukomp#177
+  # (#173, zukomp_static_api()) until a release tag carries it.
+  #
+  # `profile: auto` fuzzes 30
+  # seconds on a pull request and the full budget on a schedule, a dispatch
+  # and a `full-ci` pull request.
+  fuzz:
+    uses: pedrobtz/r-actions/.github/workflows/fuzz.yml@v1
+    with:
+      harness: tools/fuzz/zip.c
+      sources: src/core/zuar_zip.c
+      cflags: >-
+        -g -O1 -fno-omit-frame-pointer -Isrc/core
+        -I.github-packages/zukomp/inst/include
+        -I.github-packages/zukomp/src
+        -I.github-packages/zukomp/src/vendor/miniz
+        -I.github-packages/zukomp/src/vendor/zstd
+        -I.github-packages/zukomp/src/vendor/lz4
+        -I.github-packages/zukomp/src/vendor/snappy
+        -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES -DMINIZ_NO_ARCHIVE_WRITING_APIS
+        -DMINIZ_NO_PNG_APIS -DMINIZ_NO_ASSERT -DXXH_NAMESPACE=ZSTD_
+        -DZSTD_DISABLE_ASM=1 -DZSTD_LEGACY_SUPPORT=0 -DZSTDLIB_VISIBLE=
+        -DZSTDERRORLIB_VISIBLE= -DLZ4LIB_VISIBILITY= -DLZ4FLIB_VISIBILITY=
+        src/core/zuar_codec.c .github-packages/zukomp/src/archive/*.c
+      github-packages: pedrobtz/zukomp@0f7e19c5e1e48e20882702cbf3b8b09aece149d1
+      # The test fixtures: the Go corpus, the hostile archives and the rest.
+      seed-corpus: tests/testthat/fixtures
+      dictionary: tools/fuzz/zip.dict
+      profile: auto
+      max-total-time: ${{ github.event_name == 'schedule' && 1800 || 300 }}
+      # The seeds alone reach 74% of zuar_zip.c's lines (2026-12-02); the
+      # rest is mostly the path route, which an input in memory never takes.
+      reach-floor: 70
+      # The long run keeps going after a finding and reports every distinct
+      # one; a pull request stops at the first, for a fast red.
+      keep-going: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+
+  # The Compound File reader (src/core/zuar_cfb.c, roadmap Stage 4) under
+  # the same engine, with the oracle tools/fuzz/cfb.c states. fuzz.yml takes
+  # one harness per call, so each reader is its own job; the corpus cache is
+  # keyed by the harness, so the two campaigns stay apart. The reader is
+  # zuarchive's own C with no dependency, so nothing is fetched.
+  fuzz-cfb:
+    uses: pedrobtz/r-actions/.github/workflows/fuzz.yml@v1
+    with:
+      harness: tools/fuzz/cfb.c
+      sources: src/core/zuar_cfb.c
+      cflags: -g -O1 -fno-omit-frame-pointer -Isrc/core
+      # The test fixtures: the Compound Files (the trees in both versions,
+      # zuxlsx's OLE2 files, the hostile ones) and everything else.
+      seed-corpus: tests/testthat/fixtures
+      dictionary: tools/fuzz/cfb.dict
+      profile: auto
+      max-total-time: ${{ github.event_name == 'schedule' && 1800 || 300 }}
+      # The seeds alone reach 80% of zuar_cfb.c's lines (2026-12-02, a
+      # local replay through a coverage build); the rest is mostly the
+      # path route, which an input in memory never takes.
+      reach-floor: 75
+      keep-going: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+
+  # The tar reader (src/core/zuar_tar.c, roadmap Stage 5) under the same
+  # engine, with the oracle tools/fuzz/tar.c states, the writer's header
+  # code (src/core/zuar_tarw.c) in the loop for its round trip. Its own
+  # job and corpus cache, as for the Compound File reader. Since Stage 6
+  # it reads a tar inside gzip, zstd or lz4 through src/core/zuar_codec.c,
+  # with zukomp's codecs and miniz compiled in as for the ZIP job above.
+  fuzz-tar:
+    uses: pedrobtz/r-actions/.github/workflows/fuzz.yml@v1
+    with:
+      harness: tools/fuzz/tar.c
+      sources: src/core/zuar_tar*.c src/core/zuar_codec.c
+      cflags: >-
+        -g -O1 -fno-omit-frame-pointer -Isrc/core
+        -I.github-packages/zukomp/inst/include
+        -I.github-packages/zukomp/src
+        -I.github-packages/zukomp/src/vendor/miniz
+        -I.github-packages/zukomp/src/vendor/zstd
+        -I.github-packages/zukomp/src/vendor/lz4
+        -I.github-packages/zukomp/src/vendor/snappy
+        -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES -DMINIZ_NO_PNG_APIS
+        -DMINIZ_NO_ASSERT -DXXH_NAMESPACE=ZSTD_ -DZSTD_DISABLE_ASM=1
+        -DZSTD_LEGACY_SUPPORT=0 -DZSTDLIB_VISIBLE= -DZSTDERRORLIB_VISIBLE=
+        -DLZ4LIB_VISIBILITY= -DLZ4FLIB_VISIBILITY=
+        .github-packages/zukomp/src/archive/*.c
+        .github-packages/zukomp/src/vendor/miniz/miniz.c
+      github-packages: pedrobtz/zukomp@0f7e19c5e1e48e20882702cbf3b8b09aece149d1
+      # The test fixtures: Go's archive/tar testdata, the archives GNU tar,
+      # bsdtar and utils::tar() wrote and their gzip, zstd and lz4
+      # compressions (fixtures/codecs/), the hostile ones, and the rest.
+      seed-corpus: tests/testthat/fixtures
+      dictionary: tools/fuzz/tar.dict
+      profile: auto
+      max-total-time: ${{ github.event_name == 'schedule' && 1800 || 300 }}
+      # The seeds alone reach 75% of the lines of zuar_tar.c and
+      # zuar_tarw.c together (82% and 48%; 2026-12-02, a local replay
+      # through a coverage build); the rest is the path route and the
+      # writer's file handling, which an input in memory never takes.
+      # With zuar_codec.c (Stage 6) 74% of the three (82%, 48%, 69%;
+      # 2026-12-03, the same replay): its file route and its failures
+      # of allocation and of input are what the seeds leave.
+      reach-floor: 70
+      keep-going: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+
+  # A red scheduled run otherwise notifies only whoever last edited the cron
+  # line: one issue per distinct finding, labelled fuzz.
+  report:
+    needs: fuzz
+    # always(), so a failed run is reported; skipped means a docs-only change.
+    if: ${{ always() && github.event_name == 'schedule' && needs.fuzz.result != 'skipped' }}
+    permissions:
+      issues: write
+    uses: pedrobtz/r-actions/.github/workflows/report.yml@v1
+    with:
+      name: fuzz
+      result: ${{ needs.fuzz.result }}
+      finding: ${{ needs.fuzz.outputs.finding }}
+      key: ${{ needs.fuzz.outputs.finding-key }}
+      details: ${{ needs.fuzz.outputs.report }}
+      findings: ${{ needs.fuzz.outputs.findings }}
+
+  report-cfb:
+    needs: fuzz-cfb
+    if: ${{ always() && github.event_name == 'schedule' && needs.fuzz-cfb.result != 'skipped' }}
+    permissions:
+      issues: write
+    uses: pedrobtz/r-actions/.github/workflows/report.yml@v1
+    with:
+      name: fuzz-cfb
+      result: ${{ needs.fuzz-cfb.result }}
+      finding: ${{ needs.fuzz-cfb.outputs.finding }}
+      key: ${{ needs.fuzz-cfb.outputs.finding-key }}
+      details: ${{ needs.fuzz-cfb.outputs.report }}
+      findings: ${{ needs.fuzz-cfb.outputs.findings }}
+
+  report-tar:
+    needs: fuzz-tar
+    if: ${{ always() && github.event_name == 'schedule' && needs.fuzz-tar.result != 'skipped' }}
+    permissions:
+      issues: write
+    uses: pedrobtz/r-actions/.github/workflows/report.yml@v1
+    with:
+      name: fuzz-tar
+      result: ${{ needs.fuzz-tar.result }}
+      finding: ${{ needs.fuzz-tar.outputs.finding }}
+      key: ${{ needs.fuzz-tar.outputs.finding-key }}
+      details: ${{ needs.fuzz-tar.outputs.report }}
+      findings: ${{ needs.fuzz-tar.outputs.findings }}

@@ -1,0 +1,39 @@
+on:
+  # Pull requests run it only under `full-ci` (the job's `if:` below): the
+  # sweep restarts R once per allocation, too slow for every pull request.
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  schedule:
+    - cron: "37 4 * * 0"
+  workflow_dispatch:
+
+name: alloc-failure
+
+permissions:
+  contents: read
+
+jobs:
+  # Fails each allocation of tools/alloc-exercise.R in turn, R's included,
+  # and requires every run to survive and end with an error that says why:
+  # R's "cannot allocate", or zuarchive's "out of memory" (ZUAR_E_NOMEM,
+  # R/conditions.R), which also counts the runs where the failure reached
+  # zuarchive's own C.
+  alloc-failure:
+    if: >-
+      github.event_name != 'pull_request'
+      || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    uses: pedrobtz/r-actions/.github/workflows/alloc-failure.yml@v1
+    with:
+      run: R_ENABLE_JIT=0 Rscript tools/alloc-exercise.R
+      baseline-run: R_ENABLE_JIT=0 Rscript tools/alloc-exercise.R --baseline
+      # R words its allocation failures several ways (allocVector, R_Calloc,
+      # R_AllocStringBuffer), and the shell running `run` its own.
+      expect-pattern: "cannot allocate|could not allocate|Could not allocate|memory exhausted|out of memory|out of virtual memory"
+      target-pattern: "zuarchive: out of memory"
+      min-target-hits: 1
+      max-allocations: 1500
+      # R's own crashes on a failed allocation (TRE regex, gzfile), by
+      # their top R frame; a crash under .Call() into zuarchive never
+      # matches.
+      ignore-crash-pattern: "^ 1: (grepl?|sub|gsub|regexpr|gregexpr|strsplit|gzfile)\\("
+      timeout-minutes: 90

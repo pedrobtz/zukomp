@@ -1,38 +1,42 @@
 #!/bin/sh
-# Symbol checks on zuarchive's compiled code (roadmap Stage 1, design
-# section 4). Run by tests/testthat/test-abi.R; by hand:
+# Symbol checks on the archive layer's compiled code (from zuarchive,
+# pedrobtz/zukomp#208; zuarchive's roadmap Stage 1, design section 4). Run by
+# tests/testthat/test-archive-abi.R; by hand:
 #
-#   tools/check-symbols.sh [--instrumented] [--package <name>] <zuarchive.so> [<object.o>...]
+#   tools/zuar/check-symbols.sh [--instrumented] [--package <name>] <zukomp.so> [<object.o>...]
 #
-# 1. The shared object exports R_init_zuarchive and nothing else. Every
+# 1. The shared object exports R_init_zukomp and nothing else. Every
 #    .Call entry point is reached through R_registerRoutines, so nothing
 #    else need be visible, and an exported mz_ symbol from the miniz linked
-#    out of libzukomp.a could bind to another package's miniz.
+#    in could bind to another package's miniz.
 # 2. No file given links a symbol CRAN's compiled-code check rejects:
 #    anything that ends the process, writes to its standard streams, or
-#    draws from the C library's random number generator. Pass zuarchive's
-#    own objects (src/*.o, src/core/*.o) as well as the shared object when
-#    they exist: the shared object also carries miniz, whose stdio use
-#    (fopen, fwrite) is allowed, so the objects show what zuarchive's own
-#    code asks for.
+#    draws from the C library's random number generator. Pass the archive
+#    layer's own objects (src/zuarchive.o, src/zuar/*.o) as well as the
+#    shared object when they exist: the shared object also carries miniz,
+#    whose stdio use (fopen, fwrite) is allowed, so the objects show what
+#    the layer's own code asks for.
 #
 # --instrumented, for a sanitizer or coverage build: its runtime, linked
 # into the shared object, exports symbols and calls stdio of its own, so
 # only the objects are checked, for check 2.
 #
 # --package <name>, for a consumer's shared object (tools/zuarchivelink,
-# run by tools/check-linking.sh): check 1 with R_init_<name> in place of
-# R_init_zuarchive. The consumer has libzuarchive.a and libzukomp.a linked
-# in, so this is where an exported zuar_, zuarchive_, mz_ or zukomp symbol
-# would show.
+# run by tools/zuar/check-linking.sh): check 1 with R_init_<name> in place of
+# R_init_zukomp. The consumer has libzukomp.a linked in, so this is where an
+# exported zuar_, zuarchive_, mz_ or zukomp symbol would show.
 #
-#   tools/check-symbols.sh --archive <libzuarchive.a>
+#   tools/zuar/check-symbols.sh --archive <libzukomp.a> [<member ERE>]
 #
 # 3. The static archive of the C interface (roadmap Stage 7): every global
-#    symbol it defines carries the package prefix, zuar_ or zuarchive_, so
-#    none can meet another library's in a consumer's link (hidden
-#    visibility keeps them out of the consumer's exports, not out of its
-#    link); none of its members needs R; and none links a forbidden symbol.
+#    symbol its members define carries the layer's prefix, zuar_ or
+#    zuarchive_, so none can meet another library's in a consumer's link
+#    (hidden visibility keeps them out of the consumer's exports, not out of
+#    its link); none of its members needs R; and none links a forbidden
+#    symbol. With <member ERE>, only the members whose names match it are
+#    read: libzukomp.a also holds miniz and zukomp's codecs, whose names
+#    tests/testthat/test-linking.R audits, so the archive layer's members
+#    are ^zuar_[a-z]+[.]o$.
 #    Toolchains spell other symbols' names inside their own, and those are
 #    read through to the name they carry: mingw-w64's .refptr.<name> and
 #    ASan's __odr_asan_gen_<name>; ASan's own __start_asan_globals,
@@ -49,7 +53,7 @@ forbidden='(abort|assert|__assert_fail|__assert_rtn|exit|_exit|_Exit|quick_exit|
 # Windows leading underscore. nm -g lists hidden globals too, which is the
 # point: hidden keeps a name out of a consumer's exports, not its link.
 defined_names() {
-  nm -g "$1" 2>/dev/null | awk 'NF >= 3 && $(NF-1) !~ /^[Uuvw]$/ {print $NF}' |
+  nm -g "$@" 2>/dev/null | awk 'NF >= 3 && $(NF-1) !~ /^[Uuvw]$/ {print $NF}' |
     sed -e 's/^_//' | sort -u
 }
 
@@ -80,11 +84,26 @@ if [ "${1:-}" = "--unprefixed" ]; then
 fi
 
 if [ "${1:-}" = "--archive" ]; then
-  [ $# -eq 2 ] || { echo "usage: $0 --archive <libzuarchive.a>" >&2; exit 2; }
+  [ $# -eq 2 ] || [ $# -eq 3 ] || { echo "usage: $0 --archive <archive.a> [<member ERE>]" >&2; exit 2; }
   a=$2
   [ -f "$a" ] || { echo "FAIL: no archive at $a" >&2; exit 2; }
   status=0
-  names=$(defined_names "$a")
+  # The files nm reads: the archive whole, or the members the ERE names,
+  # extracted, so that the other members' names do not count.
+  files=$a
+  if [ $# -eq 3 ]; then
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    abs=$(cd "$(dirname "$a")" && pwd)/$(basename "$a")
+    picked=$(ar t "$abs" | grep -E "$3" || true)
+    [ -n "$picked" ] || { echo "FAIL: $a has no member matching $3" >&2; exit 1; }
+    # shellcheck disable=SC2086 # one member name per word
+    (cd "$tmp" && ar x "$abs" $picked)
+    files=$(for m in $picked; do printf '%s/%s\n' "$tmp" "$m"; done)
+    echo "reading $(printf '%s\n' "$picked" | wc -l | tr -d ' ') members of $a matching $3"
+  fi
+  # shellcheck disable=SC2086 # one path per word, none with a space
+  names=$(defined_names $files)
   # A positive control: an archive nm cannot read must not pass as clean.
   if ! printf '%s\n' "$names" | grep -q -x 'zuar_archive_open_mem'; then
     echo "FAIL: $a defines no zuar_archive_open_mem (empty or unreadable)" >&2
@@ -98,7 +117,8 @@ if [ "${1:-}" = "--archive" ]; then
   else
     echo "ok: every global $a defines carries the zuar_ or zuarchive_ prefix"
   fi
-  needed=$(nm -u "$a" 2>/dev/null | awk '{print $NF}' | sed -e 's/@.*//' -e 's/^_//' | sort -u)
+  # shellcheck disable=SC2086
+  needed=$(nm -u $files 2>/dev/null | awk 'NF >= 1 && $NF !~ /:$/ {print $NF}' | sed -e 's/@.*//' -e 's/^_//' | sort -u)
   r=$(printf '%s\n' "$needed" | grep -E '^(Rf_|R_|Rprintf|REprintf|SET_|LOGICAL|INTEGER|REAL|RAW|CHAR|STRING_ELT|VECTOR_ELT|XLENGTH|LENGTH|PROTECT|UNPROTECT)' || true)
   if [ -n "$r" ]; then
     echo "FAIL: $a needs R:" >&2
@@ -119,7 +139,7 @@ if [ "${1:-}" = "--archive" ]; then
 fi
 
 instrumented=no
-package=zuarchive
+package=zukomp
 while [ $# -gt 0 ]; do
   case "$1" in
     --instrumented) instrumented=yes; shift ;;

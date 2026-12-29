@@ -8,7 +8,7 @@
 # checks the colours).
 #
 # It builds the containers the reader is tested on, each shaped for one
-# assertion, and tools/fixtures/make-fixtures.R writes the committed ones
+# assertion, and tools/zuar/fixtures/make-fixtures.R writes the committed ones
 # with it. Its output is checked by Python's olefile, the reference reader
 # (test-cfb.R), never only by zuarchive.
 

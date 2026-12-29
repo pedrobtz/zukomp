@@ -6,7 +6,7 @@
 # on every platform.
 
 test_that("abort_status() words every status for every format", {
-  codes <- zuarchive:::zuarchive_codes()
+  codes <- zukomp:::zuarchive_codes()
   errors <- codes[startsWith(names(codes), "ZUAR_E_")]
   for (format in c("zip", "tar", "cfb")) {
     # Each status from a path with a member, then from memory without one:
@@ -19,7 +19,7 @@ test_that("abort_status() words every status for every format", {
       )) {
         err <- tryCatch(
           do.call(
-            zuarchive:::abort_status,
+            zukomp:::abort_status,
             c(list(errors[[name]], format = format), args)
           ),
           error = identity

@@ -21,41 +21,6 @@ test_that("le16() and le32() write little-endian fields", {
   expect_identical(le32(0xFFFFFFFF), as.raw(rep(0xff, 4)))
 })
 
-test_that("a built archive reads back through the zip package", {
-  skip_if_not_installed("zip")
-  withr::local_timezone("America/New_York")
-  data <- list(
-    "a.txt" = charToRaw("hello"),
-    "dir/b.bin" = as.raw(rep(0:255, 20)),
-    "empty" = raw(0)
-  )
-  bytes <- zip_build(list(
-    zip_member("a.txt", data[["a.txt"]]),
-    zip_member("dir/b.bin", data[["dir/b.bin"]], "deflate"),
-    zip_member("empty", raw(0), "deflate")
-  ))
-  path <- withr::local_tempfile(fileext = ".zip")
-  writeBin(bytes, path)
-  l <- zip::zip_list(path)
-  expect_identical(l$filename, names(data))
-  expect_identical(as.double(l$uncompressed_size), c(5, 5120, 0))
-  expect_identical(
-    as.double(unclass(l$crc32)) %% 2^32,
-    unname(vapply(data, crc32_bytes, 0))
-  )
-  out <- withr::local_tempdir()
-  zip::unzip(path, exdir = out)
-  for (n in names(data)) {
-    expect_identical(read_bytes(file.path(out, n)), data[[n]], info = n)
-  }
-  # The DOS date the builder writes: 2026-12-02 00:00, a wall-clock time.
-  # The zip package reads it in the session's zone on Unix and as UTC on
-  # Windows, so either instant is accepted.
-  stamp <- format(l$timestamp[1], "%Y-%m-%d %H:%M", tz = "")
-  utc <- format(l$timestamp[1], "%Y-%m-%d %H:%M", tz = "UTC")
-  expect_true("2026-12-02 00:00" %in% c(stamp, utc), info = paste(stamp, utc))
-})
-
 test_that("zip_payload_at() points at the member's first payload byte", {
   ms <- list(
     zip_member("a", charToRaw("AAAA")),

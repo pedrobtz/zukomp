@@ -1,5 +1,5 @@
-# Go's archive/tar test files (tests/testthat/fixtures/go-tar/, fetched by
-# tools/fixtures/fetch-go-corpus.sh from go1.25.0, BSD-3-Clause, licence in
+# Go's archive/tar test files (tests/testthat/fixtures-archive/go-tar/, fetched by
+# tools/zuar/fixtures/fetch-go-corpus.sh from go1.25.0, BSD-3-Clause, licence in
 # fixtures/go-tar/LICENSE) and the answers Go's own reader_test.go gives
 # for them, transcribed from TestReader's `vectors`: each header's Name,
 # Typeflag (as zuarchive's `type`), Size, ModTime (seconds and
@@ -13,7 +13,7 @@
 # not a member; pax-nul-path.tar is `_path` (a NUL in a name), not
 # `_malformed`.
 
-gotar_dir <- function(...) test_path("fixtures", "go-tar", ...)
+gotar_dir <- function(...) test_path("fixtures-archive", "go-tar", ...)
 
 # One expected member. mtime is c(seconds, nanoseconds), Go's
 # time.Unix(sec, nsec).

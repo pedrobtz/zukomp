@@ -1,12 +1,12 @@
-# Go's archive/zip test corpus (tests/testthat/fixtures/go/, fetched by
-# tools/fixtures/fetch-go-corpus.sh from go1.25.0, BSD-3-Clause, licence in
+# Go's archive/zip test corpus (tests/testthat/fixtures-archive/go/, fetched by
+# tools/zuar/fixtures/fetch-go-corpus.sh from go1.25.0, BSD-3-Clause, licence in
 # fixtures/go/LICENSE) and the answers Go's own reader_test.go gives for it,
 # transcribed from that file's `tests` table. Each member: its name, its
 # type (Go's Mode: ModeDir, ModeSymlink or a plain file), its modification
 # time as an instant in UTC (Go's Modified, converted from the zone the
 # table writes it in), and its content, inline or as a file of the corpus.
 
-go_dir <- function(...) test_path("fixtures", "go", ...)
+go_dir <- function(...) test_path("fixtures-archive", "go", ...)
 
 go_time <- function(x) as.POSIXct(x, tz = "UTC", format = "%Y-%m-%d %H:%M:%OS")
 

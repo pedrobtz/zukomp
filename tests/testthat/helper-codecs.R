@@ -13,7 +13,7 @@ codec_ext <- c(gzip = "gz", zstd = "zst", lz4 = "lz4")
 # the system's zstd wrote for it (APPNOTE.TXT 4.3.7: after the 30-byte
 # local header, its name and its extra field).
 zstd_payload <- function(name) {
-  z <- read_bytes(test_path("fixtures", "codecs", "zstd.zip"))
+  z <- read_bytes(test_path("fixtures-archive", "codecs", "zstd.zip"))
   u16 <- function(at) as.integer(z[at + 1L]) + 256L * as.integer(z[at + 2L])
   u32 <- function(at) sum(as.double(z[at + 1:4]) * 256^(0:3))
   at <- 0
@@ -31,5 +31,5 @@ zstd_payload <- function(name) {
 
 # The decoded size of a compressed fixture: the plain tar it was made from.
 codec_decoded_size <- function(f) {
-  file.size(test_path("fixtures", "tar", f))
+  file.size(test_path("fixtures-archive", "tar", f))
 }

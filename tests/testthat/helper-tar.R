@@ -1,7 +1,7 @@
 # Helpers for the tar tests (roadmap Stage 5): the hostile cases, the
 # reference readers, and small builders.
 
-# The hostile tar archives in fixtures/hostile/ (tools/fixtures/make-fixtures.R
+# The hostile tar archives in fixtures/hostile/ (tools/zuar/fixtures/make-fixtures.R
 # says what each breaks): `list` is the subclass listing raises, or "ok";
 # then `member` and the subclass reading it raises (`read`), and the
 # subclass extraction raises with links = FALSE and TRUE (`extract`).
@@ -77,7 +77,7 @@ tree_files <- function(dir) {
 
 # The archive's members as C lists them, `link` included.
 tar_members <- function(z) {
-  zuarchive:::list_members(z, "tar", call = NULL)
+  zukomp:::list_members(z, "tar", call = NULL)
 }
 
 # A pax header holding one "comment" record whose data is exactly n bytes.

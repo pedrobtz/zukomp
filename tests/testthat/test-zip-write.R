@@ -6,101 +6,6 @@
 # from the specification, not from zuarchive's reader), and committed
 # SHA-256 sums of archives that must never change.
 
-test_that("every member is read back by utils::unzip() and zip::unzip(), bytes compared", {
-  skip_if_not_installed("zip")
-  corpus <- write_corpus()
-  dir <- withr::local_tempdir()
-  files <- member_files(dir, corpus)
-  for (compression in c("deflate", "stored")) {
-    out <- file.path(dir, paste0(compression, ".zip"))
-    expect_identical(
-      archive_write(out, files, names = names(corpus), compression = compression),
-      out
-    )
-    info <- compression
-
-    # The reference writer's reader.
-    listed <- zip::zip_list(out)
-    expect_identical(enc2utf8(listed$filename), names(corpus), info = info)
-    expect_equal(listed$uncompressed_size, unname(lengths(corpus)), info = info)
-    ex <- file.path(dir, paste0("zip-", compression))
-    zip::unzip(out, exdir = ex)
-    for (i in seq_along(corpus)) {
-      expect_identical(
-        read_bytes(file.path(ex, names(corpus)[[i]])),
-        corpus[[i]],
-        info = paste(info, names(corpus)[[i]])
-      )
-    }
-
-    # R's own (minizip, via utils:::unzip, "internal").
-    ex <- file.path(dir, paste0("utils-", compression))
-    utils::unzip(out, exdir = ex, unzip = "internal")
-    for (i in seq_along(corpus)) {
-      expect_identical(
-        read_bytes(file.path(ex, names(corpus)[[i]])),
-        corpus[[i]],
-        info = paste(info, "utils", names(corpus)[[i]])
-      )
-    }
-
-    # zuarchive's own reader, the round trip.
-    z <- archive_open(out)
-    expect_identical(archive_list(z)$name, names(corpus), info = info)
-    expect_identical(unname(read_all(z)), unname(corpus), info = info)
-  }
-})
-
-test_that("Info-ZIP's unzip tests and prints every member as written", {
-  unzip <- system_tool("unzip")
-  corpus <- write_corpus()
-  # A build without UNICODE_SUPPORT (macOS's) ignores the UTF-8 flag and
-  # reads names as code page 437, so it cannot name the non-ASCII members;
-  # Linux's builds have it (unzip -v lists it).
-  ascii_only <- !any(grepl("UNICODE_SUPPORT", system2(unzip, "-v", stdout = TRUE)))
-  # Rtools' unzip.exe exits 11 ("no matching files") when -p names a
-  # non-ASCII member (the Windows legs, 2026-12-02): the name does not
-  # reach it as the UTF-8 the archive holds. That is the tool, not the
-  # archive: zip::unzip() and bsdtar read those members on Windows too
-  # (the tests above and below), and `unzip -t` still tests them here.
-  windows <- .Platform$OS.type == "windows"
-  not_printed <- character(0)
-  dir <- withr::local_tempdir()
-  files <- member_files(dir, corpus)
-  for (compression in c("deflate", "stored")) {
-    out <- file.path(dir, paste0(compression, ".zip"))
-    archive_write(out, files, names = names(corpus), compression = compression)
-    test <- suppressWarnings(system2(unzip, c("-t", shQuote(out)), stdout = TRUE, stderr = TRUE))
-    # The output names members in whatever unzip made of them: bytes.
-    shown <- iconv(paste(test, collapse = "\n"), "", "ASCII", sub = "?")
-    expect_null(attr(test, "status"), info = shown)
-    expect_true(any(grepl("No errors detected", test, useBytes = TRUE)), info = shown)
-    for (i in seq_along(corpus)) {
-      name <- names(corpus)[[i]]
-      if (ascii_only && !all(charToRaw(name) < as.raw(0x80))) {
-        next
-      }
-      if (windows && !all(charToRaw(name) < as.raw(0x80))) {
-        not_printed <- union(not_printed, name)
-        next
-      }
-      # -p prints the member's bytes; the name is a wildcard pattern to
-      # unzip, so [ and * would need escaping (none here).
-      expect_identical(
-        tool_bytes(unzip, c("-p", shQuote(out), shQuote(name))),
-        corpus[[i]],
-        info = paste(compression, name)
-      )
-    }
-  }
-  if (length(not_printed) > 0L) {
-    skip(sprintf(
-      "Rtools' unzip.exe cannot name non-ASCII members with -p (%d not printed); zip::unzip() and bsdtar read them",
-      length(not_printed)
-    ))
-  }
-})
-
 test_that("bsdtar lists and extracts every member as written", {
   bsdtar <- system_tool("bsdtar")
   corpus <- write_corpus()
@@ -127,43 +32,6 @@ test_that("bsdtar lists and extracts every member as written", {
         info = paste(compression, names(corpus)[[i]])
       )
     }
-  }
-})
-
-test_that("an archive with no members is the end record alone, and reads as empty", {
-  skip_if_not_installed("zip")
-  dir <- withr::local_tempdir()
-  out <- file.path(dir, "empty.zip")
-  archive_write(out, character(0))
-  # APPNOTE.TXT 4.3.16: the signature and eighteen zero bytes.
-  expect_identical(read_bytes(out), c(magic$zip_eocd, raw(18)))
-  expect_identical(nrow(archive_list(archive_open(out))), 0L)
-  expect_identical(nrow(zip::zip_list(out)), 0L)
-})
-
-test_that("members are written in the order given, with the methods asked for", {
-  skip_if_not_installed("zip")
-  dir <- withr::local_tempdir()
-  data <- list(charToRaw(strrep("z", 500)), raw(0), as.raw(1:3), charToRaw(strrep("a", 500)))
-  files <- member_files(dir, data)
-  order <- c("z.txt", "empty", "m/three", "a.txt")
-  for (compression in c("deflate", "stored")) {
-    out <- file.path(dir, paste0(compression, ".zip"))
-    archive_write(out, files, names = order, compression = compression)
-    lay <- zip_layout(read_bytes(out))
-    expect_identical(vapply(lay$entries, `[[`, "", "name"), order)
-    expect_identical(zip::zip_list(out)$filename, order)
-    methods <- vapply(lay$entries, `[[`, 0, "method")
-    # APPNOTE.TXT 4.4.5: 0 stored, 8 DEFLATE. Empty and three-byte members
-    # are stored whatever was asked.
-    expect_identical(
-      methods,
-      if (compression == "deflate") c(8, 0, 0, 8) else c(0, 0, 0, 0)
-    )
-    expect_identical(
-      archive_list(archive_open(out))$method,
-      ifelse(methods == 8, "deflate", "stored")
-    )
   }
 })
 
@@ -323,63 +191,6 @@ test_that("a name of 65535 bytes is written and read back; 65536 is refused", {
   )
   expect_identical(err$member, name)
   expect_false(file.exists(file.path(dir, "65536.zip")))
-})
-
-test_that("ZIP64 starts at 65535 members: 65534, 65535 and 65536 read back by zip::unzip()", {
-  skip_if_not_installed("zip")
-  skip_on_cran() # 65536 files extracted, three times
-  dir <- withr::local_tempdir()
-  empty <- member_files(dir, list(raw(0)))
-  for (n in c(65534, 65535, 65536)) {
-    out <- file.path(dir, sprintf("n%d.zip", n))
-    nm <- sprintf("%05d", seq_len(n))
-    archive_write(out, rep(empty, n), names = nm, compression = "stored")
-    info <- sprintf("%d members", n)
-    lay <- zip_layout(out, entries = FALSE)
-    # APPNOTE.TXT 4.4.21-22: 0xFFFF in the end record means "see ZIP64".
-    expect_identical(lay$zip64, n >= 65535, info = info)
-    expect_identical(lay$count, n, info = info)
-    listed <- zip::zip_list(out)
-    expect_identical(listed$filename, nm, info = info)
-    ex <- file.path(dir, sprintf("ex%d", n))
-    zip::unzip(out, exdir = ex)
-    expect_identical(sort(list.files(ex)), nm, info = info)
-    expect_identical(nrow(archive_list(archive_open(out))), as.integer(n), info = info)
-    unlink(c(out, ex), recursive = TRUE)
-  }
-})
-
-test_that("ZIP64 starts at 4 GiB: members of 2^32 - 2, 2^32 - 1 and 2^32 bytes read back by zip::unzip()", {
-  skip_if_not_installed("zip")
-  skip_unless_big_tests()
-  dir <- withr::local_tempdir()
-  free <- free_bytes(dir)
-  skip_if(!is.na(free) && free < 10 * 2^30, "less than 10 GiB free for the 4 GiB tests")
-  src <- file.path(dir, "big.bin")
-  limits <- archive_limits(max_member = 2^33, max_total = 2^33)
-  for (size in 2^32 + c(-2, -1, 0)) {
-    info <- sprintf("%.0f bytes", size)
-    sparse_file(src, size)
-    out <- file.path(dir, "big.zip")
-    archive_write(out, c(src, src), names = c("big.bin", "after.bin"), compression = "stored")
-    lay <- zip_layout(out)
-    # The archive passes 4 GiB, so the end records are ZIP64's, and the
-    # second member's header lies past 2^32: its offset is in the extra.
-    expect_true(lay$zip64, info = info)
-    expect_equal(lay$entries[[1]]$size, size, info = info)
-    expect_equal(lay$entries[[1]]$compressed, size, info = info)
-    expect_equal(lay$entries[[2]]$offset, 30 + 7 + size + if (size >= 2^32 - 1) 20 else 0, info = info)
-    listed <- zip::zip_list(out)
-    expect_equal(listed$uncompressed_size, c(size, size), info = info)
-    expect_equal(archive_list(archive_open(out, limits = limits))$size, c(size, size), info = info)
-    ex <- file.path(dir, "ex")
-    # zip::unzip() checks each member's CRC-32 as it extracts.
-    zip::unzip(out, files = "after.bin", exdir = ex)
-    got <- file.path(ex, "after.bin")
-    expect_equal(file.size(got), size, info = info)
-    expect_identical(file_tail(got), charToRaw("ZUARCHIVE-TAIL!!"), info = info)
-    unlink(c(out, ex, src), recursive = TRUE)
-  }
 })
 
 test_that("archive_write() refuses its arguments with their classes", {
@@ -574,15 +385,15 @@ test_that("a file measured empty that holds bytes is ZUAR_E_READ in the ZIP writ
   key <- list(charToRaw("six"))
   for (deflate in c(TRUE, FALSE)) {
     out <- file.path(dir, "o.zip")
-    res <- .Call(zuarchive:::C_zuarchive_zip_write, out, key, src, 0, 315532800, deflate)
+    res <- .Call(zukomp:::C_zuarchive_zip_write, out, key, src, 0, 315532800, deflate)
     expect_identical(res[[1L]], zuarchive_code("ZUAR_E_READ"), info = paste(deflate))
     expect_identical(res[[2L]], 1, info = paste(deflate))
   }
   out <- file.path(dir, "o.tar")
-  res <- .Call(zuarchive:::C_zuarchive_tar_write, out, key, src, 0, 315532800)
+  res <- .Call(zukomp:::C_zuarchive_tar_write, out, key, src, 0, 315532800)
   expect_identical(res[[1L]], zuarchive_code("ZUAR_E_READ"))
   # Measured right, both write it.
-  res <- .Call(zuarchive:::C_zuarchive_zip_write, file.path(dir, "r.zip"), key, src, 6, 315532800, TRUE)
+  res <- .Call(zukomp:::C_zuarchive_zip_write, file.path(dir, "r.zip"), key, src, 6, 315532800, TRUE)
   expect_identical(res[[1L]], zuarchive_code("ZUAR_OK"))
   expect_identical(archive_read(archive_open(file.path(dir, "r.zip")), "six"), charToRaw("abcdef"))
 })

@@ -300,7 +300,7 @@ tree <- function(dir) {
 
 # ---- test-extract.R --------------------------------------------------
 
-traversal <- function(name) test_path("fixtures", "traversal", name)
+traversal <- function(name) test_path("fixtures-archive", "traversal", name)
 
 # The traversal corpus: each fixture, whether it is refused on this
 # platform, and where its bad member would have landed (relative to the

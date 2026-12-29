@@ -50,8 +50,9 @@ test_that("a pointer that is not a zuarchive handle is never dereferenced", {
   # A crafted object: the right class on a foreign, non-NULL external
   # pointer (a native symbol's address, made afresh by each call, so
   # classing it touches nothing shared). C checks the pointer's tag, not the
-  # class attribute.
-  fake <- getNativeSymbolInfo("zuarchive_detect", PACKAGE = "zuarchive")$address
+  # class attribute. From the registration table rather than
+  # getNativeSymbolInfo(), which zukomp's R_forceSymbols() refuses by name.
+  fake <- getDLLRegisteredRoutines("zukomp")$.Call$C_zuarchive_detect$address
   expect_identical(typeof(fake), "externalptr")
   class(fake) <- "zuarchive_handle"
   expect_null(handle_info(fake))

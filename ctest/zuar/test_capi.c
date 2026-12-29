@@ -3,10 +3,11 @@
  * zuarchive.h alone, as a consumer does. The oracles are the header's own
  * statements: each refusal's documented status, close's documented
  * effect, and the bytes of fixtures whose members are known (written out
- * here, from tests/testthat/fixtures/PROVENANCE). Exit status 0 when every
- * check passes. Run from ctest/ (make -C ctest), so the fixtures are at
- * ../tests/testthat/fixtures; the mutation build (ctest/mutation_main.c)
- * runs elsewhere and passes their absolute path as ZUAR_FIXTURES. */
+ * here, from tests/testthat/fixtures-archive/PROVENANCE). Exit status 0
+ * when every check passes. Run from ctest/zuar/ (make -C ctest/zuar), so the
+ * fixtures are at ../../tests/testthat/fixtures-archive; the mutation build
+ * (ctest/zuar/mutation_main.c) runs elsewhere and passes their absolute path
+ * as ZUAR_FIXTURES. */
 #if !defined(_WIN32)
 /* fork() and waitpid(), for test_fork(). */
 #define _POSIX_C_SOURCE 200809L
@@ -41,7 +42,7 @@ static int checks = 0;
 #if defined(ZUAR_FIXTURES)
 #define FIXTURES ZUAR_FIXTURES
 #else
-#define FIXTURES "../tests/testthat/fixtures/"
+#define FIXTURES "../../tests/testthat/fixtures-archive/"
 #endif
 #define ZIP_ONE FIXTURES "zip-one.zip" /* hello.txt, HELLO_ZIP */
 #define CFB_V3 FIXTURES "cfb/v3-tree.cfb"

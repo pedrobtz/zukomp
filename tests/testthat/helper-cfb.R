@@ -2,7 +2,7 @@
 # test-limits.R), here rather than at file scope so the suite runs
 # shuffled.
 
-cfb_fixture <- function(name) test_path("fixtures", "cfb", name)
+cfb_fixture <- function(name) test_path("fixtures-archive", "cfb", name)
 
 # Every Compound File the differential reads: the two trees written in
 # each version, and zuxlsx's OLE2 fixtures (two of them by

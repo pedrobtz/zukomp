@@ -1,10 +1,11 @@
-# The compiled code's binary surface: what zuarchive.so exports and links,
-# checked by tools/check-symbols.sh, and the static link of miniz from
-# zukomp's libzukomp.a (design D1, D5).
+# The archive layer's binary surface (from zuarchive, #208): what zukomp.so
+# exports and what the layer's objects link, checked by
+# tools/zuar/check-symbols.sh; the miniz linked in (design D1, D5); and the
+# layer's objects in libzukomp.a.
 
-test_that("zuarchive.so exports R_init_zuarchive alone and links no forbidden symbol", {
+test_that("zukomp.so exports R_init_zukomp alone and the archive layer links no forbidden symbol", {
   # tools/ is not installed, so this runs where the source tree is at hand:
-  # devtools::test(), tools/ci-run-tests.R, and R CMD check through its
+  # devtools::test(), tools/ci/run-tests.R, and R CMD check through its
   # unpacked copy of the source package. CRAN machines are not CI's: skipped
   # there, with Windows, where R exports from a .def file.
   skip_on_cran()
@@ -12,14 +13,16 @@ test_that("zuarchive.so exports R_init_zuarchive alone and links no forbidden sy
   skip_if(!nzchar(Sys.which("nm")), "nm is not available")
   root <- source_root()
   skip_if(!nzchar(root), "no source tree beside the tests")
-  script <- file.path(root, "tools", "check-symbols.sh")
+  script <- file.path(root, "tools", "zuar", "check-symbols.sh")
   expect_true(file.exists(script))
 
-  # zuarchive's own objects, where the build left them in the source tree.
-  objects <- Sys.glob(file.path(root, "src", c("*.o", "core/*.o")))
+  # The archive layer's own objects, where the build left them in the
+  # source tree: its .Call glue and its core. zukomp's own are audited
+  # through the shared object by test-abi.R.
+  objects <- Sys.glob(file.path(root, "src", c("zuarchive.o", "zuar/*.o")))
   args <- c(
     script,
-    if (is_instrumented_build()) "--instrumented",
+    if (zuar_is_instrumented_build()) "--instrumented",
     shQuote(zuarchive_dll_path()),
     shQuote(objects)
   )
@@ -55,7 +58,7 @@ test_that("check-symbols.sh fails on a forbidden symbol and an extra export", {
   writeLines(
     c(
       "#include <stdio.h>",
-      "int R_init_zuarchive(int n) { return printf(\"%d\\n\", n); }",
+      "int R_init_zukomp(int n) { return printf(\"%d\\n\", n); }",
       "int extra_export(void) { return 1; }"
     ),
     file.path(dir, "bad.c")
@@ -77,12 +80,12 @@ test_that("check-symbols.sh fails on a forbidden symbol and an extra export", {
   skip_if(built != 0L, "could not build the probe")
   out <- suppressWarnings(system2(
     "sh",
-    c(file.path(root, "tools", "check-symbols.sh"), shQuote(so)),
+    c(file.path(root, "tools", "zuar", "check-symbols.sh"), shQuote(so)),
     stdout = TRUE,
     stderr = TRUE
   ))
   expect_identical(attr(out, "status"), 1L)
-  expect_true(any(grepl("exports more than R_init_zuarchive", out)))
+  expect_true(any(grepl("exports more than R_init_zukomp", out)))
   # gcc may turn printf() into puts() or putchar(); each is refused.
   expect_true(
     any(grepl("^(printf|puts|putchar)$", out)),
@@ -90,10 +93,11 @@ test_that("check-symbols.sh fails on a forbidden symbol and an extra export", {
   )
 })
 
-test_that("miniz is linked from libzukomp.a, at the version its header declares", {
-  # mz_version() runs code from the archive; MZ_VERSION is the header the
-  # glue was compiled against. A third witness is zukomp's installed
-  # miniz.h, read as text.
+test_that("the miniz linked in is at the version its header declares", {
+  # mz_version() runs the linked miniz (src/Makevars' miniz_zip.o, the
+  # compilation libzukomp.a carries); MZ_VERSION is the header the glue was
+  # compiled against. A third witness is zukomp's installed miniz.h, read as
+  # text.
   versions <- miniz_version()
   expect_identical(versions[[1]], versions[[2]])
   header <- system.file("include", "miniz.h", package = "zukomp")
@@ -105,28 +109,30 @@ test_that("miniz is linked from libzukomp.a, at the version its header declares"
   )
 })
 
-test_that("miniz is linked into zuarchive.so, and a ZIP reads, with zukomp never loaded", {
-  # design D5: no Imports. If libzukomp.a were not linked in, the call
-  # below would fail to resolve mz_version (at link time on Linux and
-  # Windows, at load or call time on macOS); if it resolved through zukomp,
-  # zukomp would have to be loaded. Run in a fresh R so nothing else in the
-  # suite has loaded zukomp first.
+test_that("miniz is linked into zukomp.so, and a ZIP reads, with zuarchive never loaded", {
+  # Since #208 the archive layer is zukomp's own: a fresh R that loads
+  # zukomp alone reads a ZIP, through the miniz linked into zukomp.so, and
+  # never loads the zuarchive package it came from (which need not be
+  # installed). If miniz were not linked in, the call below would fail to
+  # resolve mz_version (at link time on Linux and Windows, at load or call
+  # time on macOS). Run in a fresh R so nothing else in the suite has loaded
+  # anything first.
   skip_on_cran()
-  # A fresh R loads the installed zuarchive, which is the code under test
+  # A fresh R loads the installed zukomp, which is the code under test
   # only when this suite runs against an installed layout, not load_all().
   skip_if(
-    !nzchar(system.file("Meta", "package.rds", package = "zuarchive")),
+    !nzchar(system.file("Meta", "package.rds", package = "zukomp")),
     "not an installed layout"
   )
   rscript <- file.path(R.home("bin"), "Rscript")
   script <- withr::local_tempfile(fileext = ".R")
   writeLines(
     c(
-      "suppressMessages(library(zuarchive))",
-      "v <- zuarchive:::miniz_version()",
-      "z <- archive_open(system.file('extdata', 'hello.zip', package = 'zuarchive'))",
+      "suppressMessages(library(zukomp))",
+      "v <- zukomp:::miniz_version()",
+      "z <- archive_open(system.file('extdata', 'hello.zip', package = 'zukomp'))",
       "r <- rawToChar(archive_read(z, 'hello.txt'))",
-      "cat(v[[1]], r, 'zukomp' %in% loadedNamespaces(), '\\n')"
+      "cat(v[[1]], r, 'zuarchive' %in% loadedNamespaces(), '\\n')"
     ),
     script
   )
@@ -146,7 +152,7 @@ test_that("miniz is linked into zuarchive.so, and a ZIP reads, with zukomp never
   )
 })
 
-test_that("miniz's symbols are inside zuarchive.so and none is exported", {
+test_that("miniz's symbols are inside zukomp.so and none is exported", {
   skip_on_cran()
   skip_on_os("windows")
   nm <- Sys.which("nm")
@@ -163,7 +169,7 @@ test_that("miniz's symbols are inside zuarchive.so and none is exported", {
 test_that("zuarchive.h compiles alone as C99 with -Wall -pedantic -Werror", {
   skip_on_cran()
   skip_if(!nzchar(Sys.which(r_cc()[[1]])), "no C compiler")
-  include <- system.file("include", package = "zuarchive")
+  include <- system.file("include", package = "zukomp")
   expect_true(file.exists(file.path(include, "zuarchive.h")))
   # Alone: only the header, nothing before it, and a use of each kind of
   # declaration, so an incomplete one fails here rather than in a consumer.
@@ -195,7 +201,7 @@ test_that("zuarchive-r.h compiles with R's headers, unused or used", {
   skip_on_cran()
   skip_on_os("windows")
   skip_if(!nzchar(Sys.which(r_cc()[[1]])), "no C compiler")
-  include <- system.file("include", package = "zuarchive")
+  include <- system.file("include", package = "zukomp")
   r_flags <- strsplit(trimws(system2(
     file.path(R.home("bin"), "R"),
     c("CMD", "config", "--cppflags"),
@@ -220,25 +226,25 @@ test_that("zuarchive-r.h compiles with R's headers, unused or used", {
   expect_null(attr(used, "status"), info = paste(used, collapse = "\n"))
 })
 
-test_that("libzuarchive.a is installed under lib${R_ARCH}, beside the headers", {
+test_that("libzukomp.a is installed under lib${R_ARCH}, beside the archive layer's headers", {
   skip_if(
-    !nzchar(system.file("Meta", "package.rds", package = "zuarchive")),
+    !nzchar(system.file("Meta", "package.rds", package = "zukomp")),
     "not an installed layout"
   )
   arch <- .Platform$r_arch
   lib <- if (nzchar(arch)) file.path("lib", arch) else "lib"
-  expect_true(nzchar(system.file(lib, "libzuarchive.a", package = "zuarchive")))
-  expect_true(nzchar(system.file("include", "zuarchive.h", package = "zuarchive")))
-  expect_true(nzchar(system.file("include", "zuarchive-r.h", package = "zuarchive")))
+  expect_true(nzchar(system.file(lib, "libzukomp.a", package = "zukomp")))
+  expect_true(nzchar(system.file("include", "zuarchive.h", package = "zukomp")))
+  expect_true(nzchar(system.file("include", "zuarchive-r.h", package = "zukomp")))
 })
 
-test_that("libzuarchive.a defines only prefixed globals and needs no R", {
+test_that("libzukomp.a's archive-layer members define only prefixed globals and need no R", {
   skip_on_cran()
   skip_on_os("windows")
   # Coverage and sanitizer runtimes define names of their own in every
   # object; the R CMD check legs and tools/check-linking.sh (every OS)
   # audit the plain build.
-  skip_if(is_instrumented_build(), "instrumented build")
+  skip_if(zuar_is_instrumented_build(), "instrumented build")
   skip_if(!nzchar(Sys.which("nm")), "nm is not available")
   root <- source_root()
   skip_if(!nzchar(root), "no source tree beside the tests")
@@ -247,8 +253,8 @@ test_that("libzuarchive.a defines only prefixed globals and needs no R", {
   expect_true(nzchar(archive))
   out <- suppressWarnings(system2(
     "sh",
-    c(file.path(root, "tools", "check-symbols.sh"), "--archive",
-      shQuote(archive)),
+    c(file.path(root, "tools", "zuar", "check-symbols.sh"), "--archive",
+      shQuote(archive), shQuote("^zuar_[a-z]+[.]o$")),
     stdout = TRUE,
     stderr = TRUE
   ))
@@ -274,7 +280,7 @@ test_that("check-symbols.sh's archive audit reads through toolchain names", {
     writeBin(charToRaw(paste0(c(ok, bad), eol, collapse = "")), input)
     out <- suppressWarnings(system2(
       "sh",
-      c(file.path(root, "tools", "check-symbols.sh"), "--unprefixed"),
+      c(file.path(root, "tools", "zuar", "check-symbols.sh"), "--unprefixed"),
       stdin = input,
       stdout = TRUE,
       stderr = TRUE
@@ -312,7 +318,7 @@ test_that("check-symbols.sh fails on an unprefixed or R-needing archive and a co
   skip_if(built != 0L, "could not build the probe")
   lib <- file.path(dir, "libbad.a")
   system2(ar, c("rcs", shQuote(lib), shQuote(obj)))
-  script <- file.path(root, "tools", "check-symbols.sh")
+  script <- file.path(root, "tools", "zuar", "check-symbols.sh")
   out <- suppressWarnings(system2("sh", c(script, "--archive", shQuote(lib)),
                                   stdout = TRUE, stderr = TRUE))
   expect_identical(attr(out, "status"), 1L)

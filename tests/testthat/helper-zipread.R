@@ -29,7 +29,7 @@ stream_all <- function(z, name, chunk_size) {
 
 # ---- test-hostile.R --------------------------------------------------
 
-hostile <- function(name) test_path("fixtures", "hostile", name)
+hostile <- function(name) test_path("fixtures-archive", "hostile", name)
 
 # For each fixture: what archive_list() does ("ok" or the subclass), and
 # for those that list, what reading the member does.

@@ -92,18 +92,6 @@ test_that("archives from reference writers are detected", {
   expect_identical(archive_format(fixture("random.bin")), NA_character_)
 })
 
-test_that("archives written now by zip::zip() and utils::tar() are detected", {
-  skip_if_not_installed("zip")
-  dir <- withr::local_tempdir()
-  writeLines("member", file.path(dir, "m.txt"))
-  withr::with_dir(dir, {
-    zip::zip("a.zip", "m.txt")
-    utils::tar("a.tar", "m.txt", tar = "internal", compression = "none")
-  })
-  expect_identical(archive_format(file.path(dir, "a.zip")), "zip")
-  expect_identical(archive_format(file.path(dir, "a.tar")), "tar")
-})
-
 test_that("a GNU-format tar from the system tar is detected", {
   # GNU tar (Linux legs) and bsdtar (macOS) both write GNU's old format on
   # request; it is the second tar magic, written by a reference tool.

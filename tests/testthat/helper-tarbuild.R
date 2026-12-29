@@ -2,7 +2,7 @@
 # by hand, from POSIX.1-2017's "ustar Interchange Format" and "pax
 # Interchange Format" and the GNU tar manual's "Basic Tar Format" (struct
 # posix_header, OLDGNU_MAGIC, the 'L' long name record). The hostile
-# fixtures (tools/fixtures/make-fixtures.R) and the limit and truncation
+# fixtures (tools/zuar/fixtures/make-fixtures.R) and the limit and truncation
 # tests are built with it; test-tarbuild.R checks it against utils::untar(),
 # GNU tar and bsdtar.
 

@@ -1,12 +1,12 @@
-# The hostile corpus (tests/testthat/fixtures/hostile/, written by
-# tools/fixtures/make-fixtures.R, which says what rule each breaks): every
+# The hostile corpus (tests/testthat/fixtures-archive/hostile/, written by
+# tools/zuar/fixtures/make-fixtures.R, which says what rule each breaks): every
 # fixture refused with its subclass of design section 6, at the step where
 # the refusal belongs, with nothing handed over that the archive does not
 # hold.
 
 test_that("every hostile fixture is covered here", {
   expect_setequal(
-    list.files(test_path("fixtures", "hostile")),
+    list.files(test_path("fixtures-archive", "hostile")),
     c(names(hostile_cases), names(hostile_cfb_cases), names(hostile_tar_cases))
   )
 })
@@ -305,7 +305,7 @@ test_that("a DEFLATE member smaller than the chunk, refused once its declared si
 })
 
 test_that("the fuzz inputs whose short member overran are refused with whole chunks only", {
-  for (f in list.files(test_path("fixtures", "fuzz"), pattern = "^overrun-", full.names = TRUE)) {
+  for (f in list.files(test_path("fixtures-archive", "fuzz"), pattern = "^overrun-", full.names = TRUE)) {
     z <- archive_open(f)
     name <- archive_list(z)$name[[1]]
     for (size in c(1, 7)) {

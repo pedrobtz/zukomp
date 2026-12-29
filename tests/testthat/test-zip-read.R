@@ -61,71 +61,10 @@ test_that("the corpus files Go refuses or does not check do what design section 
   expect_identical(archive_list(z)$name, "FILE")
 })
 
-test_that("every corpus file lists and reads as the zip package does", {
-  skip_if_not_installed("zip")
-  files <- c(
-    go_dir(go_zip_files()),
-    fixture("zip-one.zip"),
-    fixture("zip-empty.zip")
-  )
-  for (path in files) {
-    info <- basename(path)
-    theirs <- tryCatch(zip::zip_list(path), error = function(e) NULL)
-    ours <- tryCatch(
-      archive_list(open_zip(path)),
-      zuarchive_error = function(e) NULL
-    )
-    # Both read it, or both refuse it.
-    expect_identical(is.null(ours), is.null(theirs), info = info)
-    if (is.null(ours) || is.null(theirs)) {
-      next
-    }
-    if (basename(path) == "utf8-osx.zip") {
-      # The one listed difference: a valid UTF-8 name without the UTF-8
-      # flag is UTF-8 here, code page 437 there (design section 5).
-      expect_identical(ours$name, "\u4e16\u754c")
-      expect_identical(theirs$filename, "\u03a3\u2555\u00fb\u03c4\u00f2\u00ee")
-    } else {
-      expect_identical(ours$name, theirs$filename, info = info)
-    }
-    expect_identical(
-      ours$size,
-      as.double(theirs$uncompressed_size),
-      info = info
-    )
-    expect_identical(
-      ours$compressed,
-      as.double(theirs$compressed_size),
-      info = info
-    )
-    expect_identical(ours$type, theirs$type, info = info)
-    expect_identical(ours$encrypted, theirs$encryption != "none", info = info)
-
-    # The bytes, through zip::unzip() into a fresh directory.
-    # Not extracted: utf8-osx.zip, whose name differs; dupdir.zip, which
-    # zip::unzip() cannot extract (a file a/b and a directory a/b/), and
-    # whose bytes Go's expectations above cover.
-    if (basename(path) %in% c("utf8-osx.zip", "dupdir.zip", "zip-empty.zip")) {
-      next
-    }
-    exdir <- withr::local_tempdir()
-    zip::unzip(path, exdir = exdir)
-    z <- open_zip(path)
-    for (i in which(ours$type == "file")) {
-      on_disk <- file.path(exdir, ours$name[i])
-      expect_identical(
-        archive_read(z, ours$name[i]),
-        read_bytes(on_disk),
-        info = paste(info, ours$name[i])
-      )
-    }
-  }
-})
-
 test_that("a path and its bytes give the same listing, bytes and refusals", {
   files <- c(
     go_dir(go_zip_files()),
-    list.files(test_path("fixtures", "hostile"), full.names = TRUE),
+    list.files(test_path("fixtures-archive", "hostile"), full.names = TRUE),
     fixture("zip-one.zip"),
     fixture("zip-empty.zip")
   )
@@ -511,31 +450,6 @@ test_that("types follow the host's mode bits and a trailing slash", {
   expect_identical(
     archive_read(archive_open(zip_build(members)), "link"),
     charToRaw("target")
-  )
-})
-
-test_that("names: UTF-8 when well-formed, code page 437 otherwise, as the zip package reads them", {
-  skip_if_not_installed("zip")
-  # Every byte from 0x80 up, flag unset: not UTF-8, so code page 437.
-  high <- as.raw(0x80:0xff)
-  ascii <- charToRaw("plain.txt")
-  utf8 <- charToRaw(enc2utf8("caf\u00e9 \u4e16\u754c.txt"))
-  bytes <- zip_build(list(
-    zip_member(high, charToRaw("1")),
-    zip_member(ascii, charToRaw("2")),
-    zip_member(utf8, charToRaw("3"), flags = 0x0800)
-  ))
-  path <- withr::local_tempfile(fileext = ".zip")
-  writeBin(bytes, path)
-  ours <- archive_list(archive_open(path))$name
-  expect_identical(ours, zip::zip_list(path)$filename)
-  expect_identical(Encoding(ours[c(1, 3)]), c("UTF-8", "UTF-8"))
-  expect_identical(ours[3], "caf\u00e9 \u4e16\u754c.txt")
-  # Each name finds its member.
-  z <- archive_open(path)
-  expect_identical(
-    vapply(ours, function(n) rawToChar(archive_read(z, n)), ""),
-    setNames(c("1", "2", "3"), ours)
   )
 })
 

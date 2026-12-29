@@ -27,3 +27,12 @@ ctest/build-static/
 ctest/build-static-asan/
 ctest/zkt_static
 ctest/zkt_static_asan
+
+# The archive layer's C tests (ctest/zuar/Makefile, #208)
+ctest/zuar/zuar_ctest
+ctest/zuar/zuar_capi_test
+ctest/zuar/zuar_ctest_san
+ctest/zuar/zuar_capi_test_san
+ctest/zuar/mutation-build/
+ctest/zuar/build-zk/
+ctest/zuar/*.dSYM/

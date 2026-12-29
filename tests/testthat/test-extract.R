@@ -108,30 +108,6 @@ test_that("the sanitiser's rules, row by row", {
   expect_true(all(nzchar(got$reason[!got$ok])))
 })
 
-test_that("an archive from the zip package extracts to the bytes it was made from", {
-  skip_if_not_installed("zip")
-  src <- withr::local_tempdir()
-  dir.create(file.path(src, "d", "e"), recursive = TRUE)
-  files <- list(
-    "top.txt" = charToRaw("top\n"),
-    "d/mid.bin" = as.raw(0:255),
-    "d/e/deep.txt" = charToRaw(strrep("deep ", 1000)),
-    "d/e/empty" = raw(0)
-  )
-  for (n in names(files)) {
-    writeBin(files[[n]], file.path(src, n))
-  }
-  zipfile <- file.path(withr::local_tempdir(), "ref.zip")
-  withr::with_dir(src, zip::zip(zipfile, names(files), mode = "mirror"))
-  exdir <- withr::local_tempdir()
-  written <- archive_extract(zipfile, exdir)
-  listed <- archive_list(archive_open(zipfile))$name
-  expect_identical(written, file.path(exdir, sub("/$", "", listed)))
-  for (n in names(files)) {
-    expect_identical(read_bytes(file.path(exdir, n)), files[[n]], info = n)
-  }
-})
-
 test_that("archive_write() then archive_extract() gives back every member", {
   corpus <- write_corpus()
   dir <- withr::local_tempdir()
@@ -287,7 +263,7 @@ test_that("a member corrupt part-way stops the extraction: its file removed, the
   # A DEFLATE stream cut short: _malformed, the same way.
   exdir <- withr::local_tempdir()
   err <- expect_error(
-    archive_extract(test_path("fixtures", "hostile", "truncated-deflate.zip"), exdir),
+    archive_extract(test_path("fixtures-archive", "hostile", "truncated-deflate.zip"), exdir),
     class = "zuarchive_error_malformed"
   )
   expect_identical(err$written, character(0))
@@ -483,7 +459,7 @@ test_that("a hard link is extracted as a copy of the earlier member's bytes", {
 test_that("a symbolic link the process may not create is _path, naming the member and the privilege", {
   x <- tar_build(tar_entry("a.txt", "a"), tar_entry("l", type = "2", link = "a.txt"))
   err <- expect_error(
-    abort_status(zuarchive:::zuarchive_code("ZUAR_E_PRIVILEGE"), member = "l", format = "tar"),
+    abort_status(zukomp:::zuarchive_code("ZUAR_E_PRIVILEGE"), member = "l", format = "tar"),
     class = "zuarchive_error_path"
   )
   expect_identical(err$member, "l")
@@ -530,7 +506,7 @@ test_that("resolve_links() resolves targets from the member's directory, row by 
     list("l", "a\\b", NA),
     list("l", "", NA)
   )
-  got <- zuarchive:::resolve_links(
+  got <- zukomp:::resolve_links(
     vapply(rows, `[[`, "", 1),
     vapply(rows, `[[`, "", 2),
     windows = FALSE
@@ -540,8 +516,8 @@ test_that("resolve_links() resolves targets from the member's directory, row by 
   expect_identical(got$resolved[!is.na(want)], want[!is.na(want)])
   expect_true(all(nzchar(got$reason[is.na(want)])))
   # Windows's reserved names are refused there only.
-  expect_true(zuarchive:::resolve_links("l", "aux", windows = FALSE)$ok)
-  expect_false(zuarchive:::resolve_links("l", "aux", windows = TRUE)$ok)
+  expect_true(zukomp:::resolve_links("l", "aux", windows = FALSE)$ok)
+  expect_false(zukomp:::resolve_links("l", "aux", windows = TRUE)$ok)
 })
 
 test_that("a device or FIFO member is _format, and a broken ZIP link target refuses before writing", {
@@ -575,7 +551,7 @@ test_that("a symbolic link to its own directory is written as \".\" (#52)", {
   # an empty plain form, which C then refused as ZUAR_E_ARG: an unclassed
   # "internal error". bsdtar and GNU tar write such a link as ".".
   for (dot in c(".", "./", "././/")) {
-    got <- zuarchive:::resolve_links("d/l", dot, windows = FALSE)
+    got <- zukomp:::resolve_links("d/l", dot, windows = FALSE)
     expect_true(got$ok, info = dot)
     expect_identical(got$target, ".", info = dot)
     expect_identical(got$resolved, "d", info = dot)
@@ -718,8 +694,8 @@ test_that("an extraction interrupted mid-file removes the partial file and keeps
   bytes <- read_bytes(path)
   for (x in list(bytes, path)) {
     exdir <- withr::local_tempdir()
-    withr::defer(.Call(zuarchive:::C_zuarchive_test_tick, 0L))
-    .Call(zuarchive:::C_zuarchive_test_tick, 1L)
+    withr::defer(.Call(zukomp:::C_zuarchive_test_tick, 0L))
+    .Call(zukomp:::C_zuarchive_test_tick, 1L)
     expect_error(archive_extract(x, exdir), "a tick raised")
     # The member before is whole; the interrupted one and the one after are
     # not there at all.

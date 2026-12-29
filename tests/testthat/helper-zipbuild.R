@@ -1,6 +1,6 @@
 # A ZIP writer in plain R, byte by byte from APPNOTE.TXT 6.3.10, for the
 # tests' own archives: every field can be set, so a test can put a member at
-# exactly a limit or break exactly one rule. tools/fixtures/make-fixtures.R
+# exactly a limit or break exactly one rule. tools/zuar/fixtures/make-fixtures.R
 # sources this file for the hostile fixtures. test-zipbuild.R checks it
 # against zip::zip_list() and zip::unzip(), so a wrong builder cannot turn
 # a failing read into a passing one.

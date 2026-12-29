@@ -1,8 +1,9 @@
-# Shared test helpers. In a helper file, not at the top of a test file,
-# because the suite runs shuffled (tests/testthat.R, tools/ci-run-tests.R).
+# The archive layer's shared test helpers (from zuarchive, #208). In a
+# helper file, not at the top of a test file, because the suite runs
+# shuffled (devtools::test(shuffle = TRUE), tools/ci/run-tests.R).
 
 fixture <- function(name) {
-  test_path("fixtures", name)
+  test_path("fixtures-archive", name)
 }
 
 # Every byte the file holds, read to the end. Not file.size(): on Windows
@@ -54,36 +55,37 @@ with_magic <- function(bytes, at, n) {
 }
 
 # The source tree's root, where tools/ and src/ live, or "" in an installed
-# layout that has none. devtools::test() and tools/ci-run-tests.R run from
+# layout that has none. devtools::test() and tools/ci/run-tests.R run from
 # the source tree; R CMD check runs in <pkg>.Rcheck/tests/testthat, with the
 # unpacked source package in <pkg>.Rcheck/00_pkg_src/<pkg>.
 source_root <- function() {
   candidates <- c(
     test_path("..", ".."),
-    test_path("..", "..", "00_pkg_src", "zuarchive")
+    test_path("..", "..", "00_pkg_src", "zukomp")
   )
   for (dir in candidates) {
     if (file.exists(file.path(dir, "DESCRIPTION")) &&
-      file.exists(file.path(dir, "src", "Makevars.in"))) {
+      file.exists(file.path(dir, "src", "zuarchive.c"))) {
       return(normalizePath(dir))
     }
   }
   ""
 }
 
-# Path to zuarchive's loaded shared object.
+# Path to the loaded shared object, zukomp's, which holds the archive layer.
 zuarchive_dll_path <- function() {
-  dll <- getLoadedDLLs()[["zuarchive"]]
+  dll <- getLoadedDLLs()[["zukomp"]]
   if (is.null(dll)) {
-    stop("the zuarchive DLL is not loaded", call. = FALSE)
+    stop("the zukomp DLL is not loaded", call. = FALSE)
   }
   dll[["path"]]
 }
 
 # Is the loaded shared object instrumented (coverage or a sanitizer)? Its
 # runtime then exports symbols of its own, so the exact-export check cannot
-# hold. Decided from the object, as zukomp's helper-abi.R does.
-is_instrumented_build <- function() {
+# hold. Decided from the object, as helper-abi.R's is_instrumented_build()
+# does; named apart from it, as the two read the object differently.
+zuar_is_instrumented_build <- function() {
   if (identical(Sys.getenv("R_COVR"), "true")) {
     return(TRUE)
   }
@@ -133,17 +135,18 @@ r_cc <- function() {
   )[[1]]
 }
 
-# libzuarchive.a (roadmap Stage 7): the installed one, under lib${R_ARCH},
-# or the one the build left in the source tree; "" when neither exists.
+# libzukomp.a, which holds the C interface (roadmap Stage 7; #208): the
+# installed one, under lib${R_ARCH}, or the one the build left in the source
+# tree; "" when neither exists.
 zuarchive_archive_path <- function() {
   arch <- .Platform$r_arch
   lib <- if (nzchar(arch)) file.path("lib", arch) else "lib"
-  installed <- system.file(lib, "libzuarchive.a", package = "zuarchive")
+  installed <- system.file(lib, "libzukomp.a", package = "zukomp")
   if (nzchar(installed)) {
     return(installed)
   }
   root <- source_root()
-  built <- if (nzchar(root)) file.path(root, "src", "libzuarchive.a") else ""
+  built <- if (nzchar(root)) file.path(root, "src", "libzukomp.a") else ""
   if (nzchar(built) && file.exists(built)) built else ""
 }
 

@@ -1,15 +1,15 @@
-# Run by tools/check-linking.sh, twice:
+# Run by tools/zuar/check-linking.sh, twice:
 #
-#   Rscript tools/check-linking.R record <fixtures> <out.rds>
-#     zuarchive installed: every member of the ZIP and Compound File
-#     fixtures below is read by archive_read() (the oracle) and by
-#     tools/zuarchivelink, which links libzuarchive.a; the two must be
+#   Rscript tools/zuar/check-linking.R record <fixtures> <out.rds>
+#     zukomp installed: every member of the ZIP and Compound File fixtures
+#     below is read by archive_read() (the oracle) and by
+#     tools/zuarchivelink, which links libzukomp.a; the two must be
 #     identical, and archive_read()'s bytes are saved.
 #
-#   Rscript tools/check-linking.R replay <fixtures> <out.rds>
-#     zuarchive moved out of the library path: zuarchivelink must read the
+#   Rscript tools/zuar/check-linking.R replay <fixtures> <out.rds>
+#     zukomp moved out of the library path: zuarchivelink must read the
 #     same bytes again, from paths and from memory, whole and in chunks,
-#     with neither zuarchive nor zukomp loaded.
+#     with neither zukomp nor zuarchive loaded.
 args <- commandArgs(trailingOnly = TRUE)
 mode <- args[[1]]
 fixtures <- args[[2]]
@@ -55,7 +55,7 @@ names(got) <- basename(files)
 stopifnot(identical(link_table(), c(1L, 1L, 1L, 1L)))
 
 if (mode == "record") {
-  library(zuarchive)
+  library(zukomp)
   for (i in seq_along(files)) {
     z <- archive_open(files[[i]])
     lst <- archive_list(z)
@@ -73,8 +73,8 @@ if (mode == "record") {
   saveRDS(got, rds)
   cat("==> zuarchivelink reads", n, "members as archive_read() does\n")
 } else {
-  if (nzchar(system.file(package = "zuarchive"))) {
-    stop("zuarchive is still reachable at ", system.file(package = "zuarchive"),
+  if (nzchar(system.file(package = "zukomp"))) {
+    stop("zukomp is still reachable at ", system.file(package = "zukomp"),
          "; this step proves nothing while it is")
   }
   want <- readRDS(rds)
@@ -83,5 +83,5 @@ if (mode == "record") {
   if (length(loaded) > 0L) {
     stop("loaded: ", paste(loaded, collapse = ", "))
   }
-  cat("==> zuarchivelink reads the same bytes with zuarchive uninstalled\n")
+  cat("==> zuarchivelink reads the same bytes with zukomp uninstalled\n")
 }

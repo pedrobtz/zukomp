@@ -1,4 +1,4 @@
-/* A consumer of zuarchive's C interface through libzuarchive.a: it calls
+/* A consumer of zukomp's archive layer through libzukomp.a: it calls
  * the zuar_archive_*() functions by name, linked statically, and checks
  * that zuarchive_static_api() serves the same functions. Every entry point
  * returns a value or an integer status; R/link.R raises. No R memory is

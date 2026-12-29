@@ -16,6 +16,7 @@ ctest/tsan-negative.log
 ctest/*.dSYM/
 docs/
 .check-linking/
+.check-linking-zuar/
 
 # Build products of src/Makevars' `all:` target -- libzukomp.a among them --
 # are ignored by src/.gitignore, whose patterns carry no slash and so match at

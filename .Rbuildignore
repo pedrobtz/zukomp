@@ -28,6 +28,7 @@
 ^docs$
 ^pkgdown$
 ^\.check-linking$
+^\.check-linking-zuar$
 ^\.covrignore$
 ^tools/check-linking\.sh$
 ^tools/check-archive-fresh\.sh$

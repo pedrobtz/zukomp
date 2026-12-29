@@ -1,5 +1,15 @@
 # RFC 0076: `zuarchive`, ZIP, tar and Compound File containers
 
+> **An appendix to [design-zukomp.md](design-zukomp.md) since
+> 2026-12-30.** zuarchive 0.1.0 joined zukomp for 0.3.0
+> ([zukomp#208](https://github.com/pedrobtz/zukomp/issues/208),
+> design-zukomp.md decision 37). The text below is zuarchive's design as
+> it stood at pedrobtz/zuarchive `756425b`, unchanged, so that a
+> reference such as "zuarchive §7" still resolves. Where it names
+> zuarchive's package, shared object, static library or paths, read the
+> [section map](#section-map-2026-12-30). Issue numbers without an owner
+> are zuarchive's (zuarchive#N).
+
 Adopted from [RFC 0076](https://github.com/pedrobtz/packages/blob/3dd19d951b6ff5c9d123b82dab02f18654ce9ffb/rfcs/not-started/0076-zuarchive-zip-tar-and-compound-files.md)
 on 2026-12-02. This file is the single source of truth for the design; the RFC
 is now a pointer here.
@@ -25,6 +35,65 @@ is now a pointer here.
   `src/zumime_ole2.c`) and `anydoc` (`src/rust/Cargo.lock`), read on
   2026-11-18; the CRAN records of `zip` 3.0.2 and `archive` 1.1.14.
   Nothing has been built.
+
+## Section map (2026-12-30)
+
+Added by zukomp#208; not part of zuarchive's design.
+
+<!-- markdownlint-disable MD013 -->
+| zuarchive § | Status in zukomp | Now in zukomp |
+| --- | --- | --- |
+| 1. What zuarchive is (1.1 to 1.3) | Holds, for the archive layer | design-zukomp.md §1 (non-goals, amended), decision 37; `vignettes/archives.Rmd` |
+| 2. Scope | Holds, for the archive layer | design-zukomp.md §1 |
+| 3. Position in the `zu*` family | Superseded: zuarchive is part of zukomp, and zuxlsx links `libzukomp.a` alone ([zuxlsx#133](https://github.com/pedrobtz/zuxlsx/issues/133)) | design-zukomp.md §15 (*The archive layer*), §26 (note) |
+| 4. Architecture | Holds; miniz is zukomp's own compilation, linked into `zukomp.so` and carried by `libzukomp.a` | design-zukomp.md §12, §15, decision 37; `src/zuar/`, `src/zuarchive.c` |
+| 5. Public API | Holds. The R functions are zukomp's exports. The C interface is the same, with the names below | `R/archive.R`, `R/read.R`, `R/write.R`, `R/extract.R`, `R/limits.R`; `inst/include/zuarchive.h`, `inst/include/zuarchive-r.h` |
+| 6. Hostile input | Holds | `tests/testthat/test-hostile.R`, `tests/testthat/fixtures-archive/hostile/`; `.agents/assurance.md`, rows "Archive: ..." |
+| 7. Testing and validation | Holds, at the paths below; the CI jobs are zukomp's | `.agents/assurance.md`, rows "Archive: ..."; `CLAUDE.md` |
+| 8. Relationship to `zumime` | Holds | (no change) |
+| 9. Roadmap | Done at zuarchive 0.1.0; the merge is zukomp's | `roadmap-zuarchive.md`; `ROADMAP.md`, v0.3.0 items E and F |
+| 10. Decisions | D1 to D6 hold, read as below | design-zukomp.md decisions 34, 36 and 37 |
+| 11. Acceptance criteria for v0.1.0 | 1 to 3 hold. 4 reads "linked against `libzukomp.a`" (zuxlsx#133). 5 reads `zukomp.so`, which exports `R_init_zukomp` alone (`test-abi.R`) | design-zukomp.md §24, criteria 14 and 15 |
+| 12. Open questions | Open | (no change) |
+| 13. Sources and verification | Historical | (no change) |
+<!-- markdownlint-enable MD013 -->
+
+How the decisions read now:
+
+- **D1.** The miniz is zukomp's own, so there is no second package to
+  pin. The `configure` probe for `mz_zip_writer_add_read_buf_callback`
+  is gone, since the writer is always built in. The two ZIP64 refusals
+  in `src/zuar/zuar_zipw.c` stand.
+- **D5.** zukomp has no `Imports`. A C consumer of `libzukomp.a` needs
+  `LinkingTo: zukomp` alone and never loads zukomp
+  (`tools/zuarchivelink`).
+- **D6.** `src/zuar/zuar_codec.c` reaches the codecs through
+  `zuar_int_codec_api()`. In `libzukomp.a` that is
+  `zukomp_static_api()`'s const table, as D6 says. In `zukomp.so` it is
+  the table over the live registry, the one `komp_decompress()` uses.
+
+Names and paths:
+
+<!-- markdownlint-disable MD013 -->
+| In the text below | In zukomp |
+| --- | --- |
+| `zuarchive.so`, `R_init_zuarchive` | `zukomp.so`, `R_init_zukomp` |
+| `libzuarchive.a`, `inst/lib/libzuarchive.a` | `libzukomp.a`, installed under `lib${R_ARCH}/`; no second library to link |
+| `R_GetCCallable("zuarchive", "zuarchive_get_api")` | `R_GetCCallable("zukomp", "zuarchive_get_api")`; `ZUARCHIVE_ABI_VERSION` stays 1 |
+| `useDynLib(zuarchive, .registration = TRUE, .fixes = "C_")` | routines registered by `R_init_zukomp` as `C_zuarchive_*` |
+| `src/core/` | `src/zuar/` |
+| `ctest/` | `ctest/zuar/` |
+| `tools/fuzz/` | `fuzz/zuar/` |
+| `tools/fixtures/` | `tools/zuar/fixtures/` |
+| `tools/check-linking.sh`, `tools/check-linking.R`, `tools/check-symbols.sh` | `tools/zuar/`, run from zukomp's `tools/check-linking.sh` |
+| `tools/alloc-exercise.R` | `tools/alloc/zuar-exercise.R` |
+| `tools/ci/platform.sh`, zuarchive's workflows | zukomp's `tools/check-linking.sh` and workflows |
+| `tests/testthat/fixtures/` | `tests/testthat/fixtures-archive/` |
+| `tests/testthat/test-{abi,capi,codecs,conditions,ctest,limits,package}.R` | `tests/testthat/test-archive-*.R` |
+| `R/conditions.R` | `R/archive-conditions.R` |
+| `vignettes/zuarchive.Rmd` | `vignettes/archives.Rmd` |
+| `roadmap.md` | `roadmap-zuarchive.md` |
+<!-- markdownlint-enable MD013 -->
 
 ## 1. What zuarchive is
 

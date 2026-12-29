@@ -1,7 +1,7 @@
 /* The mutation build's one test binary (make -C ctest mutation; roadmap
  * Stage 9, .github/workflows/mutation.yaml). test_core.c and test_capi.c
  * are compiled with their main() renamed, and this runs both, so Mull
- * judges each mutant of src/core/ against the whole C suite at once: with
+ * judges each mutant of src/zuar/ against the whole C suite at once: with
  * two binaries, a mutant one of them never reaches would be reported as
  * surviving there even when the other kills it.
  *

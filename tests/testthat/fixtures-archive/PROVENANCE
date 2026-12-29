@@ -1,7 +1,7 @@
 Fixtures for the zuarchive test suite. Every file here is written by
-tools/fixtures/make-fixtures.R, run from the package root:
+tools/zuar/fixtures/make-fixtures.R, run from the package root:
 
-  Rscript tools/fixtures/make-fixtures.R
+  Rscript tools/zuar/fixtures/make-fixtures.R
 
 The generator's comments carry the detail: which specification each
 hand-built layout follows, field by field. MD5 sums are of the committed
@@ -34,7 +34,7 @@ hostile/
 --------
 
 DEFLATE payloads in the committed builder-made files were made by
-memCompress() (2026-12-02); tools/fixtures/make-fixtures.R now takes them
+memCompress() (2026-12-02); tools/zuar/fixtures/make-fixtures.R now takes them
 from zuarchive's own writer, so a regeneration changes those bytes, not
 the data they decode to.
 
@@ -68,7 +68,7 @@ go/
 
 Go's archive/zip test files, at go1.25.0 (commit
 6e676ab2b809d46623acb5988248d95d1eb7939c), fetched by
-tools/fixtures/fetch-go-corpus.sh with Go's licence (BSD-3-Clause) beside
+tools/zuar/fixtures/fetch-go-corpus.sh with Go's licence (BSD-3-Clause) beside
 them in go/LICENSE; go-no-datadesc-sig.zip is decoded from Go's base64
 copy. Unmodified. The answers they are checked against are transcribed
 from the same tag's reader_test.go into helper-gocorpus.R; design section
@@ -105,7 +105,7 @@ windows-trailing.zip  a./b (refused on Windows only)               d2ecfe4e7e168
 fuzz/
 -----
 
-Inputs found by tools/fuzz/zip.c and tar.c, kept as they were found, not written by
+Inputs found by fuzz/zuar/zip.c and tar.c, kept as they were found, not written by
 make-fixtures.R: each is a regression test (test-hostile.R) and, being
 under this directory, a seed of the fuzz corpus (fuzz.yaml).
 
@@ -121,7 +121,7 @@ overrun-c0d644c47c17.zip  1 member, 1 byte declared       5d69363cc6642cb27dd829
 overrun-d53858b7239e.zip  1 member, 3 bytes declared      70642d6f6ce284fe845d46419ad3f1cc
 overrun-f6fb67d7cebf.zip  1 member, 4 bytes declared      1bff63c1e15aa526964db22a2cd5e1ed
 
-zstd-cut-5d8e9af0a0b7.zip: found by tools/fuzz/zip.c on #36's full run,
+zstd-cut-5d8e9af0a0b7.zip: found by fuzz/zuar/zip.c on #36's full run,
 2026-12-03 (run 47093915971), one ShuffleBytes away from
 codecs/zstd.zip. Its random.bin, method 93, 1500 bytes declared, has a
 frame that fails 2 bytes before its end. The pull reader decoded zstd in
@@ -129,7 +129,7 @@ the caller's pieces, so a chunk of 7 handed over 1498 bytes before the
 refusal where chunk 0 handed over none; it now decodes 32 KiB windows
 whatever the pieces, as the push stream did before Stage 8 (test-pull.R).
 
-zstd-window-3f7e9df6.tar.zst: found by tools/fuzz/tar.c on the same run.
+zstd-window-3f7e9df6.tar.zst: found by fuzz/zuar/tar.c on the same run.
 Two empty zstd frames, the first claiming a 40 MiB window; zstd -d and
 the reader read nothing from it, and the harness's own decoder, given
 zukomp's max_output, refused the window (test-codecs.R).
@@ -213,7 +213,7 @@ go-tar/
 
 Go's archive/tar test files, at go1.25.0 (commit
 6e676ab2b809d46623acb5988248d95d1eb7939c), fetched by
-tools/fixtures/fetch-go-corpus.sh with Go's licence (BSD-3-Clause) beside
+tools/zuar/fixtures/fetch-go-corpus.sh with Go's licence (BSD-3-Clause) beside
 them in go-tar/LICENSE. Unmodified; the 42 .tar files of the testdata
 directory (pax-bad-hdr-large.tar.bz2 is left out: it is compressed, and
 its point, a pax header past 1 MiB, is tested with built archives). The

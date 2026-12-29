@@ -1,9 +1,9 @@
 #!/bin/sh
-# Fetches Go's archive/zip test files into tests/testthat/fixtures/go/, at
+# Fetches Go's archive/zip test files into tests/testthat/fixtures-archive/go/, at
 # the tag pinned below, with Go's BSD-3-Clause licence beside them. Run from
 # the package root:
 #
-#   sh tools/fixtures/fetch-go-corpus.sh
+#   sh tools/zuar/fixtures/fetch-go-corpus.sh
 #
 # The files are committed; this records where they came from and lets a
 # later stage move the pin. The expected values the tests compare with are
@@ -14,7 +14,7 @@ set -eu
 
 TAG=go1.25.0 # commit 6e676ab2b809d46623acb5988248d95d1eb7939c
 BASE="https://raw.githubusercontent.com/golang/go/${TAG}"
-OUT=tests/testthat/fixtures/go
+OUT=tests/testthat/fixtures-archive/go
 
 FILES="comment-truncated.zip crc32-not-streamed.zip dd.zip dupdir.zip
 go-with-datadesc-sig.zip gophercolor16x16.png readme.notzip readme.zip
@@ -34,14 +34,14 @@ curl -fsSL "${BASE}/src/archive/zip/testdata/go-no-datadesc-sig.zip.base64" |
 echo "fetched $(ls "$OUT" | wc -l | tr -d ' ') files into ${OUT}"
 
 # Go's archive/tar test files (roadmap Stage 5), at the same tag, into
-# tests/testthat/fixtures/go-tar/, with the same licence. The expected
+# tests/testthat/fixtures-archive/go-tar/, with the same licence. The expected
 # headers are transcribed from src/archive/tar/reader_test.go into
 # tests/testthat/helper-gotar.R. pax-bad-hdr-large.tar.bz2 is not
 # fetched: zuarchive reads no bzip2, and decompressed it is a megabyte
 # whose point (a pax header declaring more than 1 MiB) test-tar.R builds
 # at 1 MiB - 1, 1 MiB and 1 MiB + 1 instead. small.txt and small2.txt are
 # the members' sources, not archives.
-TAR_OUT=tests/testthat/fixtures/go-tar
+TAR_OUT=tests/testthat/fixtures-archive/go-tar
 TAR_FILES="file-and-dir.tar gnu-incremental.tar gnu-long-nul.tar
 gnu-multi-hdrs.tar gnu-nil-sparse-data.tar gnu-nil-sparse-hole.tar
 gnu-not-utf8.tar gnu-sparse-big.tar gnu-utf8.tar gnu.tar hardlink.tar

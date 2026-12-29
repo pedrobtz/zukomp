@@ -1,5 +1,5 @@
 # Member paths (design section 6). The rules live in C, zuar_path_clean()
-# in src/core/zuar_path.c, so the writer, the extractors of every format and
+# in src/zuar/zuar_path.c, so the writer, the extractors of every format and
 # the C core's own tests share one implementation; this is its R face.
 
 # Member names and link targets reach C as UTF-8 bytes (design section 5),
@@ -106,7 +106,7 @@ shown <- function(x) {
 
 # For each symbolic link member at the cleaned path members[[i]] whose stored
 # target is the raw vector targets[[i]]: list(ok, reason, target, resolved),
-# from zuar_link_resolve() in src/core/zuar_path.c. target is the link's
+# from zuar_link_resolve() in src/zuar/zuar_path.c. target is the link's
 # contents in plain form, resolved the cleaned path it points to from
 # exdir; both NA where the target is refused, and reason says why.
 resolve_links <- function(

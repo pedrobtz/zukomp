@@ -428,11 +428,11 @@ write_times <- function(mtime, n, format = "zip", files = NULL,
 }
 
 # 1980-01-01 00:00:00 and 2107-12-31 23:59:58 UTC (ZUAR_ZIPW_FIXED_TIME
-# in src/core/zuar_zipw.h): the first and last times MS-DOS fields hold.
+# in src/zuar/zuar_zipw.h): the first and last times MS-DOS fields hold.
 zuarchive_fixed_time <- 315532800
 zuarchive_last_time <- 4354819198
 # 8^11 - 1 seconds, 2242-03-16 12:56:31 UTC (ZUAR_TARW_MAX_TIME in
-# src/core/zuar_tarw.h): the last time a ustar mtime field holds.
+# src/zuar/zuar_tarw.h): the last time a ustar mtime field holds.
 zuarchive_tar_last_time <- 8589934591
 
 # TRUE to DEFLATE the members. NULL is the format's default: DEFLATE for

@@ -292,7 +292,7 @@ test_that("a method 93 member that decodes past, or short of, its declared size 
 })
 
 test_that("zstd frames that claim a large window around nothing are an empty tar, as zstd -d reads them", {
-  # fuzz/zstd-window-*.tar.zst, found by tools/fuzz/tar.c on #36: two
+  # fuzz/zstd-window-*.tar.zst, found by fuzz/zuar/tar.c on #36: two
   # empty frames, the first claiming a 40 MiB window. libzstd's default
   # ceiling (2^27) admits it and zstd -d writes nothing; the reader agrees,
   # under a max_total far below the window too, since nothing is decoded.

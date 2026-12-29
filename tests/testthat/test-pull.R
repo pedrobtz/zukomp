@@ -148,7 +148,7 @@ test_that("a refused member hands over the same bytes however it is chunked", {
   # fixed chunking stops a member that fails part-way at its last whole
   # piece, short of the unchunked bytes by less than a piece, and pulling
   # at a piece size hands over what streaming at that chunk does. The
-  # zstd case (fuzz/zstd-cut-*.zip, found by tools/fuzz/zip.c on #36)
+  # zstd case (fuzz/zstd-cut-*.zip, found by fuzz/zuar/zip.c on #36)
   # once handed over more in pieces of 7 than unchunked.
   checked <- 0L
   for (f in capi_fixtures()) {

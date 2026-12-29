@@ -1,6 +1,6 @@
 /* The C interface of inst/include/zuarchive.h (roadmap Stage 7, design
  * section 5): one zuar_archive over whichever of the three readers its
- * bytes need, the functions consumers call by name from libzuarchive.a,
+ * bytes need, the functions consumers call by name from libzukomp.a,
  * and the table zuarchive_static_api() returns and ../zuarchive.c
  * registers with R_RegisterCCallable(). R-free like the rest of zuar/.
  *

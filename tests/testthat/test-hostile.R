@@ -251,7 +251,7 @@ test_that("a compressed size that runs into the next member or the central direc
 })
 
 test_that("a DEFLATE stream that ends short of its declared size hands over whole chunks only", {
-  # Found by tools/fuzz/zip.c: the stream ends cleanly one byte short of
+  # Found by fuzz/zuar/zip.c: the stream ends cleanly one byte short of
   # the declared size, and the last, short chunk was handed over before
   # the refusal.
   data <- as.raw(rep(0:255, 4))
@@ -276,7 +276,7 @@ test_that("a DEFLATE stream that ends short of its declared size hands over whol
 })
 
 test_that("a DEFLATE member smaller than the chunk, refused once its declared size is reached, hands over nothing", {
-  # Found by tools/fuzz/zip.c (main, 2026-12-02): the chunk buffer was cut
+  # Found by fuzz/zuar/zip.c (main, 2026-12-02): the chunk buffer was cut
   # to the member's declared size, so reaching that size handed the member
   # over as a whole chunk before the stream was refused. RFC 1951 3.2.3-4:
   # "bad" is a non-final stored block of its 6 bytes, then a block of the

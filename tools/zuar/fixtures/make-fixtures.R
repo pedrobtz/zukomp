@@ -1,16 +1,16 @@
-# Writes the test fixtures under tests/testthat/fixtures/. Run from the
+# Writes the test fixtures under tests/testthat/fixtures-archive/. Run from the
 # package root:
 #
-#   Rscript tools/fixtures/make-fixtures.R
+#   Rscript tools/zuar/fixtures/make-fixtures.R
 #
-# Every fixture is listed in tests/testthat/fixtures/PROVENANCE with how it
+# Every fixture is listed in tests/testthat/fixtures-archive/PROVENANCE with how it
 # was made; a new one is added here and there together. Fixtures are tiny
 # on purpose: each one exists for one property a test asserts.
 #
 # Byte layouts built by hand cite the specification they follow, so a
 # fixture is checked against the specification, not against zuarchive.
 
-out <- file.path("tests", "testthat", "fixtures")
+out <- file.path("tests", "testthat", "fixtures-archive")
 stopifnot(dir.exists(out))
 dir.create(file.path(out, "hostile"), showWarnings = FALSE)
 
@@ -25,7 +25,7 @@ write_fixture <- function(bytes, name, dir = out) {
 # writer since 2026-12-03 (it used memCompress() before), so the installed
 # package is needed, and a DEFLATE fixture regenerated now differs byte for
 # byte from the committed one while holding the same data.
-library(zuarchive)
+library(zukomp)
 source(file.path("tests", "testthat", "helper-zipbuild.R"))
 
 # zip-empty.zip: a ZIP archive with no members, which is its end of central
@@ -173,7 +173,7 @@ write_fixture(
   dir = file.path("inst", "extdata")
 )
 
-# The hostile corpus, tests/testthat/fixtures/hostile/: each breaks one rule
+# The hostile corpus, tests/testthat/fixtures-archive/hostile/: each breaks one rule
 # of APPNOTE.TXT, or one limit of design section 6, and test-hostile.R
 # asserts the subclass each is refused with. The member they start from:
 text <- charToRaw("zuarchive hostile fixture\n")
@@ -330,7 +330,7 @@ unlink(src, recursive = TRUE)
 
 # ---- Extraction paths (roadmap Stage 3) ------------------------------------
 
-# The traversal corpus, tests/testthat/fixtures/traversal/: each archive is
+# The traversal corpus, tests/testthat/fixtures-archive/traversal/: each archive is
 # a valid ZIP whose members would, if written as named, land outside the
 # directory extracted into, or two of them on one path (design section 6).
 # Every one starts with a harmless member, good.txt, so a test can see

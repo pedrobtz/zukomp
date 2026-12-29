@@ -6,6 +6,56 @@
 # from the specification, not from zuarchive's reader), and committed
 # SHA-256 sums of archives that must never change.
 
+test_that("Info-ZIP's unzip tests and prints every member as written", {
+  unzip <- system_tool("unzip")
+  corpus <- write_corpus()
+  # A build without UNICODE_SUPPORT (macOS's) ignores the UTF-8 flag and
+  # reads names as code page 437, so it cannot name the non-ASCII members;
+  # Linux's builds have it (unzip -v lists it).
+  ascii_only <- !any(grepl("UNICODE_SUPPORT", system2(unzip, "-v", stdout = TRUE)))
+  # Rtools' unzip.exe exits 11 ("no matching files") when -p names a
+  # non-ASCII member (the Windows legs, 2026-12-02): the name does not
+  # reach it as the UTF-8 the archive holds. That is the tool, not the
+  # archive: zip::unzip() and bsdtar read those members on Windows too
+  # (the tests above and below), and `unzip -t` still tests them here.
+  windows <- .Platform$OS.type == "windows"
+  not_printed <- character(0)
+  dir <- withr::local_tempdir()
+  files <- member_files(dir, corpus)
+  for (compression in c("deflate", "stored")) {
+    out <- file.path(dir, paste0(compression, ".zip"))
+    archive_write(out, files, names = names(corpus), compression = compression)
+    test <- suppressWarnings(system2(unzip, c("-t", shQuote(out)), stdout = TRUE, stderr = TRUE))
+    # The output names members in whatever unzip made of them: bytes.
+    shown <- iconv(paste(test, collapse = "\n"), "", "ASCII", sub = "?")
+    expect_null(attr(test, "status"), info = shown)
+    expect_true(any(grepl("No errors detected", test, useBytes = TRUE)), info = shown)
+    for (i in seq_along(corpus)) {
+      name <- names(corpus)[[i]]
+      if (ascii_only && !all(charToRaw(name) < as.raw(0x80))) {
+        next
+      }
+      if (windows && !all(charToRaw(name) < as.raw(0x80))) {
+        not_printed <- union(not_printed, name)
+        next
+      }
+      # -p prints the member's bytes; the name is a wildcard pattern to
+      # unzip, so [ and * would need escaping (none here).
+      expect_identical(
+        tool_bytes(unzip, c("-p", shQuote(out), shQuote(name))),
+        corpus[[i]],
+        info = paste(compression, name)
+      )
+    }
+  }
+  if (length(not_printed) > 0L) {
+    skip(sprintf(
+      "Rtools' unzip.exe cannot name non-ASCII members with -p (%d not printed); zip::unzip() and bsdtar read them",
+      length(not_printed)
+    ))
+  }
+})
+
 test_that("bsdtar lists and extracts every member as written", {
   bsdtar <- system_tool("bsdtar")
   corpus <- write_corpus()

@@ -38,8 +38,9 @@ jobs:
     uses: pedrobtz/r-actions/.github/workflows/changes.yml@v1
     with:
       name: fuzz
-      # quick on a pull request, full on main, the schedule, a dispatch and
-      # the `full-ci` label; the libFuzzer job reads it below.
+      # quick on a pull request, full on the schedule, a dispatch and the
+      # `full-ci` label. No job below reads it any more: the libFuzzer
+      # budget follows the event instead (see that job).
       profile: auto
 
   fuzz:
@@ -47,6 +48,9 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
     name: libFuzzer
+    # Fourteen targets one after another. A pull request's 20 s each is about
+    # seven minutes with the build; the 900 s run is three and a half hours.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 240 }}
     steps:
       - uses: actions/checkout@v6
 
@@ -59,17 +63,18 @@ jobs:
       - name: build the targets
         run: CC=clang ./fuzz/build.sh
 
-      # 60 s per target as a smoke run; 900 s at the full profile: the
-      # weekly schedule, a dispatch, or a pull request labelled `full-ci`.
-      # The push guard is kept for a `push:` trigger, which this workflow
-      # no longer has, where ten-plus targets at 900 s would add two and a
-      # half hours to every merge.
+      # Every pull request, `full-ci` included, runs 20 s per target: a
+      # smoke run that every target starts, loads its corpus and mutates
+      # it, inside the ten minutes a pull request may take. The 900 s run is
+      # the weekly schedule's and a dispatch's only -- a dispatch is how a
+      # release commit gets it. Under `full-ci` it took 3 h 32 min on PR
+      # #211, and 60 s each made even an unlabelled pull request wait 16.
       - name: smoke run
-        if: needs.changes.outputs.profile != 'full' || github.event_name == 'push'
-        run: ./fuzz/run.sh 60
+        if: github.event_name == 'pull_request'
+        run: ./fuzz/run.sh 20
 
-      - name: long run at the full profile
-        if: needs.changes.outputs.profile == 'full' && github.event_name != 'push'
+      - name: long run
+        if: github.event_name != 'pull_request'
         run: ./fuzz/run.sh 900
 
       - name: keep any crasher for triage
@@ -88,6 +93,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     name: uninitialised reads (MSan)
     steps:
       - uses: actions/checkout@v6
@@ -125,6 +131,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     name: replay the regression corpus (ubuntu-latest)
     steps:
       - uses: actions/checkout@v6
@@ -137,6 +144,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     name: fuzz reach
     steps:
       - uses: actions/checkout@v6
@@ -165,8 +173,11 @@ jobs:
   # defines are src/Makevars' PKG_CPPFLAGS with MINIZ_ZIP_CPPFLAGS applied,
   # as libzukomp.a compiles miniz and the ZIP layer.
   #
-  # `profile: auto` fuzzes 30 seconds on a pull request and the full budget
-  # on a schedule, a dispatch and a `full-ci` pull request.
+  # `profile: auto` fuzzes 30 seconds on a pull request and
+  # `max-total-time` on a schedule, a dispatch and a `full-ci` pull request.
+  # That is 30 minutes on the schedule and a dispatch, and 2 minutes under
+  # `full-ci` (5 until PR #211's 7.4-minute job), so that no pull request
+  # waits ten.
   fuzz-zip:
     uses: pedrobtz/r-actions/.github/workflows/fuzz.yml@v1
     with:
@@ -186,7 +197,8 @@ jobs:
       seed-corpus: tests/testthat/fixtures-archive
       dictionary: fuzz/zuar/zip.dict
       profile: auto
-      max-total-time: ${{ github.event_name == 'schedule' && 1800 || 300 }}
+      max-total-time: ${{ github.event_name != 'pull_request' && 1800 || 120 }}
+      timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 75 }}
       # The seeds alone reach 74% of zuar_zip.c's lines (2026-12-02); the
       # rest is mostly the path route, which an input in memory never takes.
       reach-floor: 70
@@ -204,7 +216,8 @@ jobs:
       seed-corpus: tests/testthat/fixtures-archive
       dictionary: fuzz/zuar/cfb.dict
       profile: auto
-      max-total-time: ${{ github.event_name == 'schedule' && 1800 || 300 }}
+      max-total-time: ${{ github.event_name != 'pull_request' && 1800 || 120 }}
+      timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 75 }}
       # The seeds alone reach 80% of zuar_cfb.c's lines (2026-12-02); the
       # rest is mostly the path route.
       reach-floor: 75
@@ -230,7 +243,8 @@ jobs:
       seed-corpus: tests/testthat/fixtures-archive
       dictionary: fuzz/zuar/tar.dict
       profile: auto
-      max-total-time: ${{ github.event_name == 'schedule' && 1800 || 300 }}
+      max-total-time: ${{ github.event_name != 'pull_request' && 1800 || 120 }}
+      timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 75 }}
       # The seeds alone reach 74% of the three files' lines (82%, 48%, 69%;
       # 2026-12-03); the rest is the path route, the writer's file handling
       # and zuar_codec.c's allocation and input failures.
@@ -238,7 +252,7 @@ jobs:
       keep-going: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
   # A red scheduled run otherwise notifies only whoever last edited the cron
-  # line: one issue per distinct finding, labelled fuzz.
+  # line: one issue per distinct finding, labelled by the job's name.
   report-zip:
     needs: fuzz-zip
     # always(), so a failed run is reported; skipped means a docs-only change.
@@ -281,3 +295,18 @@ jobs:
       key: ${{ needs.fuzz-tar.outputs.finding-key }}
       details: ${{ needs.fuzz-tar.outputs.report }}
       findings: ${{ needs.fuzz-tar.outputs.findings }}
+
+  # The libFuzzer job's long run is the schedule's alone now, so its
+  # failures are filed too: one issue, labelled fuzz-libfuzzer, opened when
+  # the scheduled run fails (a timeout included), commented on while it
+  # stays red and closed when it is green. The crashers are the run's
+  # fuzz-crashers artifact.
+  report-libfuzzer:
+    needs: fuzz
+    if: ${{ always() && github.event_name == 'schedule' && needs.fuzz.result != 'skipped' }}
+    permissions:
+      issues: write
+    uses: pedrobtz/r-actions/.github/workflows/report.yml@v1
+    with:
+      name: fuzz-libfuzzer
+      result: ${{ needs.fuzz.result }}

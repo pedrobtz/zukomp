@@ -42,7 +42,8 @@
 ^tools/check-zip-writer\.py$
 ^tools/check-static-differential\.R$
 ^tools/make-archive-names\.sh$
-^tools/zuar$
+^tools/zuar/check-linking\.(sh|R)$
+^tools/zuar/fixtures$
 ^tools/zuarchivelink$
 ^tools/revdep$
 ^tests/testthat/test-ci-

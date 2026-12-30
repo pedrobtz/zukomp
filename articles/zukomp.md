@@ -164,11 +164,9 @@ komp_info()
 #> 4 snappy   0.9.0
 #> 
 #> $build_flags
-#> [1] "MINIZ_NO_ARCHIVE_APIS"          "MINIZ_NO_ARCHIVE_WRITING_APIS" 
-#> [3] "MINIZ_NO_STDIO"                 "MINIZ_NO_TIME"                 
-#> [5] "MINIZ_NO_ZLIB_COMPATIBLE_NAMES" "MINIZ_NO_PNG_APIS"             
-#> [7] "MINIZ_NO_ASSERT"                "ZSTD_DISABLE_ASM"              
-#> [9] "ZSTD_LEGACY_SUPPORT=0"
+#> [1] "MINIZ_NO_ZLIB_COMPATIBLE_NAMES" "MINIZ_NO_PNG_APIS"             
+#> [3] "MINIZ_NO_ASSERT"                "MINIZ_NO_CLOCK"                
+#> [5] "ZSTD_DISABLE_ASM"               "ZSTD_LEGACY_SUPPORT=0"
 ```
 
 ## Untrusted input

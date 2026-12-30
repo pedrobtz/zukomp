@@ -47,17 +47,21 @@
 - **carquet contributors**. Copyright holder.  
   copyright holders of the bundled Snappy implementation
 
+- **The Go Authors**. Copyright holder.  
+  ZIP and tar test files in tests/testthat/fixtures-archive/go and
+  tests/testthat/fixtures-archive/go-tar
+
 ## Citation
 
 Source:
 [`DESCRIPTION`](https://github.com/pedrobtz/zukomp/blob/main/DESCRIPTION)
 
-Baltazar P (2026). *zukomp: Portable Byte Compression with a Pluggable
-Codec Registry*. R package version 0.2.0.9000,
+Baltazar P (2026). *zukomp: Portable Byte Compression and ZIP, Tar and
+Compound File Archives*. R package version 0.2.0.9000,
 <https://github.com/pedrobtz/zukomp>.
 
     @Manual{,
-      title = {zukomp: Portable Byte Compression with a Pluggable Codec Registry},
+      title = {zukomp: Portable Byte Compression and ZIP, Tar and Compound File Archives},
       author = {Pedro Baltazar},
       year = {2026},
       note = {R package version 0.2.0.9000},

@@ -1,4 +1,4 @@
-# zukomp: Portable Byte Compression with a Pluggable Codec Registry
+# zukomp: Portable Byte Compression and ZIP, Tar and Compound File Archives
 
 Compresses and decompresses raw vectors through a single codec-neutral
 interface backed by a runtime registry, so the set of available codecs
@@ -15,7 +15,16 @@ Deutsch and Gailly (1996)
 [doi:10.17487/RFC1950](https://doi.org/10.17487/RFC1950) , Deutsch
 (1996) [doi:10.17487/RFC1952](https://doi.org/10.17487/RFC1952) , and
 Collet and Kucherawy (2021)
-[doi:10.17487/RFC8878](https://doi.org/10.17487/RFC8878) .
+[doi:10.17487/RFC8878](https://doi.org/10.17487/RFC8878) . Also reads
+and writes ZIP and tar archives, and reads Compound File Binary files
+(Object Linking and Embedding, OLE2), member by member, from a path or
+from bytes held in memory. Every archive is treated as hostile: entry
+counts, member sizes, total output and compression ratios are bounded by
+configurable limits, and member paths are sanitised so that extraction
+never writes outside its target directory. Writing is reproducible: the
+same inputs give the same bytes on every platform. A C interface,
+registered and in a static archive, lets other packages link the readers
+and writers directly.
 
 ## See also
 
@@ -78,3 +87,7 @@ Other contributors:
 
 - carquet contributors (copyright holders of the bundled Snappy
   implementation) \[copyright holder\]
+
+- The Go Authors (ZIP and tar test files in
+  tests/testthat/fixtures-archive/go and
+  tests/testthat/fixtures-archive/go-tar) \[copyright holder\]

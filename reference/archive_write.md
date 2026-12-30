@@ -163,8 +163,8 @@ archive_write(out, file.path(src, c("hello.txt", "data.csv")),
   names = c("docs/hello.txt", "docs/data.csv"), mtime = "file")
 archive_list(archive_open(out))
 #>             name size compressed  method               mtime type encrypted
-#> 1 docs/hello.txt   16         21 deflate 2026-12-30 08:04:10 file     FALSE
-#> 2  docs/data.csv    8         13 deflate 2026-12-30 08:04:10 file     FALSE
+#> 1 docs/hello.txt   16         21 deflate 2026-12-30 08:34:14 file     FALSE
+#> 2  docs/data.csv    8         13 deflate 2026-12-30 08:34:14 file     FALSE
 
 # The same files as a tar archive:
 tar <- tempfile(fileext = ".tar")

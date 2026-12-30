@@ -23,6 +23,14 @@
 # Weekly and on demand, and on a pull request that changes how a mutation
 # binary is built or this file, so a build Mull cannot read is caught where
 # it starts.
+#
+# A pull request mutates one small file per binary (src/zu_buf.c for
+# zkt_ctest, src/zuar/zuar_core.c for the archive's): enough to prove Mull
+# reads the build, the warm-up run passes and the survivors are reported,
+# in a few minutes. The codec mutants took 2.5 hours on PR #211 against a
+# 180-minute limit (#212), and the archive's 17 minutes. Every mutant runs
+# on the schedule and a dispatch, and the codec ones are split over two
+# jobs there so that each has an hour and more of margin.
 on:
   schedule:
     - cron: "58 9 * * 0"
@@ -44,6 +52,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The codec mutants, in two shards (#212): this one takes lz4, Snappy,
+  # identity, gzip framing and the buffers, 513 of the 1074 mutants of the
+  # 2026-12-27 run; mutation-rest takes every other zu_*.c and codec_*.c,
+  # 561, so a new source lands there without an edit here. On a pull request
+  # this job mutates src/zu_buf.c alone and mutation-rest does not run.
   mutation:
     uses: pedrobtz/r-actions/.github/workflows/mutation.yml@v1
     with:
@@ -55,14 +68,29 @@ jobs:
       # zukomp's own C only. Paths are matched as compiled,
       # ctest/../src/zu_x.c, so the default `.*/ctest/.*` exclusion would
       # drop everything; the vendored libraries and the tests stay out.
-      include: |
-        .*/src/(zu|codec)_[a-z0-9_]+\.c$
+      include: ${{ github.event_name == 'pull_request' && '.*/src/zu_buf\.c$' || '.*/src/(codec_(lz4|snappy|identity)|zu_(gzip|buf))\.c$' }}
       exclude: |
         .*/vendor/.*
       # zkt_ctest takes about half a second at -O0 here; under Mull's
       # instrumentation on a runner the first version, at 1.4 s, did not
       # finish its warm-up run in 10 s. A mutant that turns a loop into an
       # endless one waits for this, so it bounds the run.
+      mutant-timeout: 20000
+      # The whole set took 2 h 38 min on 2026-12-27; each shard about half.
+      timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 180 }}
+
+  mutation-rest:
+    if: ${{ github.event_name != 'pull_request' }}
+    uses: pedrobtz/r-actions/.github/workflows/mutation.yml@v1
+    with:
+      build: make -C ctest zkt_ctest CC="$MULL_CC" CFLAGS=-g
+      tests: ctest/zkt_ctest
+      include: |
+        .*/src/(zu|codec)_[a-z0-9_]+\.c$
+      # The first shard's files, as its `include` names them.
+      exclude: |
+        .*/vendor/.*
+        .*/src/(codec_(lz4|snappy|identity)|zu_(gzip|buf))\.c$
       mutant-timeout: 20000
       timeout-minutes: 180
 
@@ -79,8 +107,8 @@ jobs:
       # ctest/zuar/../../src/zuar/zuar_x.c, so the default `.*/ctest/.*`
       # exclusion would drop everything; the tests are kept out by
       # `include`.
-      include: |
-        .*/src/zuar/zuar_[a-z]+\.c$
+      # On a pull request, zuar_core.c alone (58 mutants).
+      include: ${{ github.event_name == 'pull_request' && '.*/src/zuar/zuar_core\.c$' || '.*/src/zuar/zuar_[a-z]+\.c$' }}
       exclude: |
         .*/vendor/.*
       # The binary takes 0.4 s at -O0 under Mull's instrumentation; a mutant
@@ -89,4 +117,38 @@ jobs:
       # zuarchive's whole run, 2143 mutants, took 7 minutes on three cores
       # locally (Mull 0.35.0, LLVM 18, Ubuntu 24.04, 2026-12-03). The limit
       # leaves room for a slower runner and a core that grows.
-      timeout-minutes: 90
+      timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 90 }}
+
+  # Mutation is reported, never gated, so a red scheduled run means Mull
+  # itself broke or a shard ran out of time. One issue per job, labelled by
+  # its name, opened on failure (a timeout included), commented on while it
+  # stays red and closed on the next green run.
+  report-mutation:
+    needs: mutation
+    if: ${{ always() && github.event_name == 'schedule' && needs.mutation.result != 'skipped' }}
+    permissions:
+      issues: write
+    uses: pedrobtz/r-actions/.github/workflows/report.yml@v1
+    with:
+      name: mutation
+      result: ${{ needs.mutation.result }}
+
+  report-mutation-rest:
+    needs: mutation-rest
+    if: ${{ always() && github.event_name == 'schedule' && needs.mutation-rest.result != 'skipped' }}
+    permissions:
+      issues: write
+    uses: pedrobtz/r-actions/.github/workflows/report.yml@v1
+    with:
+      name: mutation-rest
+      result: ${{ needs.mutation-rest.result }}
+
+  report-mutation-archive:
+    needs: mutation-archive
+    if: ${{ always() && github.event_name == 'schedule' && needs.mutation-archive.result != 'skipped' }}
+    permissions:
+      issues: write
+    uses: pedrobtz/r-actions/.github/workflows/report.yml@v1
+    with:
+      name: mutation-archive
+      result: ${{ needs.mutation-archive.result }}

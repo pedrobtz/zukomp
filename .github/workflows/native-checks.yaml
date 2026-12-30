@@ -28,10 +28,10 @@
 # than hangs. The long budgets are the schedule's and a dispatch's, and a
 # dispatch is how a release commit gets its full run:
 #
-#   pull request  gctorture at step 500 under an 8-minute test budget,
-#                 `full-ci` or not, and the truncation and corruption
-#                 sweeps sampled (ZUKOMP_SLOW_TESTS off) in the sanitizer
-#                 jobs. `full-ci` adds only cran-special's rcnst, rlibro and
+#   pull request  gctorture at step 1000 under an 8-minute test budget,
+#                 `full-ci` or not; the truncation and corruption sweeps
+#                 sampled (ZUKOMP_SLOW_TESTS off) in the sanitizer jobs,
+#                 and clang's UBSan and ASan legs without gcc's. `full-ci` adds only cran-special's rcnst, rlibro and
 #                 vnu checks, which are short. PR #211 waited 43 minutes on
 #                 gctorture at step 100 and 11 on the exhaustive sweeps.
 #   dispatch      gctorture at step 100 and the sweeps in full.
@@ -42,8 +42,8 @@
 #                 move while the code does not. A red run files an issue
 #                 (gctorture-report, sanitizers-report).
 #
-# Step 500 rather than skipping gctorture: rchk still checks PROTECT
-# discipline statically on every push at full sensitivity, and step 500 gives
+# Step 1000 rather than skipping gctorture: rchk still checks PROTECT
+# discipline statically on every push at full sensitivity, and step 1000 gives
 # up only the width of the window an unprotected SEXP can hide in, which step
 # 100 closes again that night. The cost is that such a finding lands on main
 # after merge, not on the pull request; a merge queue would close that, but
@@ -109,6 +109,15 @@ jobs:
       # external pointers, the PROTECT discipline and the longjmp paths no
       # fuzz target can reach.
       asan: true
+      # One compiler per detector on a pull request: clang's UBSan leg and
+      # its ASan container. The gcc legs run on the schedule and a dispatch.
+      # On PR #235 they took 12.5 (ubsan) and 10.9 (asan) minutes with the
+      # sweeps already sampled: the tests were under a minute, and the
+      # rest was installing R-devel dependencies from source and compiling
+      # the vendored C twice under instrumentation, which no input here
+      # shortens.
+      ubsan-compilers: ${{ github.event_name == 'pull_request' && '["clang"]' || '["clang", "gcc"]' }}
+      asan-containers: ${{ github.event_name == 'pull_request' && '["clang-asan"]' || '["clang-asan", "gcc-asan"]' }}
       timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 90 }}
 
   # Shuffled order is part of CLAUDE.md's definition of done, and until now
@@ -207,9 +216,10 @@ jobs:
     with:
       timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 30 }}
 
-  # Step 500 on every pull request, `full-ci` included, under an 8-minute
+  # Step 1000 on every pull request, `full-ci` included, under an 8-minute
   # budget for the test run that fails red (test-timeout-minutes): past it,
-  # widen quick-step rather than raise the budget. Step 100 nightly and on
+  # widen quick-step rather than raise the budget. Step 500 had not
+  # finished after 6.6 minutes on PR #235. Step 100 nightly and on
   # dispatch, with no budget but the job's.
   #
   # The archive layer's tests came with #208. At step 100 the merged suite
@@ -219,6 +229,7 @@ jobs:
     uses: pedrobtz/r-actions/.github/workflows/gctorture.yml@v1
     with:
       profile: ${{ github.event_name == 'pull_request' && 'quick' || 'full' }}
+      quick-step: 1000
       test-timeout-minutes: ${{ github.event_name == 'pull_request' && 8 || 0 }}
       timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 180 }}
 

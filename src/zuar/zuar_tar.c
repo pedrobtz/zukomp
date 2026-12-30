@@ -1167,7 +1167,11 @@ zuar_status zuar_tar_open(zuar_tar **out, const unsigned char *mem,
      * magic number wins over it. The rest are refused, unless the block's
      * checksum holds. */
     if (t->in_size > 0) {
-        unsigned char head[BLOCK];
+        /* Zeroed although input_at() fills all k bytes or fails: GCC's
+         * -fanalyzer follows its n == 0 return into k == BLOCK, which
+         * cannot both hold (k >= 1 here), and reports the checksum's read
+         * of head as uninitialised. */
+        unsigned char head[BLOCK] = {0};
         size_t k = t->in_size < BLOCK ? (size_t)t->in_size : BLOCK;
         st = input_at(t, 0, head, k);
         if (st != ZUAR_OK) {

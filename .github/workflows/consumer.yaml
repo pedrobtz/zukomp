@@ -56,6 +56,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     name: external codec registration (ubuntu-latest)
     steps:
       - uses: actions/checkout@v6
@@ -73,11 +74,27 @@ jobs:
       - name: both consumption modes
         run: bash tools/ci/consumer.sh
 
-      # The archive is rebuilt whenever the shared object is (#76): a
-      # changed miniz.h reaches libzukomp.a under --preclean and in an
-      # incremental in-tree build. Linux only; the make rules it tests are
-      # the same on every platform, and two in-tree builds of the package
-      # are minutes on the others.
+  # The archive is rebuilt whenever the shared object is (#76): a changed
+  # miniz.h reaches libzukomp.a under --preclean and in an incremental
+  # in-tree build. Linux only; the make rules it tests are the same on every
+  # platform, and two in-tree builds of the package are minutes on the
+  # others. A job of its own rather than a step of the one above: the two
+  # took 9.7 minutes together on PR #211, and need nothing from each other.
+  archive-fresh:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    name: rebuild the archive with the shared object (ubuntu-latest)
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: r-lib/actions/setup-r@v2
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          needs: check
+
       - name: rebuild the archive with the shared object
         run: ./tools/check-archive-fresh.sh
 
@@ -88,6 +105,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     name: zuxlsx builds against this zukomp (ubuntu-latest)
     steps:
       - uses: actions/checkout@v6

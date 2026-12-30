@@ -47,6 +47,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     name: zukomp.h standalone (ubuntu-latest)
     steps:
       - uses: actions/checkout@v6

@@ -65,7 +65,8 @@ jobs:
       target-pattern: "zukomp_memory_error"
       min-target-hits: 160
       max-allocations: 2000
-      timeout-minutes: 60
+      # 5.5 minutes on PR #211; 15 on a pull request, to fail rather than hang.
+      timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 60 }}
 
   alloc-failure-archive:
     uses: pedrobtz/r-actions/.github/workflows/alloc-failure.yml@v1
@@ -85,4 +86,4 @@ jobs:
       # R's own crashes on a failed allocation (TRE regex, gzfile), by
       # their top R frame; a crash under .Call() into zukomp never matches.
       ignore-crash-pattern: "^ 1: (grepl?|sub|gsub|regexpr|gregexpr|strsplit|gzfile)\\("
-      timeout-minutes: 90
+      timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 90 }}

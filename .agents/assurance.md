@@ -55,7 +55,7 @@ to r-actions.
 | gctorture     | done   | native-checks.yaml (the archive layer's tests too, since #208)                            |
 | analyzers     | done   | native-checks.yaml (GCC -fanalyzer over src/, src/zuar/ included; src/vendor reported, not gated) |
 | alloc-failure | done   | alloc-failure.yaml (tools/alloc/exercise.R: every codec, whole and streamed; results and sinks checked. alloc-failure-archive, tools/alloc/zuar-exercise.R: every archive reader over both routes, results checked) |
-| mutation      | done   | mutation.yaml (Mull over src/zu_*.c and src/codec_*.c against ctest/zkt_ctest; mutation-archive over src/zuar/*.c against ctest/zuar's zuar_mutation; read, not gated) |
+| mutation      | done   | mutation.yaml (Mull over src/zu_*.c and src/codec_*.c against ctest/zkt_ctest, in two shards, mutation and mutation-rest; mutation-archive over src/zuar/*.c against ctest/zuar's zuar_mutation; every mutant on the schedule and a dispatch, one file per binary on a pull request; read, not gated) |
 | fuzz          | done   | fuzz.yaml (own): libFuzzer, MSan behind a canary, ASan replay; every target has an oracle (fuzz/README.md). The archive layer's three readers through r-actions' fuzz.yml (fuzz-zip, fuzz-cfb, fuzz-tar; fuzz/zuar/) |
 | fuzz-reach    | done   | fuzz.yaml (own), `reach` job: fuzz/reach.sh, per-file gap lists, floors in fuzz/reach-floor.tsv; the archive jobs' reach floors (70, 75, 70) in fuzz.yml |
 <!-- markdownlint-enable MD013 -->

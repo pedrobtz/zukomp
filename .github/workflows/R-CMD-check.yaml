@@ -86,3 +86,6 @@ jobs:
       # and sanitizer jobs already run with it.
       env: |
         NOT_CRAN=true
+      # A pull request's legs took 8 minutes at most on PR #211 (ubuntu-gcc16);
+      # 15 makes a stuck one fail there rather than wait out the 45.
+      timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 45 }}

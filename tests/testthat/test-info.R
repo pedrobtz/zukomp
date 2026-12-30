@@ -20,11 +20,16 @@ test_that("komp_info() records the vendored sources", {
 })
 
 test_that("komp_info() records the miniz trim", {
-  # The define set is a security property -- it is what removes the ZIP and
-  # PNG code -- so it belongs in the build report, not just in a Makefile.
+  # The define set is a security property -- it is what removes the PNG code
+  # and the zlib names -- so it belongs in the build report, not just in a
+  # Makefile. It is the linked miniz's: since #208 that is the ZIP layer's
+  # compilation (vendor/miniz/miniz_zip.o), which archive_*() needs, so the
+  # archive defines are absent and MINIZ_NO_CLOCK, which keeps the ZIP writer
+  # off the clock and the time zone, is present.
   flags <- komp_info()$build_flags
   expect_true("MINIZ_NO_ZLIB_COMPATIBLE_NAMES" %in% flags)
-  expect_true("MINIZ_NO_ARCHIVE_APIS" %in% flags)
+  expect_false("MINIZ_NO_ARCHIVE_APIS" %in% flags)
+  expect_true("MINIZ_NO_CLOCK" %in% flags)
   expect_true("MINIZ_NO_PNG_APIS" %in% flags)
 
   # MZ_ASSERT expands to assert() at 26 sites reachable from malformed
@@ -35,9 +40,9 @@ test_that("komp_info() records the miniz trim", {
   # regression rather than a cosmetic one.
   expect_true("MINIZ_NO_ASSERT" %in% flags)
 
-  # Five upstream defines plus two of ours (PNG_APIS, ASSERT), so seven
-  # for miniz; two for zstd.
-  expect_length(flags, 9L)
+  # One upstream define plus three of ours (PNG_APIS, ASSERT, CLOCK), so
+  # four for miniz; two for zstd.
+  expect_length(flags, 6L)
 })
 
 test_that("komp_info() records the zstd trim", {

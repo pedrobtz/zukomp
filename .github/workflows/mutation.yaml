@@ -11,8 +11,18 @@
 # zukomp_r.c, zukomp_api.c, zukomp_test.c) needs R, which zkt_ctest does not
 # link, so Mull never compiles it.
 #
-# Weekly and on demand, and on a pull request that changes how zkt_ctest is
-# built or this file, so a build Mull cannot read is caught where it starts.
+# The archive layer (mutation-archive, from zuarchive, #208) is a second
+# job: Mull changes src/zuar/*.c and reruns ctest/zuar's one mutation
+# binary, which runs both of its suites (ctest/zuar/mutation_main.c), so a
+# mutant the C-interface tests miss but the core's kill is not listed as
+# surviving. src/zuarchive.c is the .Call glue and needs R, so its oracle is
+# the R suite. zukomp's half of libzukomp.a, which the binary links, is
+# built from this tree by ctest/Makefile's static-lib target (no R needed)
+# and is left out by `include`.
+#
+# Weekly and on demand, and on a pull request that changes how a mutation
+# binary is built or this file, so a build Mull cannot read is caught where
+# it starts.
 on:
   schedule:
     - cron: "58 9 * * 0"
@@ -20,6 +30,8 @@ on:
   pull_request:
     paths:
       - ctest/Makefile
+      - ctest/zuar/Makefile
+      - ctest/zuar/mutation_main.c
       - .github/workflows/mutation.yaml
 
 name: mutation
@@ -53,3 +65,28 @@ jobs:
       # endless one waits for this, so it bounds the run.
       mutant-timeout: 20000
       timeout-minutes: 180
+
+  mutation-archive:
+    uses: pedrobtz/r-actions/.github/workflows/mutation.yml@v1
+    with:
+      # CFLAGS=-g replaces the Makefile's -O1, which would come after Mull's
+      # -O0 and win; ctest/zuar's Makefile passes CC and CFLAGS to the
+      # static-lib build of zukomp's half too.
+      build: make -C ctest/zuar mutation CC="$MULL_CC" CFLAGS=-g
+      tests: ctest/zuar/mutation-build/zuar_mutation
+      # The archive layer's core only: all nine files of src/zuar/, about
+      # 2100 mutants. Paths are matched as compiled,
+      # ctest/zuar/../../src/zuar/zuar_x.c, so the default `.*/ctest/.*`
+      # exclusion would drop everything; the tests are kept out by
+      # `include`.
+      include: |
+        .*/src/zuar/zuar_[a-z]+\.c$
+      exclude: |
+        .*/vendor/.*
+      # The binary takes 0.4 s at -O0 under Mull's instrumentation; a mutant
+      # that turns a loop into an endless one waits for this.
+      mutant-timeout: 20000
+      # zuarchive's whole run, 2143 mutants, took 7 minutes on three cores
+      # locally (Mull 0.35.0, LLVM 18, Ubuntu 24.04, 2026-12-03). The limit
+      # leaves room for a slower runner and a core that grows.
+      timeout-minutes: 90

@@ -61,6 +61,12 @@ size_t zu_int_snappy_largest_request(const zu_decoder *d);
    R_init_zukomp, before any encoder or decoder can exist. */
 zu_status zu_int_register_builtin_codecs(void);
 
+/* The codec table src/zuar/zuar_codec.c decodes through (#208): defined by
+   zukomp_api.c in the shared object and by archive/zukomp_static.c in
+   libzukomp.a, so one compilation of the archive layer serves both.
+   zuar_codec.c declares it too, as it does not include this header. */
+const zukomp_api_v1 *zuar_int_codec_api(void);
+
 /* Built-in codec vtables. */
 extern const zu_codec_vtable zu_int_codec_identity;
 extern const zu_codec_vtable zu_int_codec_deflate_raw;

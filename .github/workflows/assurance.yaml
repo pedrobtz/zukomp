@@ -19,3 +19,8 @@ permissions:
 jobs:
   assurance:
     uses: pedrobtz/r-actions/.github/workflows/assurance.yml@v1
+    with:
+      # Fail, as zuarchive's caller did (#208), rather than warn, on a job
+      # of this repository's own that a documentation-only pull request
+      # would still run: there are none today.
+      ungated-jobs: fail

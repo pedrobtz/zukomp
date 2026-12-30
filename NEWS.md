@@ -1,5 +1,42 @@
 # zukomp (development version)
 
+## Archives: zuarchive joins zukomp
+
+* zukomp now reads, extracts and writes ZIP, tar and Compound File (OLE2)
+  archives, with `archive_open()`, `archive_format()`, `archive_list()`,
+  `archive_read()`, `archive_stream()`, `archive_extract()`,
+  `archive_write()` and `archive_limits()`. They come from zuarchive 0.1.0,
+  which joins zukomp with its history and is retired, and behave as they
+  did there (#208). `vignette("archives", package = "zukomp")` shows them.
+
+* Reading checks every CRC and every `archive_limits()` limit before it
+  hands over a byte. ZIP members may be stored, DEFLATE or Zstandard,
+  ZIP64 included; a tar may be ustar, pax, GNU, star or V7, plain or
+  compressed with gzip, zstd or lz4; Compound Files may be version 3 or 4.
+  Extraction never writes outside `exdir`. With the default
+  `mtime = "fixed"`, writing gives the same bytes on every platform, locale
+  and time zone.
+
+* Refusals keep zuarchive's condition classes for now: `zuarchive_error`,
+  with the subclasses `zuarchive_error_format`, `_path`, `_not_found`,
+  `_limit`, `_malformed`, `_crc` and `_encrypted`. They are not
+  `zukomp_error`s.
+
+* For packages: `zuarchive.h` and `zuarchive-r.h` are installed beside
+  `zukomp.h`. A package links `libzukomp.a` alone, with `LinkingTo: zukomp`
+  and no `Imports`, and calls `zuar_archive_*()` or `zuarchive_static_api()`.
+  There is no `libzuarchive.a` to link first. Or it reaches the same table
+  through `zuarchive_api()`, with `Imports: zukomp`: the table is now
+  registered under `"zukomp"`, not `"zuarchive"`. `ZUARCHIVE_ABI_VERSION`
+  stays 1, and nothing in `zukomp.h` changes.
+
+* `zukomp.so` now links miniz's ZIP reader and writer, hidden, because the
+  archive functions run from it. So `komp_info()$build_flags` no longer
+  lists `MINIZ_NO_ARCHIVE_APIS` and does list `MINIZ_NO_CLOCK`. The shared
+  object still exports only `R_init_zukomp`. The installed package grows by
+  about 0.6 MB, and `library(zukomp)` takes about 0.85 ms longer (macOS
+  x86_64).
+
 ## Snappy
 
 * Two new built-in codecs, `"snappy-frame"` (Snappy's framing format, with
@@ -37,10 +74,11 @@
 ## The ZIP writer in `libzukomp.a`
 
 * For packages linking the static library: `libzukomp.a` now carries
-  miniz's ZIP writer, `mz_zip_writer_*`, beside the reader, so `zuarchive`
+  miniz's ZIP writer, `mz_zip_writer_*`, beside the reader, so a package
   can write ZIP files from the same miniz instead of vendoring a second one
   (#174). It writes to memory, through a write callback or to a file.
-  `zukomp.so` is unchanged and still contains no ZIP code. A local patch
+  Since the archive functions joined (above), `zukomp.so` links the same
+  ZIP layer, hidden. A local patch
   (`MINIZ_NO_CLOCK`) keeps the writer from reading the clock or the time
   zone: a member added without a time gets zero date and time fields, and a
   given time is stored as its UTC date and time, clamped to 1980-2107, so

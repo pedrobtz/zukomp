@@ -169,9 +169,10 @@ test_that("every vendored symbol in the archive carries zukomp's prefix", {
   # archive's copies out of the consumer's exports; only a prefix keeps them
   # from meeting another copy inside the consumer's own link (#173).
   # zukompv_ is that prefix (src/archive/zu_archive.h). zu_ and
-  # zukomp_static_api are zukomp's own. miniz keeps mz_, tdefl_, tinfl_ and
-  # miniz_: its header is installed, and consumers (zuxlsx, zuarchive) call
-  # it by name and assert on those names.
+  # zukomp_static_api are zukomp's own, and zuar_ and zuarchive_ the archive
+  # layer's (#208). miniz keeps mz_, tdefl_, tinfl_ and miniz_: its header
+  # is installed, and consumers (zuxlsx, the archive layer) call it by name
+  # and assert on those names.
   # archive_unprefixed() reads through the names toolchains generate for
   # other symbols (helper-abi.R).
   stray <- archive_unprefixed(archive_defined_names())
@@ -202,12 +203,16 @@ test_that("the archive holds no writable global", {
 })
 
 test_that("the shared object and the archive stay different builds", {
-  # The split is what lets zukomp.so keep its trim while consumers get ZIP.
-  # Asserting both halves in one place makes the relationship explicit: if
-  # someone ever widens the trim in src/Makevars instead of adding to the
-  # second build, this and test-abi.R fail together.
+  # Since #208 the two share miniz's ZIP layer and the archive layer's
+  # objects (compiled once, src/Makevars), so the codecs are what still
+  # differ: the archive's are a second compilation, with every vendored name
+  # renamed zukompv_ and a const registry, and the shared object's are not.
+  # If someone ever linked the archive's codec objects into zukomp.so, or
+  # the other way round, this fails.
   # compiled_symbols(): the shared object exports no miniz at all since #34,
-  # so only its full symbol table can show the ZIP reader is absent.
-  expect_length(grep("mz_zip", compiled_symbols(), value = TRUE), 0L)
+  # so only its full symbol table shows what is compiled in.
+  expect_length(grep("zukompv_", compiled_symbols(), value = TRUE), 0L)
+  expect_gt(length(grep("zukompv_", archive_defined(), value = TRUE)), 0L)
   expect_gt(length(grep("mz_zip_reader", archive_defined(), value = TRUE)), 0L)
+  expect_gt(length(grep("mz_zip_reader", compiled_symbols(), value = TRUE)), 0L)
 })

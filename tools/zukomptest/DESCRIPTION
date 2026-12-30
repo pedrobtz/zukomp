@@ -6,7 +6,8 @@ Authors@R:
 Description: A deliberately minimal consumer of zukomp, existing only to
     prove from outside the package that the codec registry is genuinely
     extensible: it registers its own codec through the published C ABI and
-    expects it to behave like a built-in one, limits included. Not
+    expects it to behave like a built-in one, limits included. It also
+    reads archives through the archive layer's registered C table. Not
     distributed; built and run by CI.
 License: MIT + file LICENSE
 Encoding: UTF-8

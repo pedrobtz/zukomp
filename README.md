@@ -17,6 +17,11 @@ from vendored [miniz](https://github.com/richgel999/miniz),
 [carquet](https://github.com/Vitruves/carquet)'s Snappy sources, so no system
 compression library is required.
 
+It also reads, extracts and writes ZIP, tar and Compound File (OLE2) archives
+with `archive_open()`, `archive_list()`, `archive_read()`, `archive_extract()`
+and `archive_write()`. These came from zuarchive, which joined zukomp in 0.3.0;
+`vignette("archives", package = "zukomp")` shows them.
+
 ## Installation
 
 ``` r
@@ -106,8 +111,8 @@ zu_status st = api->decompress_one(&o, src, src_len, dst, n, &written);
 
 **The static archive** is for a consumer that cannot depend on zukomp at run
 time: one that needs the ZIP *container* layer (reading or writing the members
-of a `.zip`, an `.xlsx` or any other ZIP-shaped format, which is trimmed out of
-`zukomp.so` on purpose and is not reachable through the table), or one whose
+of a `.zip`, an `.xlsx` or any other ZIP-shaped format, which is not
+reachable through the table), or one whose
 decoding runs with no R in the process. The archive holds miniz's ZIP layer and
 every built-in codec. `zukomp_static_api()`, declared in `zukomp.h`, returns the
 same `zukomp_api_v1` table `zukomp_api()` does, with nothing to look up and
@@ -174,8 +179,8 @@ Four things to know before taking this route:
   a silent mismatch, not a link error. `MINIZ_NO_STDIO` removes the
   declaration of `mz_zip_reader_init_file()` entirely, and
   `MINIZ_NO_ARCHIVE_WRITING_APIS` every `mz_zip_writer_*` one. zukomp's own
-  `src/Makevars` sets all three, because `zukomp.so` has no ZIP layer to
-  describe; do not copy them from there.
+  `src/Makevars` sets all three, as the view of `miniz.h` its codecs
+  compile against; do not copy them from there.
 - **The writer is there too, and reads no clock.** `mz_zip_writer_*` links
   as well (to memory, through a write callback, or to a file). The archive
   is built with zukomp's `MINIZ_NO_CLOCK` patch: a member added without a
@@ -192,6 +197,15 @@ Four things to know before taking this route:
   match-distance check among them, and was compiled by whichever toolchain
   installed zukomp -- so reinstall zukomp after changing compilers, as you
   would for any other `LinkingTo` dependency shipping object code.
+
+**The archive functions from C.** `zuarchive.h` declares the C side of
+`archive_*()`: open a ZIP, tar or Compound File from memory or a path, list
+it, find a member, read it whole, in chunks or by pulling, with the same
+limits and checks as the R functions. Both routes work as they do for the
+codecs. Through the table, include `<zuarchive-r.h>` and call
+`zuarchive_api()`, with `Imports:` and `LinkingTo: zukomp`. From the static
+archive, link `libzukomp.a` as above and call `zuarchive_static_api()` or the
+`zuar_archive_*()` functions. There is no separate library to link.
 
 miniz is MIT-licensed third-party code. An installed zukomp carries the
 notice alongside it, at `zukomp/licenses/miniz-LICENSE`; `inst/COPYRIGHTS`

@@ -5,6 +5,7 @@
 #   make -C ctest asan     ASan + UBSan, in its own build directory
 #   make -C ctest static   zukomp_static_api() from the archive's objects
 #   make -C ctest static-asan   the same under ASan + UBSan
+#   make -C ctest/zuar     the archive layer's C tests (ctest/zuar/Makefile)
 #
 # It links the same sources the package compiles, under the same miniz, zstd
 # and lz4 defines as src/Makevars and fuzz/build.sh, so it tests the build
@@ -73,7 +74,7 @@ VENDOBJ  := $(BUILD)/v_miniz.o $(ZSTD_OBJ) \
             $(patsubst %.c,$(BUILD)/v_lz4_%.o,$(notdir $(LZ4_SRC))) \
             $(BUILD)/v_snappy.o
 
-.PHONY: all run strict asan tsan tsan-negative static static-asan clean
+.PHONY: all run strict asan tsan tsan-negative static static-asan static-lib clean
 all: run
 
 # Rewritten, and so every object rebuilt, whenever the compiler or flags
@@ -191,6 +192,16 @@ $(SBIN): $(SOBJ)
 static:
 	$(MAKE) $(SBIN)
 	./$(SBIN)
+
+# The same objects less test_static.o, as an archive: zukomp's half of
+# libzukomp.a, which ctest/zuar/ links the archive layer's C tests against
+# (#208), passing an SBUILD of its own.
+SLIB := $(SBUILD)/libzkt_static.a
+$(SLIB): $(filter-out $(SBUILD)/test_static.o,$(SOBJ))
+	rm -f $@
+	$(AR) rcs $@ $^
+
+static-lib: $(SLIB)
 
 static-asan:
 	$(MAKE) SBUILD=build-static-asan SBIN=zkt_static_asan \

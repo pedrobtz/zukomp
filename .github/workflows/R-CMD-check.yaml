@@ -72,3 +72,17 @@ jobs:
          {"os": "windows-latest", "r": "devel"},
          {"os": "ubuntu-latest", "r": "release"},
          {"os": "ubuntu-latest", "r": "oldrel-1"}]
+      # From zuarchive's caller (#208). nosuggests: the archive layer's
+      # vignette and tests come with Suggests (knitr, rmarkdown, testthat,
+      # withr), and tests/testthat.R must degrade without them. nold: the
+      # archive layer converts times and sizes between text and numbers.
+      nosuggests: true
+      nold: true
+      # NOT_CRAN, as zuarchive had it: the archive layer's symbol, linking
+      # and header tests (test-archive-abi.R), its C suites
+      # (test-archive-ctest.R) and its 4 GiB ZIP64 writes skip on CRAN, and
+      # this is where they run on macOS and Windows. It also turns on
+      # test-memory.R's four interrupt tests here, which the Linux shuffled
+      # and sanitizer jobs already run with it.
+      env: |
+        NOT_CRAN=true

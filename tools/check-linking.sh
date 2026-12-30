@@ -172,7 +172,7 @@ if command -v nm >/dev/null 2>&1 && [ -n "$so" ]; then
       echo "FAIL: the static table, zstd or snappy is not linked into $so" >&2
       exit 1
     }
-    vendored=' _*(zukompv_|zu_|zukomp_|ZSTD_|ZSTDMT_|HUF_|FSE_|HIST_|LZ4|XXH|carquet_|mz_|tdefl_|tinfl_)'
+    vendored=' _*(zukompv_|zu_|zukomp_|zuar_|zuarchive_|ZSTD_|ZSTDMT_|HUF_|FSE_|HIST_|LZ4|XXH|carquet_|mz_|tdefl_|tinfl_)'
     case "$(uname -s)" in
       Darwin) leaked=$(nm -gU "$so" 2>/dev/null | grep -E "$vendored" || true) ;;
       *) leaked=$(nm -D --defined-only "$so" 2>/dev/null | grep -E "$vendored" || true) ;;
@@ -187,6 +187,21 @@ if command -v nm >/dev/null 2>&1 && [ -n "$so" ]; then
     # both local. tests/testthat/test-linking.R reads it from the archive,
     # where the difference is still visible.
     echo "==> the static table and its codecs are linked in; none is exported"
+
+    # The archive layer (#208) is in libzukomp.a too, but a consumer that
+    # calls only the codecs and miniz's ZIP layer must pull none of it: the
+    # linker takes an archive member only for a symbol still undefined, and
+    # nothing here names a zuar_ one. A link that took them all would make
+    # every codec consumer pay for the archive layer. zuar_int_codec_api is
+    # the exception that proves it: it is the archive layer's hook into the
+    # static table, defined in zukomp_static.o beside zukomp_static_api, so
+    # it comes in with the codecs and is left out of the count.
+    z=$(nm "$so" 2>/dev/null | grep -E ' _*zuar(chive)?_' | grep -cvE ' _*zuar_int_codec_api$' || true)
+    [ "$z" = "0" ] || {
+      echo "FAIL: $z archive-layer symbols are linked into $so, which calls none" >&2
+      exit 1
+    }
+    echo "==> and none of the archive layer is linked into it"
   fi
 fi
 
@@ -358,3 +373,8 @@ mv "$LIB/.zukomp-hidden" "$LIB/zukomp"
 
 echo "==> archive consumer builds, links, reads a real ZIP and writes one, and"
 echo "    decodes every codec through zukomp_static_api()"
+
+# The archive layer's C interface (#208, from zuarchive): its own fixture,
+# tools/zuarchivelink, against the zukomp installed above, so that zukomp
+# is built once. The script hides and restores "$LIB/zukomp" itself.
+sh tools/zuar/check-linking.sh --library "$LIB"

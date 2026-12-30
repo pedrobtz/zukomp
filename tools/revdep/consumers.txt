@@ -1,0 +1,12 @@
+# The family packages that link or call zukomp's C interface, checked
+# against this checkout by .github/workflows/revdep.yaml (r-actions
+# revdep.yml): a GitHub repository, then the ref to test.
+#
+# zuarrow and zunpy call the codec table; zuxlsx links libzukomp.a.
+# Until #208 this file was zuarchive's, and listed zuxlsx's
+# zuarchive-backend branch, which reads archives through zuarchive's own
+# libzuarchive.a; it moves to libzukomp.a alone in zuxlsx#133 and joins
+# here on its default branch then.
+pedrobtz/zuarrow main
+pedrobtz/zunpy main
+pedrobtz/zuxlsx main

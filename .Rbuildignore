@@ -28,6 +28,7 @@
 ^docs$
 ^pkgdown$
 ^\.check-linking$
+^\.check-linking-zuar$
 ^\.covrignore$
 ^tools/check-linking\.sh$
 ^tools/check-archive-fresh\.sh$
@@ -41,3 +42,8 @@
 ^tools/check-zip-writer\.py$
 ^tools/check-static-differential\.R$
 ^tools/make-archive-names\.sh$
+^tools/zuar/check-linking\.(sh|R)$
+^tools/zuar/fixtures$
+^tools/zuarchivelink$
+^tools/revdep$
+^tests/testthat/test-ci-

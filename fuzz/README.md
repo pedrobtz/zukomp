@@ -43,6 +43,18 @@ compiles `miniz.c` alone with the archive's defines rather than with the
 core. With `ZU_FUZZ_ZIP_DUMP` set it prints what it read, which
 `tools/check-zip-reader.py` compares with Python's `zipfile`.
 
+## The archive layer's harnesses
+
+`zuar/` holds the three harnesses that came with the archive layer
+(#208): `zip.c`, `cfb.c` and `tar.c`, over the readers in `src/zuar/`.
+They are not built here. `fuzz.yaml`'s `fuzz-zip`, `fuzz-cfb` and
+`fuzz-tar` jobs build each through r-actions' `fuzz.yml`, seeded from
+`tests/testthat/fixtures-archive/`, with a reach floor of its own. Each
+states its oracle in its header comment, and each also opens about half
+its inputs by path and requires what the memory route gave
+(`zuar/path_route.h`). With `-DZUAR_FUZZ_MAIN` each builds a replay
+driver that needs no libFuzzer.
+
 ## Corpus
 
 `corpus/seed/` is generated from the committed interop fixtures by

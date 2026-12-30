@@ -83,3 +83,34 @@ for p in bad:
     print(f"FAIL inst/include/zukomp.h declares '{p}'")
 sys.exit(1 if bad else print("ok  no leaked vocabulary") or 0)
 PY
+
+# The archive layer's headers (#208), the same way: zuarchive.h as C99 and
+# C++ with no R, zuarchive-r.h with R's headers, used and unused.
+# tests/testthat/test-archive-abi.R compiles them with R's compiler too.
+printf '#include <zuarchive.h>\nint main(void){return 0;}\n' > "$work/probe_ar.c"
+cc -std=c99 -Wall -Wextra -Wpedantic -Werror \
+   -Iinst/include -c "$work/probe_ar.c" -o /dev/null
+echo "ok  zuarchive.h C99"
+
+printf '#include <zuarchive.h>\nint main(){return 0;}\n' > "$work/probe_ar.cpp"
+c++ -std=c++11 -Wall -Wextra -Werror \
+    -Iinst/include -c "$work/probe_ar.cpp" -o /dev/null
+echo "ok  zuarchive.h C++"
+
+cat > "$work/probe_ar_consumer.c" <<'C'
+#include <zuarchive-r.h>
+SEXP probe_ar(void) {
+    const zuarchive_api_v1 *api = zuarchive_api();
+    return Rf_ScalarLogical(api != NULL &&
+                            api->abi() == ZUARCHIVE_ABI_VERSION);
+}
+C
+cc -std=c99 -Wall -Wextra -Werror \
+   -Iinst/include -I"$(R RHOME)/include" \
+   -c "$work/probe_ar_consumer.c" -o /dev/null
+printf '#include <zuarchive-r.h>\nSEXP other(void){ return R_NilValue; }\n' \
+  > "$work/probe_ar_unused.c"
+cc -std=c99 -Wall -Wextra -Werror \
+   -Iinst/include -I"$(R RHOME)/include" \
+   -c "$work/probe_ar_unused.c" -o /dev/null
+echo "ok  zuarchive-r.h, used and unused"

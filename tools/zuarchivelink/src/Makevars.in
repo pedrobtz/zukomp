@@ -1,0 +1,10 @@
+# Generated into src/Makevars (src/Makevars.win) by ./configure.
+#
+# zuarchive.h needs no define: it mentions neither miniz nor zukomp.
+#
+# One archive since zukomp 0.3.0 (#208): libzukomp.a holds the archive
+# layer, and the miniz and codecs it calls, so a one-pass linker (GNU ld)
+# finds each member's callees in the same archive. Single-quoted: a library
+# path may hold a space (Windows profile directories).
+PKG_CFLAGS = $(C_VISIBILITY)
+PKG_LIBS = '@ZUKOMP_LIB@/libzukomp.a'

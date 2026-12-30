@@ -9,8 +9,14 @@
 # ZU_ERR_MEMORY unwinds cleanly, and that the output sink held across R's own
 # allocations in zu_int_run_whole() survives one of them failing (design 13).
 #
-# The sweep restarts R once per allocation, so it runs weekly and on demand,
-# and on a pull request that changes the workload or this file.
+# The archive layer's sweep (alloc-failure-archive, from zuarchive, #208)
+# does the same over tools/alloc/zuar-exercise.R: every archive reader over
+# both routes, with each result checked.
+#
+# The sweeps restart R once per allocation, so they run weekly and on
+# demand, and on a pull request that changes a workload or this file.
+# zuarchive's ran on a `full-ci` pull request as well; a `paths:` trigger
+# cannot also fire on a label, so here the archive sweep follows zukomp's.
 on:
   schedule:
     - cron: "23 9 * * 0"
@@ -60,3 +66,23 @@ jobs:
       min-target-hits: 160
       max-allocations: 2000
       timeout-minutes: 60
+
+  alloc-failure-archive:
+    uses: pedrobtz/r-actions/.github/workflows/alloc-failure.yml@v1
+    with:
+      run: R_ENABLE_JIT=0 Rscript tools/alloc/zuar-exercise.R
+      # Up to the first archive_*() call.
+      baseline-run: R_ENABLE_JIT=0 Rscript tools/alloc/zuar-exercise.R --baseline
+      # R words its allocation failures several ways (allocVector, R_Calloc,
+      # R_AllocStringBuffer), and the shell running `run` its own; the
+      # archive layer's is "zuarchive: out of memory" (ZUAR_E_NOMEM,
+      # R/archive-conditions.R), kept from zuarchive.
+      expect-pattern: "cannot allocate|could not allocate|Could not allocate|memory exhausted|out of memory|out of virtual memory"
+      # The runs where the failure reached the archive layer's own C.
+      target-pattern: "zuarchive: out of memory"
+      min-target-hits: 1
+      max-allocations: 1500
+      # R's own crashes on a failed allocation (TRE regex, gzfile), by
+      # their top R frame; a crash under .Call() into zukomp never matches.
+      ignore-crash-pattern: "^ 1: (grepl?|sub|gsub|regexpr|gregexpr|strsplit|gzfile)\\("
+      timeout-minutes: 90

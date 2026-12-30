@@ -1,7 +1,8 @@
 # Symbol audit. The point of these tests is to fail loudly if a future miniz
-# update re-adds the archive or PNG code that tools/vendor/manifest.tsv's
+# update re-adds the PNG code or the zlib names that tools/vendor/manifest.tsv's
 # define set is supposed to remove (design 24, criterion 14), or if the
 # shared object starts exporting anything besides its init function (#34).
+# Since #208 the ZIP layer is linked in on purpose, for archive_*().
 #
 # The trim audits read compiled_symbols(), not exported_symbols(): with
 # $(C_VISIBILITY) nothing of miniz's is exported, so an audit of the export
@@ -33,12 +34,30 @@ test_that("the shared object exports nothing but R_init_zukomp", {
   expect_identical(sort(names), "R_init_zukomp")
 })
 
-test_that("no ZIP archive symbol survives the trim", {
-  # Of the shared object, which is the whole point of the two-build split in
-  # src/Makevars: the ZIP reader exists, but only inside libzukomp.a,
-  # compiled separately and linked into a consumer's binary rather than this
-  # one. If a future change widens the trim in place instead, this fails.
-  expect_length(grep("mz_zip", compiled_symbols(), value = TRUE), 0L)
+test_that("the ZIP reader and writer archive_*() needs are linked in, hidden", {
+  # Until #208 this asserted the opposite: no mz_zip symbol at all, the ZIP
+  # layer living only in libzukomp.a. zuarchive's readers and writers joined
+  # zukomp.so, and they call miniz's ZIP layer, so the shared object links
+  # the archive's own compilation of miniz (src/Makevars, miniz_zip.o).
+  # These are two functions src/zuar/ calls, read from compiled_symbols(),
+  # which lists hidden symbols too.
+  #
+  # Skipped under LTO, where a hidden function is inlined into its one
+  # caller and its name leaves the symbol table while its code stays
+  # (is_lto_build()). Every R CMD check leg builds without LTO and runs it;
+  # under LTO the archive tests still read and write ZIP through it.
+  skip_if(is_lto_build(), "LTO build: hidden functions are inlined away")
+  syms <- compiled_symbols()
+  expect_true(any(grepl("\\b_?mz_zip_reader_init$", syms)))
+  expect_true(any(grepl("\\b_?mz_zip_writer_add_read_buf_callback$", syms)))
+})
+
+test_that("none of miniz's ZIP layer is exported", {
+  # The other half of the test above, which holds under LTO too: whatever
+  # of the ZIP layer is linked, none of it is visible to another package's
+  # miniz. The exact-export test above says the same for every name, but
+  # skips on an instrumented build; this one does not.
+  expect_length(grep("mz_zip", exported_symbols(), value = TRUE), 0L)
 })
 
 test_that("no PNG writer symbol survives the trim", {
@@ -105,14 +124,17 @@ test_that("no stdio, abort, exit or system RNG is linked", {
   # lz4 print debug traces to stderr and assert() when their debug levels
   # are raised, and lz4's xxhash.c asserts unconditionally unless NDEBUG is
   # set. Read from the undefined-symbol table, which is what the linker
-  # would resolve against libc.
+  # would resolve against libc. fwrite is allowed since #208, as it is in
+  # libzukomp.a (test-linking.R): the archive layer and miniz's ZIP writer
+  # write files they open; stdout and stderr stay banned, so nothing writes
+  # to the console.
   skip_if(is_instrumented_build(),
           "instrumented build: its runtime references symbols of its own")
   syms <- undefined_symbols()
   syms <- sub("@.*$", "", sub("^.*[[:space:]]", "", syms))  # glibc versions
   syms <- sub("^_+", "", syms)                               # Mach-O
   banned <- c("abort", "exit", "_exit", "printf", "fprintf", "vprintf",
-              "vfprintf", "puts", "fputs", "putchar", "fputc", "fwrite",
+              "vfprintf", "puts", "fputs", "putchar", "fputc",
               "stderr", "stdout", "stderrp", "stdoutp", "rand", "srand",
               "random", "srandom", "assert_rtn", "assert_fail", "assert")
   expect_identical(intersect(syms, banned), character())

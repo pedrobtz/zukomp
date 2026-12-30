@@ -158,10 +158,15 @@ test_that("miniz's symbols are inside zukomp.so and none is exported", {
   nm <- Sys.which("nm")
   skip_if(!nzchar(nm), "nm is not available")
   syms <- system2(nm, shQuote(zuarchive_dll_path()), stdout = TRUE)
-  # Defined, local or global: present in the object.
-  expect_true(any(grepl("\\s[Tt]\\s_?mz_version$", syms)))
-  # None global (T): hidden, so a consumer's miniz cannot bind to it.
+  # None global (T): hidden, so a consumer's miniz cannot bind to it. This
+  # holds whatever the build, so it comes before the skip below.
   expect_false(any(grepl("\\sT\\s_?mz_", syms)))
+  # Defined, local or global: present in the object. Not under LTO, which
+  # inlines mz_version() into its one caller and drops its name
+  # (is_lto_build()); the test above still reads its value through
+  # miniz_version().
+  skip_if(is_lto_build(), "LTO build: hidden functions are inlined away")
+  expect_true(any(grepl("\\s[Tt]\\s_?mz_version$", syms)))
 })
 
 # ---- The C interface (roadmap Stage 7) ----------------------------------

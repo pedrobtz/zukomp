@@ -99,6 +99,37 @@ is_instrumented_build <- function() {
   any(grepl("gcov|__llvm_prof|asan|ubsan|tsan|msan|sancov", syms))
 }
 
+# Was this build link-time optimised? It matters for the assertions that a
+# hidden function is present by name in zukomp.so: under LTO the linker sees
+# the whole object, inlines a hidden function into its callers and drops
+# its out-of-line copy, or drops it outright when nothing calls it, so the
+# code is linked and its name is gone (the lto job and the gcc-asan leg,
+# whose -flto=10 is the container's, both showed mz_version and the
+# mz_zip_* names missing). The shared object keeps no mark of LTO, so this
+# reads libzukomp.a, compiled with the same $(ALL_CFLAGS): under LTO its
+# members are GCC's .gnu.lto_ sections or LLVM bitcode ("BC" 0xC0DE), the
+# rule zuarrow's and zucsv's helper-abi.R use. With no archive to read, the
+# answer is no, so the assertions run rather than skip.
+is_lto_build <- function() {
+  candidates <- c(
+    if (nzchar(system.file("Meta", "package.rds", package = "zukomp"))) {
+      arch <- .Platform$r_arch
+      file.path(system.file(package = "zukomp"),
+                if (nzchar(arch)) file.path("lib", arch) else "lib",
+                "libzukomp.a")
+    },
+    test_path("..", "..", "src", "libzukomp.a")
+  )
+  candidates <- candidates[file.exists(candidates)]
+  if (length(candidates) == 0L) {
+    return(FALSE)
+  }
+  path <- candidates[[1L]]
+  bytes <- readBin(path, "raw", file.size(path))
+  length(grepRaw(".gnu.lto_", bytes, fixed = TRUE)) > 0L ||
+    length(grepRaw(as.raw(c(0x42, 0x43, 0xc0, 0xde)), bytes, fixed = TRUE)) > 0L
+}
+
 # Text of the installed public header. Reading the *installed* copy, not the
 # source tree, is the point: it is what a LinkingTo consumer actually sees.
 #

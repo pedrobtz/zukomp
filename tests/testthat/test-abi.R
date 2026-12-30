@@ -39,12 +39,24 @@ test_that("the ZIP reader and writer archive_*() needs are linked in, hidden", {
   # layer living only in libzukomp.a. zuarchive's readers and writers joined
   # zukomp.so, and they call miniz's ZIP layer, so the shared object links
   # the archive's own compilation of miniz (src/Makevars, miniz_zip.o).
-  # What still holds is that none of it is exported: the exact-export test
-  # above, and this, against compiled_symbols(), which lists hidden symbols
-  # too.
+  # These are two functions src/zuar/ calls, read from compiled_symbols(),
+  # which lists hidden symbols too.
+  #
+  # Skipped under LTO, where a hidden function is inlined into its one
+  # caller and its name leaves the symbol table while its code stays
+  # (is_lto_build()). Every R CMD check leg builds without LTO and runs it;
+  # under LTO the archive tests still read and write ZIP through it.
+  skip_if(is_lto_build(), "LTO build: hidden functions are inlined away")
   syms <- compiled_symbols()
-  expect_gt(length(grep("mz_zip_reader_init_mem", syms, value = TRUE)), 0L)
-  expect_gt(length(grep("mz_zip_writer_add_read_buf_callback", syms, value = TRUE)), 0L)
+  expect_true(any(grepl("\\b_?mz_zip_reader_init$", syms)))
+  expect_true(any(grepl("\\b_?mz_zip_writer_add_read_buf_callback$", syms)))
+})
+
+test_that("none of miniz's ZIP layer is exported", {
+  # The other half of the test above, which holds under LTO too: whatever
+  # of the ZIP layer is linked, none of it is visible to another package's
+  # miniz. The exact-export test above says the same for every name, but
+  # skips on an instrumented build; this one does not.
   expect_length(grep("mz_zip", exported_symbols(), value = TRUE), 0L)
 })
 

@@ -43,5 +43,7 @@ jobs:
       # consumer tests; zuxlsx's siblings come from tools/ci/install-siblings.R.
       r-dependencies: true
       # Two R package installs, two fixture packages, zuxlsx and its
-      # siblings from source: more than the default 30 minutes on Windows.
-      timeout-minutes: 60
+      # siblings from source: more than the default 30 minutes on Windows
+      # at the full profile. A pull request's legs took 7 minutes at most
+      # on PR #211, so 15 there, to fail rather than hang.
+      timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 60 }}

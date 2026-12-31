@@ -1,18 +1,8 @@
 on:
-  # No `push:`: a pull request already checks its merge with main,
-  # and the schedule checks main (r-actions README, "Pushes to main").
+  # Main only, weekly and on demand: no pull request runs coverage
+  # (maintainer, 2026-12-31).
   schedule:
     - cron: "43 9 * * 0"
-  pull_request:
-    # `labeled`/`unlabeled` so that adding or removing a CI label reruns it.
-    types: [opened, synchronize, reopened, labeled, unlabeled]
-    paths-ignore:
-      - '**.md'
-      - '!tests/**'
-      - 'vignettes/**'
-      - '_pkgdown.yml'
-      - '.agents/**'
-      - 'docs/**'
   workflow_dispatch:
 
 name: coverage.yaml

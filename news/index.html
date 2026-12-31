@@ -66,8 +66,8 @@
 </ul></div>
 <div class="section level3">
 <h3 id="bug-fixes-development-version">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-development-version"></a></h3>
-<ul><li>
-<code>R CMD INSTALL --clean</code> no longer fails. It removed <code>libzukomp.a</code> before the package could install it; CRAN’s additional musl check showed it (<a href="https://github.com/pedrobtz/zukomp/issues/184" class="external-link">#184</a>).</li>
+<ul><li><p>The archive layer builds on 32-bit Windows (R 4.1, rtools40). Its symbolic-link call was undeclared there, so <code>zukomp.dll</code> and <code>libzukomp.a</code>’s <code>zuar_path.o</code> failed to link for i386 (<a href="https://github.com/pedrobtz/zukomp/issues/237" class="external-link">#237</a>).</p></li>
+<li><p><code>R CMD INSTALL --clean</code> no longer fails. It removed <code>libzukomp.a</code> before the package could install it; CRAN’s additional musl check showed it (<a href="https://github.com/pedrobtz/zukomp/issues/184" class="external-link">#184</a>).</p></li>
 </ul></div>
 </div>
     <div class="section level2">

@@ -110,6 +110,11 @@
 
 ### Bug fixes
 
+- The archive layer builds on 32-bit Windows (R 4.1, rtools40). Its
+  symbolic-link call was undeclared there, so `zukomp.dll` and
+  `libzukomp.a`’s `zuar_path.o` failed to link for i386
+  ([\#237](https://github.com/pedrobtz/zukomp/issues/237)).
+
 - `R CMD INSTALL --clean` no longer fails. It removed `libzukomp.a`
   before the package could install it; CRAN’s additional musl check
   showed it ([\#184](https://github.com/pedrobtz/zukomp/issues/184)).

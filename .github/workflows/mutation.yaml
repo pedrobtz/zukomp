@@ -20,7 +20,7 @@
 # built from this tree by ctest/Makefile's static-lib target (no R needed)
 # and is left out by `include`.
 #
-# Weekly and on demand, and on a pull request that changes how a mutation
+# Weekly and on demand, and on a `full-ci` pull request that changes how a mutation
 # binary is built or this file, so a build Mull cannot read is caught where
 # it starts.
 #
@@ -36,6 +36,9 @@ on:
     - cron: "58 9 * * 0"
   workflow_dispatch:
   pull_request:
+    # `labeled`/`unlabeled` for `full-ci`: with R_ACTIONS_PR_CI set to `lean`
+    # a push runs none of this, and the label runs it. `paths` still applies.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
       - ctest/Makefile
       - ctest/zuar/Makefile

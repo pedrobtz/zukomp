@@ -14,14 +14,17 @@
 # both routes, with each result checked.
 #
 # The sweeps restart R once per allocation, so they run weekly and on
-# demand, and on a pull request that changes a workload or this file.
-# zuarchive's ran on a `full-ci` pull request as well; a `paths:` trigger
-# cannot also fire on a label, so here the archive sweep follows zukomp's.
+# demand, and on a `full-ci` pull request that changes a workload or this
+# file. zuarchive's ran on every `full-ci` pull request; `paths:` limits the
+# label too, so here the archive sweep follows zukomp's.
 on:
   schedule:
     - cron: "23 9 * * 0"
   workflow_dispatch:
   pull_request:
+    # `labeled`/`unlabeled` for `full-ci`: with R_ACTIONS_PR_CI set to `lean`
+    # a push runs none of this, and the label runs it. `paths` still applies.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
       - tools/alloc/**
       - .github/workflows/alloc-failure.yaml

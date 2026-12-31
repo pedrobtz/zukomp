@@ -4,6 +4,8 @@ on:
   schedule:
     - cron: "43 9 * * 0"
   pull_request:
+    # `labeled`/`unlabeled` so that adding or removing a CI label reruns it.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     paths-ignore:
       - '**.md'
       - '!tests/**'
@@ -41,7 +43,9 @@ jobs:
     # its dependencies. covr now runs with contents: read and only the badge
     # commit holds write. v1.10.1 retries the badge push when the branch
     # moved underneath it, and v1.11.0 adds the badge-branch input used below.
-    uses: pedrobtz/r-actions/.github/workflows/coverage.yml@59c917ddee2cd0191f8f015016c4c76c4f2a8c87 # v1.18.0
+    # v1.63.0 skips a lean pull request until `full-ci` (R_ACTIONS_PR_CI), and
+    # writes the badge from the schedule too, which v1.18.0 did only on push.
+    uses: pedrobtz/r-actions/.github/workflows/coverage.yml@25ef8ffd7a6d67d412f7b847d96c299c776e1e4b # v1.63.0
     permissions:
       contents: write
     # gh-pages rather than main. The badge used to be committed to main, which

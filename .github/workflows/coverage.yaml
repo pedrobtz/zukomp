@@ -4,6 +4,8 @@ on:
   schedule:
     - cron: "43 9 * * 0"
   pull_request:
+    # `labeled`/`unlabeled` so that adding or removing a CI label reruns it.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
     paths-ignore:
       - '**.md'
       - '!tests/**'

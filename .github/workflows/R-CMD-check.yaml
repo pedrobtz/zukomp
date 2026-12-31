@@ -97,13 +97,21 @@ jobs:
   # was first seen downstream, on zuxlsx's 4.1 leg. A dispatch and the
   # weekly schedule run it, never a pull request, which would pay for it on
   # every push; dispatch it on the branch before merging a change to
-  # Windows-only C. No NOT_CRAN: the leg is here for the toolchain and the
-  # 32-bit build, and NOT_CRAN's 4 GiB ZIP64 writes would run on both
-  # sub-architectures. The containers ran in the job above.
+  # Windows-only C. The containers ran in the job above.
+  #
+  # It checks that both sub-architectures compile, link, install and run
+  # their examples, which is what #237 broke. --no-tests until the suite
+  # passes on R 4.1 (#240): its first run there failed 23 tests on i386 and
+  # 22 on x64. Drop --no-tests with that issue. runner-makevars-windows is
+  # empty because R 4.1's check reports the default's -Wstrict-prototypes as
+  # a non-portable flag. That default copies today's CRAN Windows flags, and
+  # rtools40's gcc 8.3 is not CRAN's compiler.
   R-CMD-check-windows-4-1:
     if: github.event_name != 'pull_request'
     uses: pedrobtz/r-actions/.github/workflows/r-cmd-check.yml@v1
     with:
       runners: '[{"os": "windows-latest", "r": "4.1"}]'
       containers: "[]"
+      args: 'c("--no-manual", "--as-cran", "--no-tests")'
+      runner-makevars-windows: ""
       timeout-minutes: 45

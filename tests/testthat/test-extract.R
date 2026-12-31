@@ -667,7 +667,10 @@ test_that("in a Latin-1 locale a native name is converted from Latin-1, and the 
 test_that("in the C locale the extracted paths name the files, without a warning (#51)", {
   skip_on_os("windows")
   dir <- withr::local_tempdir()
-  z <- zip_of(list("caf\u00e9.txt" = charToRaw("e\n"), "\u65e5/\u672c.txt" = charToRaw("j\n")))
+  # setNames(), not "\u..." = in list(): a call's argument names become
+  # symbols in the native encoding, which R 4.1's code page on Windows
+  # cannot hold, so R CMD check's parse of this file warned there (#240).
+  z <- zip_of(setNames(list(charToRaw("e\n"), charToRaw("j\n")), c("caf\u00e9.txt", "\u65e5/\u672c.txt")))
   local({
     withr::local_locale(c(LC_CTYPE = "C"))
     r <- archive_extract(z, file.path(dir, "out"))

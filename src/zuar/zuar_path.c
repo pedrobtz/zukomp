@@ -3,6 +3,17 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+/* Windows Vista (0x0600), before any header: <winbase.h> declares
+ * CreateSymbolicLinkW() only from there, and rtools40's mingw-w64 (R 4.1)
+ * defaults to 0x0502. Undeclared, the call became an implicit cdecl int
+ * function, which links on x64 but not on i386, where the import is the
+ * stdcall _CreateSymbolicLinkW@12 (#237). The first header that reads it
+ * fixes the value for the whole file, so it has to come first. */
+#if defined(_WIN32) && (!defined(_WIN32_WINNT) || _WIN32_WINNT < 0x0600)
+#undef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600
+#endif
+
 #include "zuar_path.h"
 #include "zuar_fs.h"
 

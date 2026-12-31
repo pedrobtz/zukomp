@@ -639,6 +639,11 @@ its workbooks.
   readers, the detection read, both writers and their sources, and
   extraction's `_wmkdir()`, `_wstat64()`, `_wremove()` and
   `CreateSymbolicLinkW()` in `zuar_path.c`. The core stays R-free.
+  *Decided 2026-12-31 (#237):* `zuar_path.c` sets `_WIN32_WINNT` to
+  `0x0600` (Vista) before its first header, because `<winbase.h>`
+  declares `CreateSymbolicLinkW()` only from there and rtools40 (R 4.1)
+  defaults to `0x0502`. The x64 build already imported it, so the floor
+  is not new; R 4.1's i386 build failed to link without it.
 - The C interface refuses a path that is not well-formed UTF-8 (RFC 3629)
   with `ZUAR_E_ARG` before opening anything, on every system, so the
   contract does not depend on where the conversion would fail. Inside the

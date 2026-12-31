@@ -89,3 +89,29 @@ jobs:
       # A pull request's legs took 8 minutes at most on PR #211 (ubuntu-gcc16);
       # 15 makes a stuck one fail there rather than wait out the 45.
       timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 45 }}
+
+  # Windows on R 4.1, the last R with a 32-bit (i386) sub-architecture and
+  # the last on rtools40, whose mingw-w64 headers default to _WIN32_WINNT
+  # 0x0502. DESCRIPTION says R (>= 4.0), and no leg above builds i386: #237,
+  # an undeclared CreateSymbolicLinkW that linked on x64 and not on i386,
+  # was first seen downstream, on zuxlsx's 4.1 leg. A dispatch and the
+  # weekly schedule run it, never a pull request, which would pay for it on
+  # every push; dispatch it on the branch before merging a change to
+  # Windows-only C. The containers ran in the job above.
+  #
+  # It checks that both sub-architectures compile, link, install and run
+  # their examples, which is what #237 broke. --no-tests until the suite
+  # passes on R 4.1 (#240): its first run there failed 23 tests on i386 and
+  # 22 on x64. Drop --no-tests with that issue. runner-makevars-windows is
+  # empty because R 4.1's check reports the default's -Wstrict-prototypes as
+  # a non-portable flag. That default copies today's CRAN Windows flags, and
+  # rtools40's gcc 8.3 is not CRAN's compiler.
+  R-CMD-check-windows-4-1:
+    if: github.event_name != 'pull_request'
+    uses: pedrobtz/r-actions/.github/workflows/r-cmd-check.yml@v1
+    with:
+      runners: '[{"os": "windows-latest", "r": "4.1"}]'
+      containers: "[]"
+      args: 'c("--no-manual", "--as-cran", "--no-tests")'
+      runner-makevars-windows: ""
+      timeout-minutes: 45
